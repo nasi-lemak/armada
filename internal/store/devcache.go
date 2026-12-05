@@ -90,6 +90,7 @@ func (s *Store) writeDevice(id string, write func() error, apply func(d *api.Dev
 		}
 		nd := cloneDevice(old)
 		apply(nd)
+		s.setGroups(context.Background(), nd) // a check-in can change OS or architecture
 		c.byID[id] = nd
 		if c.sorted != nil {
 			c.sorted[c.pos[id]] = nd
@@ -225,6 +226,7 @@ func cloneDevice(d *api.Device) *api.Device {
 	c.Labels = maps.Clone(d.Labels)
 	c.Packages = maps.Clone(d.Packages)
 	c.Info.IPs = slices.Clone(d.Info.IPs)
+	c.Groups = slices.Clone(d.Groups)
 	if d.Checks != nil {
 		c.Checks = make([]api.CheckResult, len(d.Checks))
 		for i, ck := range d.Checks {

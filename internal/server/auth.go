@@ -374,6 +374,10 @@ func checkUserFields(role string, scope api.Selector) error {
 	if err := validLabels(scope.Labels); err != nil {
 		return err
 	}
+	if scope.Group != "" {
+		// Editing a group would silently change who sees what.
+		return errors.New("scope users by labels or channel, not device groups")
+	}
 	if len(scope.DeviceIDs) > 0 {
 		// Scopes follow labels so new devices fall in automatically; a
 		// device-ID-only scope would otherwise read as "whole fleet".

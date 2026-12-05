@@ -55,6 +55,7 @@ func (c *cli) schedules(verb string, args []string) error {
 		op := fs.String("op", "reboot", "")
 		var labels multiFlag
 		fs.Var(&labels, "label", "")
+		group := fs.String("group", "", "")
 		channel := fs.String("channel", "", "")
 		all := fs.Bool("all", false, "")
 		at := fs.String("at", "", "")
@@ -71,7 +72,7 @@ func (c *cli) schedules(verb string, args []string) error {
 			return errors.New("usage: schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C] [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MIN] [--command \"...\"]")
 		}
 		sa := api.ScheduledAction{Name: *name, Operation: *op, All: *all, At: *at, TimeZone: *tz, HoldAlertsMinutes: hold, Enabled: !*paused,
-			Selector: api.Selector{Channel: *channel}}
+			Selector: api.Selector{Channel: *channel, Group: *group}}
 		if *days != "" {
 			sa.Days = strings.Split(*days, ",")
 		}

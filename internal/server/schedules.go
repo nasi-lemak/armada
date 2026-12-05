@@ -232,6 +232,9 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &sa) {
 		return
 	}
+	if !s.groupExists(w, r, sa.Selector) {
+		return
+	}
 	existing, err := s.store.ListScheduledActions(ctx)
 	if err != nil {
 		s.internalError(w, err)
@@ -285,6 +288,9 @@ func describeSchedule(sa *api.ScheduledAction) string {
 
 func describeSelector(sel api.Selector) string {
 	var parts []string
+	if sel.Group != "" {
+		parts = append(parts, "group "+sel.Group)
+	}
 	if len(sel.DeviceIDs) > 0 {
 		parts = append(parts, plural(len(sel.DeviceIDs), "device"))
 	}
@@ -329,6 +335,9 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	var sa api.ScheduledAction
 	if !readJSON(w, r, &sa) {
+		return
+	}
+	if !s.groupExists(w, r, sa.Selector) {
 		return
 	}
 	sa.ID, sa.CreatedBy, sa.CreatedAt, sa.LastRun = old.ID, old.CreatedBy, old.CreatedAt, old.LastRun

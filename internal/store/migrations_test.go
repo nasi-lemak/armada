@@ -211,6 +211,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"19 self-healing rules c8fd22c3e53f",
 		"20 device key rotation cecbe0c11606",
 		"21 held notifications 58f921cd0eac",
+		"22 device groups 4ee1448c5805",
 	}
 	var got []string
 	for i, m := range migrations {

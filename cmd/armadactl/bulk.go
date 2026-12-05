@@ -54,6 +54,7 @@ func (c *cli) bulk(verb string, args []string) error {
 	// An operation: preview it, and with --yes apply it.
 	fs := flag.NewFlagSet("bulk "+verb, flag.ContinueOnError)
 	all := fs.Bool("all", false, "")
+	group := fs.String("group", "", "")
 	channel := fs.String("channel", "", "")
 	note := fs.String("note", "", "")
 	yes := fs.Bool("yes", false, "")
@@ -64,7 +65,7 @@ func (c *cli) bulk(verb string, args []string) error {
 	if err != nil {
 		return err
 	}
-	req := api.BulkRequest{All: *all, Note: *note, Selector: api.Selector{Channel: *channel, DeviceIDs: devices}}
+	req := api.BulkRequest{All: *all, Note: *note, Selector: api.Selector{Channel: *channel, DeviceIDs: devices, Group: *group}}
 	if req.Selector.Labels, err = labelsOf(labels); err != nil {
 		return err
 	}

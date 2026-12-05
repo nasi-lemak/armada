@@ -3,6 +3,8 @@ package api
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -73,6 +75,8 @@ type Device struct {
 	// Lifecycle is where the device is in its life: active | spare | repair | retired.
 	Lifecycle     string         `json:"lifecycle"`
 	LifecycleInfo *LifecycleInfo `json:"lifecycle_info,omitempty"`
+	// Groups are the IDs of the device groups it is in.
+	Groups []string `json:"groups,omitempty"`
 }
 
 // Inventory is what people record about a device, for finding it, RMAs
@@ -310,6 +314,9 @@ type Selector struct {
 	Channel   string            `json:"channel,omitempty"`
 	Labels    map[string]string `json:"labels,omitempty"`
 	DeviceIDs []string          `json:"device_ids,omitempty"`
+	// Group is a device group's ID: the devices in that group (as the
+	// group is defined at the time).
+	Group string `json:"group,omitempty"`
 }
 
 // Strategy controls how fast a deployment rolls out and when it stops itself.
@@ -2250,4 +2257,49 @@ type Rotation struct {
 	ShiftDays  int      `json:"shift_days,omitempty"`  // default 7
 	HandoverAt string   `json:"handover_at,omitempty"` // HH:MM, default 09:00
 	TimeZone   string   `json:"time_zone,omitempty"`
+}
+
+// DeviceGroup is a named, reusable set of devices. Rollouts, schedules,
+// self-healing, monitors, alert rules and maintenance can target it
+// (Selector.Group), and follow it as it changes.
+type DeviceGroup struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// A device is in the group if it matches every condition given:
+	// labels ("*" matches any value), channel, OS, architecture, or one of
+	// DeviceIDs (when given).
+	Labels    map[string]string `json:"labels,omitempty"`
+	Channel   string            `json:"channel,omitempty"`
+	OS        string            `json:"os,omitempty"`
+	Arch      string            `json:"arch,omitempty"`
+	DeviceIDs []string          `json:"device_ids,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
+	CreatedBy string            `json:"created_by,omitempty"`
+	// Devices is how many devices are in it (when listed).
+	Devices int `json:"devices"`
+}
+
+// Contains reports whether a device is in the group.
+func (g *DeviceGroup) Contains(d *Device) bool {
+	if g.Channel != "" && g.Channel != d.Channel {
+		return false
+	}
+	for k, v := range g.Labels {
+		got, ok := d.Labels[k]
+		if !ok || v != "*" && got != v {
+			return false
+		}
+	}
+	if g.OS != "" && !strings.EqualFold(g.OS, d.Info.OS) {
+		return false
+	}
+	if g.Arch != "" && !strings.EqualFold(g.Arch, d.Info.Arch) {
+		return false
+	}
+	if len(g.DeviceIDs) > 0 && !slices.Contains(g.DeviceIDs, d.ID) {
+		return false
+	}
+	return true
 }

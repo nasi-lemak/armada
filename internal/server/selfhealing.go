@@ -116,6 +116,9 @@ func (s *Server) handleSaveSelfHealing(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if !s.groupExists(w, r, req.Selector) {
+		return
+	}
 	if err := validateSelfHealing(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

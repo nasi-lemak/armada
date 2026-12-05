@@ -178,6 +178,9 @@ func (s *Server) handleCreateMaintenance(w http.ResponseWriter, r *http.Request)
 	if !readJSON(w, r, &m) {
 		return
 	}
+	if !s.groupExists(w, r, m.Selector) {
+		return
+	}
 	now := s.now()
 	m.ID, m.CreatedAt, m.CreatedBy = newID("mnt"), now, ""
 	if p := principalFrom(ctx); p != nil {
@@ -204,7 +207,7 @@ func (s *Server) checkMaintenance(ctx context.Context, p *principal, m *api.Main
 	if len(m.Name) > 100 || len(m.Note) > 1000 {
 		return bad("name is limited to 100 characters and note to 1000")
 	}
-	if m.Selector.Channel == "" && len(m.Selector.Labels) == 0 && len(m.Selector.DeviceIDs) == 0 {
+	if m.Selector.Channel == "" && len(m.Selector.Labels) == 0 && len(m.Selector.DeviceIDs) == 0 && m.Selector.Group == "" {
 		return bad("say which devices: device_ids, labels or channel")
 	}
 	if len(m.Selector.DeviceIDs) > 1000 {

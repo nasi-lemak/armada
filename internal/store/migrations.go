@@ -180,6 +180,13 @@ CREATE TABLE IF NOT EXISTS held_notifications (
 );
 CREATE INDEX IF NOT EXISTS held_notifications_channel ON held_notifications(channel_id, id);
 `},
+	{Version: 22, Name: "device groups", SQL: `
+CREATE TABLE IF NOT EXISTS device_groups (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+`},
 	// Append new migrations here.
 }
 

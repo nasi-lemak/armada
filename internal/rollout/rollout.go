@@ -6,6 +6,7 @@ package rollout
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -29,6 +30,10 @@ func InStage(d *api.Deployment, deviceID string) bool {
 // Matches reports whether the selector targets the device.
 func Matches(s api.Selector, dev *api.Device) bool {
 	if s.Channel != "" && s.Channel != dev.Channel {
+		return false
+	}
+	// Group membership is worked out by the store when it loads a device.
+	if s.Group != "" && !slices.Contains(dev.Groups, s.Group) {
 		return false
 	}
 	for k, v := range s.Labels {

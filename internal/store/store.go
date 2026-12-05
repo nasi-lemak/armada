@@ -26,6 +26,7 @@ type Store struct {
 	db        *sql.DB
 	migration MigrationInfo
 	devs      deviceCache
+	groups    groupCache
 	eventMu   sync.Mutex // appends to the activity log's hash chain one at a time
 }
 
@@ -313,12 +314,22 @@ func (s *Store) SetLicenseRevoked(ctx context.Context, id string, revoked bool) 
 
 // GetDevice loads a device by ID.
 func (s *Store) GetDevice(ctx context.Context, id string) (*api.Device, error) {
-	return scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = ?`, id))
+	return s.withGroups(ctx)(scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = ?`, id)))
+}
+
+// withGroups fills in a loaded device's groups.
+func (s *Store) withGroups(ctx context.Context) func(*api.Device, error) (*api.Device, error) {
+	return func(d *api.Device, err error) (*api.Device, error) {
+		if err == nil {
+			s.setGroups(ctx, d)
+		}
+		return d, err
+	}
 }
 
 // GetDeviceByKeyHash authenticates a device.
 func (s *Store) GetDeviceByKeyHash(ctx context.Context, keyHash string) (*api.Device, error) {
-	return scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE key_hash = ?`, keyHash))
+	return s.withGroups(ctx)(scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE key_hash = ?`, keyHash)))
 }
 
 // ListDevices returns the fleet's devices ordered by name: every device but
@@ -376,16 +387,26 @@ func (s *Store) listDevices(ctx context.Context, q string, args ...any) ([]*api.
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []*api.Device
 	for rows.Next() {
 		d, err := scanDevice(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	// Groups only once the rows are closed: there is one connection, and
+	// loading the groups may need it.
+	for _, d := range out {
+		s.setGroups(ctx, d)
+	}
+	return out, nil
 }
 
 // RecordHeartbeat stores what a device reported.

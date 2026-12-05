@@ -12,6 +12,7 @@ const routes = [
   [/^#\/devices\/([\w-]+)$/, 'devices', viewDevice],
   [/^#\/bulk\/([\w-]+)$/, 'devices', viewBulk, 'operator'],
   [/^#\/schedules$/, 'devices', viewSchedules, 'operator'],
+  [/^#\/groups$/, 'devices', viewDeviceGroups, 'fleet'],
   [/^#\/labels\?(.*)$/, 'devices', viewLabels],
   [/^#\/webhooks$/, 'activity', viewWebhooks, 'operator'],
   [/^#\/api$/, 'account', viewAPIDocs],

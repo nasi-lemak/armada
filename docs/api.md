@@ -86,6 +86,7 @@ armadactl webhooks list
 | `GET /api/v1/devices/{id}/outages` | A device's outages, with cause (network or restart) and the agent's last error |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1 document of the admin API |
 | `GET /api/v1/labels?ids=dev_a,dev_b` | Asset label data: name, serial, asset tag, device URL and its QR code as an SVG path |
+| `GET/POST /api/v1/groups`, `PUT/DELETE /api/v1/groups/{id}` | [Device groups](inventory.md#device-groups); the list has each group's device count. Use a group in any selector as `"group": "grp_…"`, and filter devices with `GET /api/v1/devices?group=` |
 | `GET/POST /api/v1/scheduled-actions`, `PUT/DELETE /api/v1/scheduled-actions/{id}`, `POST /api/v1/scheduled-actions/{id}/run` | Scheduled actions |
 | `GET /api/v1/registrations`, `POST /api/v1/registrations/import` (CSV body; `dry_run=1`), `DELETE /api/v1/registrations/{serial}` | Pre-registration and bulk import |
 | `GET /api/v1/devices/{id}/timeline` | A device's timeline. `kinds` (alert, update, action, lifecycle, cert, health, config, maintenance, other), `limit` (up to 200), `cursor` (the previous page's `next`) |

@@ -84,6 +84,7 @@ It has three parts, all in Go with no external services:
   - [CSV import and pre-registration by serial](docs/inventory.md#pre-registration-and-bulk-import);
   - a [customer/project picker](docs/customers.md), with a *Needs attention* view: software
     not yet updated, certificates to renew, and disconnections;
+  - [device groups](docs/inventory.md#device-groups): saved sets of devices to target rollouts, schedules and rules;
   - [scheduled actions](docs/bulk-operations.md#scheduled-actions), such as nightly reboots;
   - printable [QR asset labels](docs/inventory.md);
   - [event webhooks](docs/api.md#event-webhooks);
@@ -306,7 +307,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Health monitoring](docs/health.md) | Built-in health checks and program monitors |
 | [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates |
 | [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), acknowledging, maintenance, alerts for client accounts |
-| [Device inventory](docs/inventory.md) | Serials, asset tags, locations, pre-registration, CSV import and export, QR labels |
+| [Device inventory](docs/inventory.md) | Serials, asset tags, locations, device groups, pre-registration, CSV import and export, QR labels |
 | [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
 | [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |

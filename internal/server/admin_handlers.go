@@ -143,7 +143,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	sel := api.Selector{Channel: q.Get("channel"), Labels: map[string]string{}}
+	sel := api.Selector{Channel: q.Get("channel"), Labels: map[string]string{}, Group: q.Get("group")}
 	for _, l := range q["label"] {
 		k, v, ok := strings.Cut(l, "=")
 		if !ok {
@@ -973,6 +973,9 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateDeploymentRequest
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if !s.groupExists(w, r, req.Selector) {
 		return
 	}
 	d, err := s.createDeployment(r.Context(), req)

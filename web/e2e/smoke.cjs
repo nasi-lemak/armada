@@ -288,6 +288,23 @@ async function visit(page, who, hash, expectHeading) {
   const rows = (await admin.$$('#view table tbody tr')).length;
   if (rows !== fleet.length) fail(`bulk progress page lists ${rows} devices, expected ${fleet.length}`);
 
+  // Device groups: save acme's devices as a group, then filter the device list by it.
+  await visit(admin, 'admin', '#/groups', 'Device groups');
+  await admin.click('#view button:has-text("New group")');
+  await admin.fill('#view input[aria-label="Name"]', 'Smoke acme kiosks');
+  await admin.fill('#view input[aria-label="Labels"]', 'customer=acme');
+  for (const p of await a11y.check(admin, 'admin #/groups form')) fail('accessibility: ' + p);
+  await admin.click('#view form button:has-text("Save")');
+  await admin.waitForSelector('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]', { timeout: 5000 }).catch(() => fail('group not listed'));
+  const acmeCount = (await api('GET', '/api/v1/devices?label=customer=acme')).length;
+  const groupLink = await admin.textContent('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]');
+  if (!groupLink.startsWith(acmeCount + ' device')) fail(`group lists "${groupLink}", expected ${acmeCount} devices`);
+  await admin.click('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]');
+  await admin.waitForTimeout(800);
+  const grouped = await admin.$eval('#view table', t => t.querySelectorAll('tbody tr.clickable').length); // the device list, not recent bulk operations
+  if (grouped !== acmeCount) fail(`devices filtered by group: ${grouped} rows, expected ${acmeCount}`);
+  for (const p of await a11y.check(admin, 'admin #/devices?group=')) fail('accessibility: ' + p);
+
   // Scheduled actions: create a nightly reboot for acme, then run it now.
   await visit(admin, 'admin', '#/schedules', 'Scheduled actions');
   await admin.click('#view button:has-text("New scheduled action")');

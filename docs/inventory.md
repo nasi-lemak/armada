@@ -84,3 +84,41 @@ armadactl registrations delete SN-0001
 ---
 
 [← Armada documentation](../README.md#documentation)
+
+## Device groups
+
+A device group is a saved, named set of devices: "Kuala Lumpur kiosks",
+"arm64 Linux on beta", "the five devices in the pilot". Define it once and
+pick it wherever you choose devices, instead of retyping the same labels.
+
+A group says which devices are in it by any of:
+
+- **labels** (`site=kl role=kiosk`; `role=*` means any value of `role`);
+- **channel**;
+- **operating system** and **architecture**;
+- **device IDs**, for a hand-picked set.
+
+A device is in the group when it matches *everything* given. Membership
+follows the devices: relabel a device, or move it to another channel, and it
+joins or leaves the group. Change the group's definition and every rollout,
+schedule and rule that uses it picks up the new set.
+
+Set groups up under **Devices → Groups** (fleet-wide operators). Then:
+
+- filter the device list by group (the URL keeps it, so the view can be bookmarked);
+- target a rollout, scheduled action, self-healing rule, monitor, alert rule,
+  maintenance window or bulk operation at a group (`"selector": {"group": "grp_…"}`
+  in the API, `--group ID` in `armadactl`). A group narrows the other
+  criteria in the selector; it doesn't widen them.
+
+```bash
+armadactl device-groups create --name "KL kiosks" --label site=kl --label role=kiosk
+armadactl deployments create --release rel_… --group grp_…
+armadactl devices list --group grp_…
+```
+
+A group can't be deleted while a running or scheduled rollout, a scheduled
+action, a rule, a monitor or a maintenance window uses it; the error names
+them. Groups are not a way to limit what people can see: user and client
+access is still scoped by labels and channel, so changing a group never
+changes who sees which devices.

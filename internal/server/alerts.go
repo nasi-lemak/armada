@@ -487,6 +487,9 @@ func alertAccess(p *principal, sc api.Selector, channel bool) (see, edit bool) {
 // Admins may leave it empty (a vendor object). Others must name one where
 // they are operators, or have exactly one such scope.
 func pickClientScope(p *principal, sc api.Selector, channel bool, what string) (api.Selector, error) {
+	if sc.Group != "" || len(sc.DeviceIDs) > 0 {
+		return sc, errors.New("a client is named by labels (e.g. customer=acme), not a device group or device IDs")
+	}
 	if !scopeEmpty(sc) || p.fleetRole() == api.RoleAdmin {
 		if _, edit := alertAccess(p, sc, channel); !edit {
 			return sc, fmt.Errorf("you can only manage %s for clients where you are an operator", what)
@@ -802,6 +805,9 @@ func (s *Server) handleListAlertRules(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request) {
 	var rule api.AlertRule
 	if !readJSON(w, r, &rule) {
+		return
+	}
+	if !s.groupExists(w, r, rule.Selector) {
 		return
 	}
 	ctx := r.Context()

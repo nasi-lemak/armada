@@ -39,6 +39,7 @@ func (c *cli) selfHealing(verb string, args []string) error {
 		name := fs.String("name", "", "")
 		check := fs.String("check", "", "")
 		minStatus := fs.String("when", "critical", "")
+		group := fs.String("group", "", "")
 		service := fs.String("restart", "", "")
 		attempts := fs.Int("max-attempts", 0, "")
 		cooldown := fs.Int("cooldown", 0, "")
@@ -52,7 +53,7 @@ func (c *cli) selfHealing(verb string, args []string) error {
 		if err != nil {
 			return err
 		}
-		r := api.SelfHealingRule{Name: *name, Enabled: true, Check: *check, MinStatus: *minStatus, Selector: api.Selector{Labels: labels},
+		r := api.SelfHealingRule{Name: *name, Enabled: true, Check: *check, MinStatus: *minStatus, Selector: api.Selector{Labels: labels, Group: *group},
 			MaxAttempts: *attempts, CooldownMinutes: *cooldown}
 		switch {
 		case *service != "" && len(pos) > 0:

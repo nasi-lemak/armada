@@ -45,6 +45,7 @@ func (c *cli) maintenance(verb string, args []string) error {
 		windows := fs.String("windows", "", "")
 		days := fs.String("days", "", "")
 		tz := fs.String("tz", "", "")
+		group := fs.String("group", "", "")
 		channel := fs.String("channel", "", "")
 		alertsOnly := fs.Bool("alerts-only", false, "")
 		updatesOnly := fs.Bool("updates-only", false, "")
@@ -56,7 +57,7 @@ func (c *cli) maintenance(verb string, args []string) error {
 			return err
 		}
 		m := api.Maintenance{Name: *name, Note: *note, Windows: *windows, TimeZone: *tz,
-			Selector: api.Selector{Channel: *channel, DeviceIDs: devices}}
+			Selector: api.Selector{Channel: *channel, DeviceIDs: devices, Group: *group}}
 		var err error
 		if m.Selector.Labels, err = labelsOf(labels); err != nil {
 			return err

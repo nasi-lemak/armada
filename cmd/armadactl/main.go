@@ -38,7 +38,7 @@ Connection (flags or environment):
 
 Commands:
   status                                     fleet overview
-  devices list [--channel C] [--label K=V] [--status online|offline] [--lifecycle active|spare|repair|retired|all] [--csv]
+  devices list [--channel C] [--label K=V] [--group ID] [--status online|offline] [--lifecycle active|spare|repair|retired|all] [--csv]
   devices get <id>                           details, update history, actions
   devices netcheck <id>                      test the device's route to the server and print the report
   devices timeline <id> [--kinds alert,update,...] [--limit N]   history: activity, alerts, updates, maintenance
@@ -70,7 +70,7 @@ Commands:
   deployments list [--status running,paused]
   deployments get <id>
   deployments create --release <id> [--name N] [--channel C] [--label K=V]...
-                  [--device ID]... [--stages 5,25,100] [--stage-duration 15m]
+                  [--group ID] [--device ID]... [--stages 5,25,100] [--stage-duration 15m]
                   [--max-failure-rate 0.2] [--min-samples 3] [--manual]
                   [--allow-downgrade] [--start-at "2026-12-01 02:00"]
                   [--windows 22:00-05:00] [--days mon,tue,wed,thu,fri] [--tz Asia/Singapore]
@@ -86,8 +86,12 @@ Monitoring and alerts:
   monitors create --name N --type http|tcp|systemd|process|command [--target T]
                   [--interval 60] [--contains S] [--label K=V]... [-- command args]
   monitors delete <id>
+  device-groups list                         saved sets of devices and how many each has
+  device-groups create --name N [--label K=V]... [--channel C] [--os linux] [--arch arm64] [--device ID]...
+                                             all must match; use the ID as --group elsewhere
+  device-groups delete <id>
   self-healing list
-  self-healing create --name N --check "service kiosk" [--when critical|warning] [--label K=V]...
+  self-healing create --name N --check "service kiosk" [--when critical|warning] [--label K=V]... [--group ID]
                       [--max-attempts 3] [--cooldown 10] (--restart SERVICE | -- COMMAND ARGS...)
                                              fix a failing check on the device itself, then check again
   self-healing delete <id>
@@ -115,7 +119,7 @@ Monitoring and alerts:
   alerts ack <id> [--note "replacing the disk"]   stop repeat notifications (getting worse still notifies)
   alerts unack <id>
 
-Bulk operations (pick devices with --device ID... | --label K=V... | --channel C | --all;
+Bulk operations (pick devices with --device ID... | --label K=V... | --channel C | --group ID | --all;
 without --yes they only preview what would happen):
   bulk reboot|restart-agent|wake|lock|netcheck <devices> [--yes]
   bulk exec <devices> [--yes] -- <command> [args...]
@@ -162,10 +166,10 @@ Maintenance (alerts held and updates paused for the covered devices):
   openapi                                    print the API's OpenAPI document (JSON)
   sites list | sites add NAME [NOTE] | sites token|delete ID | sites import ID FILE   (on a central server)
   site status | site export [-o FILE]        (on a site server: its reports to the central one)
-  schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C]
+  schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C] [--group ID]
                    [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MINUTES] [--command "..."] [--paused]
   maintenance list [--all]
-  maintenance start --device ID|--label K=V|--channel C --for 2h [--note N] [--name N]
+  maintenance start --device ID|--label K=V|--channel C|--group ID --for 2h [--note N] [--name N]
                     [--alerts-only|--updates-only] [--client K=V]...
   maintenance schedule ... --start "2026-12-01 01:00" --end "2026-12-01 05:00" [--tz Europe/Berlin]
   maintenance schedule ... --windows 02:00-04:00 [--days sun] [--tz Asia/Singapore] [--end ...]
@@ -283,6 +287,8 @@ func (c *cli) run(args []string) error {
 		return c.apps(verb, rest)
 	case "monitors", "monitor":
 		return c.monitors(verb, rest)
+	case "device-groups", "device-group":
+		return c.deviceGroups(verb, rest)
 	case "self-healing", "heal":
 		return c.selfHealing(verb, rest)
 	case "channels", "channel":
@@ -621,6 +627,7 @@ func (c *cli) devices(verb string, args []string) error {
 		asCSV := fs.Bool("csv", false, "")
 		channel := fs.String("channel", "", "")
 		status := fs.String("status", "", "")
+		group := fs.String("group", "", "")
 		lifecycle := fs.String("lifecycle", "", "")
 		var labels multiFlag
 		fs.Var(&labels, "label", "")
@@ -630,6 +637,9 @@ func (c *cli) devices(verb string, args []string) error {
 		q := url.Values{}
 		if *lifecycle != "" {
 			q.Set("lifecycle", *lifecycle)
+		}
+		if *group != "" {
+			q.Set("group", *group)
 		}
 		if *channel != "" {
 			q.Set("channel", *channel)
@@ -1237,6 +1247,7 @@ func (c *cli) deployments(verb string, args []string) error {
 		release := fs.String("release", "", "")
 		name := fs.String("name", "", "")
 		channel := fs.String("channel", "", "")
+		group := fs.String("group", "", "")
 		stages := fs.String("stages", "", "")
 		stageDur := fs.Duration("stage-duration", -1, "")
 		maxFail := fs.Float64("max-failure-rate", -1, "")
@@ -1260,7 +1271,7 @@ func (c *cli) deployments(verb string, args []string) error {
 		if *release == "" {
 			return errors.New("--release is required")
 		}
-		req := api.CreateDeploymentRequest{Name: *name, ReleaseID: *release, Selector: api.Selector{Channel: *channel, DeviceIDs: devices}}
+		req := api.CreateDeploymentRequest{Name: *name, ReleaseID: *release, Selector: api.Selector{Channel: *channel, DeviceIDs: devices, Group: *group}}
 		if req.Selector.Labels, err = labelsOf(labels); err != nil {
 			return err
 		}

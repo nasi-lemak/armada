@@ -51,6 +51,7 @@ async function viewDeployments(root) {
   const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Channel' });
   const labelsIn = h('input', { placeholder: 'site=sg role=kiosk', 'aria-label': 'Labels' });
   const devIn = h('input', { placeholder: 'dev_… (comma separated)', 'aria-label': 'Device IDs' });
+  const groupIn = groupPicker('Target group');
   const strat = strategyFields();
   append(form, h('h2', {}, 'New deployment'),
     h('form', { class: 'stack', onsubmit: async e => {
@@ -59,7 +60,7 @@ async function viewDeployments(root) {
       try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
       const body = {
         name: nameIn.value, release_id: relSel.value, strategy: strat.value(),
-        selector: { channel: chanIn.value.trim(), labels, device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) },
+        selector: { channel: chanIn.value.trim(), labels, group: groupIn.value || undefined, device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) },
       };
       const d = await guard(() => api('POST', '/api/v1/deployments', body));
       if (d) toast(d.status === 'scheduled' ? 'Deployment scheduled' : 'Deployment started');
@@ -70,7 +71,8 @@ async function viewDeployments(root) {
       h('label', {}, 'Name', nameIn),
       h('label', {}, 'Target channel', chanIn),
       h('label', {}, 'Target labels', labelsIn),
-      h('label', {}, 'Target devices', devIn)),
+      h('label', {}, 'Target devices', devIn),
+      h('label', {}, 'Target group', groupIn)),
     h('div', { class: 'form-grid' }, strat.nodes),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start rollout'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => form.classList.add('hidden') }, 'Cancel'))));
@@ -80,6 +82,7 @@ async function viewDeployments(root) {
       const rels = await guard(() => api('GET', '/api/v1/releases'));
       if (!rels) return;
       if (!rels.length) return toast('Upload a release first.', true);
+      await guard(() => groupIn.load());
       replace(relSel, rels.map(r => h('option', { value: r.id }, `${r.package} ${r.version} (${r.channel}${r.os || r.arch ? ', ' + (r.os || 'any') + '/' + (r.arch || 'any') : ''})`)));
       form.classList.remove('hidden');
       relSel.focus();
@@ -132,7 +135,8 @@ async function viewDeployment(root, id) {
         d.created_by ? h('div', { class: 'muted' }, 'started by ' + d.created_by + (d.approved_by ? ' · approved by ' + d.approved_by : d.needs_approval ? ' · needs approval by someone else to go past the first stage' : '')) : null), ...buttons.map(b => (b.classList.add('need-operator'), b))));
 
     const sel = d.selector;
-    const selParts = [sel.channel && 'channel ' + sel.channel, ...sortedEntries(sel.labels).map(([k, v]) => k + '=' + v),
+    if (sel.group) await guard(() => loadDeviceGroups());
+    const selParts = [sel.group && 'group ' + groupName(sel.group), sel.channel && 'channel ' + sel.channel, ...sortedEntries(sel.labels).map(([k, v]) => k + '=' + v),
       sel.device_ids && sel.device_ids.length && sel.device_ids.length + ' specific device(s)'].filter(Boolean);
     replace(summary,
       h('div', { class: 'grid cols-2' },

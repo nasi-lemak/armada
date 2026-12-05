@@ -121,6 +121,9 @@ func (s *Server) handleCreateMonitor(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &m) {
 		return
 	}
+	if !s.groupExists(w, r, m.Selector) {
+		return
+	}
 	m.ID = newID("mon")
 	s.saveMonitor(w, r, &m, true)
 }
@@ -136,6 +139,9 @@ func (s *Server) handleUpdateMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	var m api.Monitor
 	if !readJSON(w, r, &m) {
+		return
+	}
+	if !s.groupExists(w, r, m.Selector) {
 		return
 	}
 	m.ID, m.CreatedAt = old.ID, old.CreatedAt

@@ -40,7 +40,10 @@ func (s *Server) groupMappings(ctx context.Context) ([]*api.GroupMapping, error)
 	return ms, nil
 }
 
-func scopeEmpty(sel api.Selector) bool { return sel.Channel == "" && len(sel.Labels) == 0 }
+// scopeEmpty: no labels, channel or group (a group narrows, never widens).
+func scopeEmpty(sel api.Selector) bool {
+	return sel.Channel == "" && len(sel.Labels) == 0 && sel.Group == ""
+}
 
 // normalizeGrants merges grants on the same devices (keeping the highest
 // role), drops grants a fleet-wide grant already covers with an equal or

@@ -8,6 +8,7 @@ async function viewDevices(root, query) {
   const kindSel = h('select', { 'aria-label': 'Kind filter' }, [['', 'All kinds'], ['agent', 'Agents'], ['peripheral', 'Peripherals']].map(([v, l]) => h('option', { value: v }, l)));
   const lifeSel = h('select', { 'aria-label': 'Lifecycle filter' }, [['', 'In the fleet'], ['active', 'In service'], ['spare', 'Spares'],
     ['repair', 'In repair'], ['retired', 'Retired'], ['all', 'All, with retired']].map(([v, l]) => h('option', { value: v }, l)));
+  const groupSel = groupPicker('Group filter', 'All groups');
   const list = h('div', { class: 'card flush' });
   const count = h('span', {});
   const selected = new Set();
@@ -15,6 +16,7 @@ async function viewDevices(root, query) {
   // Filters live in the URL, so a view can be bookmarked, shared and kept on refresh.
   const params = new URLSearchParams(query || '');
   search.value = params.get('q') || '';
+  await guard(() => groupSel.load(params.get('group')));
   for (const [el, key] of [[status, 'status'], [healthSel, 'health'], [kindSel, 'kind'], [lifeSel, 'lifecycle']]) {
     const v = params.get(key);
     if (v && [...el.options].some(o => o.value === v)) el.value = v;
@@ -22,7 +24,7 @@ async function viewDevices(root, query) {
   const syncURL = () => {
     const p = new URLSearchParams();
     if (search.value.trim()) p.set('q', search.value.trim());
-    for (const [el, key] of [[status, 'status'], [healthSel, 'health'], [kindSel, 'kind'], [lifeSel, 'lifecycle']]) if (el.value) p.set(key, el.value);
+    for (const [el, key] of [[status, 'status'], [healthSel, 'health'], [kindSel, 'kind'], [lifeSel, 'lifecycle'], [groupSel, 'group']]) if (el.value) p.set(key, el.value);
     const hash = '#/devices' + (p.toString() ? '?' + p : '');
     if (location.hash !== hash) history.replaceState(null, '', hash);
   };
@@ -40,9 +42,10 @@ async function viewDevices(root, query) {
     saveText(`devices-${new Date().toISOString().slice(0, 10)}.csv`, [head, ...rows].map(r => r.map(cell).join(',')).join('\n') + '\n', 'text/csv');
   };
   const recent = h('div', { class: 'need-operator mt' });
-  append(root, pageHead('Devices', count, h('a', { class: 'btn need-operator', href: '#/schedules' }, 'Scheduled actions'),
+  append(root, pageHead('Devices', count, h('a', { class: 'btn fleet-only', href: '#/groups' }, 'Groups'),
+    h('a', { class: 'btn need-operator', href: '#/schedules' }, 'Scheduled actions'),
     h('a', { class: 'btn primary need-operator', href: '#/enroll' }, 'Enroll devices')),
-    h('div', { class: 'toolbar' }, search, status, healthSel, kindSel, lifeSel,
+    h('div', { class: 'toolbar' }, search, status, healthSel, kindSel, lifeSel, groupSel,
       h('button', { class: 'btn', onclick: exportCSV, title: 'The devices shown, with their inventory, as a spreadsheet' }, 'Export CSV')),
     bulk.el, h('div', { class: 'spacer' }), list, recent);
   let devices = [];
@@ -50,7 +53,8 @@ async function viewDevices(root, query) {
     const q = search.value.trim().toLowerCase();
     const names = Object.fromEntries(devices.map(d => [d.id, d.name]));
     const shown = devices.filter(d => (!status.value || d.status === status.value) && (!healthSel.value || d.health === healthSel.value) &&
-      (!kindSel.value || (kindSel.value === 'peripheral') === !!d.parent_id) && (!q || [
+      (!kindSel.value || (kindSel.value === 'peripheral') === !!d.parent_id) &&
+      (!groupSel.value || (d.groups || []).includes(groupSel.value)) && (!q || [
       d.id, d.name, d.channel, d.info.hostname, d.info.model, d.info.machine_id, d.info.serial, ...(d.info.ips || []),
       ...Object.values(d.inventory || {}),
       ...Object.entries(d.labels).map(([k, v]) => k + '=' + v),
@@ -88,7 +92,7 @@ async function viewDevices(root, query) {
       devices.length ? 'No devices match.' : 'No devices enrolled yet. Create an enrollment token to add one.'));
   }
   search.addEventListener('input', render);
-  [status, healthSel, kindSel].forEach(el => el.addEventListener('change', render));
+  [status, healthSel, kindSel, groupSel].forEach(el => el.addEventListener('change', render));
   lifeSel.addEventListener('change', () => guard(refresh));
   async function refresh() {
     const [devs, ops] = await Promise.all([
@@ -134,7 +138,7 @@ function scheduleWhen(sa) {
 }
 function scheduleTargets(sa) {
   const sel = sa.selector || {};
-  const parts = [sel.channel && 'channel ' + sel.channel, ...sortedEntries(sel.labels).map(([k, v]) => k + '=' + v),
+  const parts = [sel.group && 'group ' + groupName(sel.group), sel.channel && 'channel ' + sel.channel, ...sortedEntries(sel.labels).map(([k, v]) => k + '=' + v),
     sel.device_ids && sel.device_ids.length && `${sel.device_ids.length} chosen devices`].filter(Boolean);
   return parts.join(' · ') || (sa.client_scope && Object.keys(sa.client_scope.labels || {}).length ? 'all of this client\'s devices' : 'all devices');
 }
@@ -157,6 +161,7 @@ async function viewSchedules(root) {
   const cmdRow = h('label', { class: 'hidden' }, 'Command (runs as the agent\'s user)', cmdIn);
   const labelsIn = h('input', { placeholder: 'site=sg role=kiosk', 'aria-label': 'Device labels' });
   const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Device channel' });
+  const groupIn = groupPicker('Device group');
   const allIn = h('input', { type: 'checkbox' });
   const atIn = h('input', { type: 'time', value: '03:00', required: true, 'aria-label': 'Time' });
   const tzIn = h('input', { value: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', 'aria-label': 'Time zone' });
@@ -174,6 +179,7 @@ async function viewSchedules(root) {
     cmdIn.value = sa && sa.args ? sa.args.join(' ') : '';
     labelsIn.value = sa ? sortedEntries(sa.selector.labels).map(([k, v]) => k + '=' + v).join(' ') : '';
     chanIn.value = sa ? sa.selector.channel || '' : '';
+    groupIn.value = sa ? sa.selector.group || '' : '';
     allIn.checked = sa ? !!sa.all : false;
     atIn.value = sa ? sa.at : '03:00';
     if (sa) tzIn.value = sa.time_zone || 'UTC';
@@ -190,7 +196,7 @@ async function viewSchedules(root) {
     try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
     const body = {
       name: nameIn.value.trim(), operation: opSel.value, args: opSel.value === 'exec' ? cmdIn.value.trim().split(/\s+/).filter(Boolean) : [],
-      selector: { labels, channel: chanIn.value.trim() || undefined, device_ids: editing ? editing.selector.device_ids : undefined },
+      selector: { labels, channel: chanIn.value.trim() || undefined, group: groupIn.value || undefined, device_ids: editing ? editing.selector.device_ids : undefined },
       all: allIn.checked, at: atIn.value, time_zone: tzIn.value.trim(), days: dayBoxes.filter(b => b.checked).map(b => b.value),
       hold_alerts_minutes: parseInt(holdIn.value || '0', 10), enabled: enabledIn.checked,
     };
@@ -203,7 +209,7 @@ async function viewSchedules(root) {
   } },
   h('div', { class: 'form-grid' },
     h('label', {}, 'Name', nameIn), h('label', {}, 'Action', opSel), cmdRow,
-    h('label', {}, 'Devices with labels', labelsIn), h('label', {}, 'Channel', chanIn),
+    h('label', {}, 'Devices with labels', labelsIn), h('label', {}, 'Channel', chanIn), h('label', {}, 'In group', groupIn),
     h('label', {}, 'Time', atIn), h('label', {}, 'Time zone', tzIn),
     h('label', { title: 'A maintenance window on the devices from each run, so a reboot doesn\'t page anyone. 0: none.' }, 'Hold alerts (minutes)', holdIn)),
   h('label', { class: 'check' }, allIn, 'Every device I can see (when no labels or channel are given)'),
@@ -244,6 +250,7 @@ async function viewSchedules(root) {
           if (await guard(() => api('DELETE', '/api/v1/scheduled-actions/' + sa.id), 'Deleted') !== undefined) refresh();
         } }, 'Delete'))))), 'Nothing is scheduled yet.'));
   }
+  await guard(() => groupIn.load());
   await guard(refresh);
   return refresh;
 }
@@ -903,4 +910,102 @@ function logsCard(id, getDevice) {
   h('div', { class: 'btn-row' }, submit, save), status);
   const el = h('div', { class: 'card need-support' }, h('h2', {}, 'Logs'), form, out);
   return { el };
+}
+
+// ---------- device groups ----------
+
+// Device groups are fleet-wide (client accounts don't see them). The list
+// is kept for the page so pickers and target descriptions can name groups.
+let deviceGroups = null;
+async function loadDeviceGroups(force) {
+  if (!fleetWide()) return (deviceGroups = []);
+  if (!deviceGroups || force) deviceGroups = await api('GET', '/api/v1/groups');
+  return deviceGroups;
+}
+const groupName = id => ((deviceGroups || []).find(g => g.id === id) || {}).name || id;
+
+// groupPicker is a select of device groups (hidden when there are none).
+function groupPicker(label, anyText) {
+  const sel = h('select', { 'aria-label': label }, h('option', { value: '' }, anyText || 'No group'));
+  sel.load = async value => {
+    const gs = await loadDeviceGroups(true);
+    replace(sel, h('option', { value: '' }, anyText || 'No group'), gs.map(g => h('option', { value: g.id }, g.name)));
+    if (value && gs.some(g => g.id === value)) sel.value = value;
+    (sel.closest('label') || sel).classList.toggle('hidden', !gs.length);
+    return sel;
+  };
+  return sel;
+}
+
+function groupRule(g) {
+  return [...sortedEntries(g.labels).map(([k, v]) => v === '*' ? 'has ' + k : k + '=' + v), g.channel && 'channel ' + g.channel,
+    g.os && g.os, g.arch && g.arch, g.device_ids && g.device_ids.length && `${g.device_ids.length} chosen device${g.device_ids.length === 1 ? '' : 's'}`]
+    .filter(Boolean).join(' · ');
+}
+
+async function viewDeviceGroups(root) {
+  const list = h('div', { class: 'card flush' });
+  const formCard = h('div', { class: 'card hidden need-operator' });
+  const formTitle = h('h2', {}, 'New device group');
+  const nameIn = h('input', { required: true, placeholder: 'Kuala Lumpur kiosks', 'aria-label': 'Name' });
+  const descIn = h('input', { placeholder: 'optional', 'aria-label': 'Description' });
+  const labelsIn = h('input', { placeholder: 'site=kl role=kiosk (role=* : any value)', 'aria-label': 'Labels' });
+  const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Channel' });
+  const osIn = h('select', { 'aria-label': 'Operating system' }, [['', 'Any'], ['linux', 'Linux'], ['android', 'Android'], ['windows', 'Windows'], ['darwin', 'macOS']].map(([v, l]) => h('option', { value: v }, l)));
+  const archIn = h('select', { 'aria-label': 'Architecture' }, [['', 'Any'], ['amd64', 'amd64'], ['arm64', 'arm64'], ['arm', 'arm']].map(([v, l]) => h('option', { value: v }, l)));
+  const devIn = h('textarea', { rows: 2, placeholder: 'dev_… (optional; one per line or comma separated)', 'aria-label': 'Device IDs', class: 'mono' });
+  let editing = null;
+  const openForm = g => {
+    editing = g || null;
+    formTitle.textContent = g ? 'Edit ' + g.name : 'New device group';
+    nameIn.value = g ? g.name : '';
+    descIn.value = g ? g.description || '' : '';
+    labelsIn.value = g ? sortedEntries(g.labels).map(([k, v]) => k + '=' + v).join(' ') : '';
+    chanIn.value = g ? g.channel || '' : '';
+    osIn.value = g ? g.os || '' : '';
+    archIn.value = g ? g.arch || '' : '';
+    devIn.value = g && g.device_ids ? g.device_ids.join('\n') : '';
+    formCard.classList.remove('hidden');
+    nameIn.focus();
+  };
+  append(formCard, formTitle, h('form', { class: 'stack', onsubmit: async e => {
+    e.preventDefault();
+    let labels;
+    try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
+    const body = { name: nameIn.value.trim(), description: descIn.value.trim(), labels, channel: chanIn.value.trim(), os: osIn.value, arch: archIn.value,
+      device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) };
+    const saved = await guard(() => editing ? api('PUT', '/api/v1/groups/' + editing.id, body) : api('POST', '/api/v1/groups', body), editing ? 'Saved' : 'Group added');
+    if (!saved) return;
+    formCard.classList.add('hidden');
+    refresh();
+  } },
+  h('p', { class: 'muted' }, 'A device is in the group when it matches everything you give here. Membership follows the devices: relabel one and it joins or leaves.'),
+  h('div', { class: 'form-grid' },
+    h('label', {}, 'Name', nameIn), h('label', {}, 'Description', descIn),
+    h('label', {}, 'Labels', labelsIn), h('label', {}, 'Channel', chanIn),
+    h('label', {}, 'Operating system', osIn), h('label', {}, 'Architecture', archIn),
+    h('label', { class: 'wide' }, 'Only these devices', devIn)),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save'),
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => formCard.classList.add('hidden') }, 'Cancel'))));
+
+  append(root, h('div', { class: 'crumb' }, h('a', { href: '#/devices' }, 'Devices'), ' / Device groups'),
+    pageHead('Device groups', 'Saved sets of devices to target rollouts, scheduled actions, self-healing and maintenance',
+      h('button', { class: 'btn primary need-operator', onclick: () => openForm() }, 'New group')),
+    h('div', { class: 'mb' }, formCard), list);
+
+  async function refresh() {
+    const gs = await loadDeviceGroups(true);
+    replace(list, table(['Group', 'Devices are', 'Devices', ''], gs.map(g => h('tr', {},
+      h('td', {}, h('strong', {}, g.name), g.description ? h('div', { class: 'muted' }, g.description) : null, h('div', { class: 'muted mono' }, g.id)),
+      h('td', {}, groupRule(g)),
+      h('td', {}, h('a', { href: '#/devices?group=' + encodeURIComponent(g.id) }, `${g.devices} device${g.devices === 1 ? '' : 's'}`)),
+      h('td', { class: 'nowrap need-operator' },
+        h('button', { class: 'btn small', onclick: () => openForm(g) }, 'Edit'), ' ',
+        h('button', { class: 'btn small danger', onclick: async () => {
+          if (confirm(`Delete the group ${g.name}? Devices aren't changed.`) && await guard(() => api('DELETE', '/api/v1/groups/' + g.id), 'Group deleted') !== undefined) refresh();
+        } }, 'Delete')))),
+      'No device groups yet. A group names a set of devices (by labels, channel, platform or ID) so rollouts and schedules can target it.'));
+  }
+  await guard(refresh);
+  return refresh;
 }
