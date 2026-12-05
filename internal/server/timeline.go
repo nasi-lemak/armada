@@ -23,7 +23,7 @@ import (
 // millisecond never come close.
 const maxTimelineSkip = 10000
 
-var timelineKinds = []string{"alert", "update", "action", "lifecycle", "connectivity", "cert", "health", "config", "maintenance", "other"}
+var timelineKinds = []string{"alert", "update", "action", "self-healing", "lifecycle", "connectivity", "cert", "health", "config", "maintenance", "other"}
 
 // eventKindTypes are the event types behind each kind ("other" is the rest).
 var eventKindTypes = map[string][]string{
@@ -32,6 +32,7 @@ var eventKindTypes = map[string][]string{
 	"connectivity": {"device.online"},
 	"cert":         {"cert.*"},
 	"health":       {"health.*"},
+	"self-healing": {"self_healing.*"},
 	"config":       {"config.*"},
 	"maintenance":  {"maintenance.*"},
 }

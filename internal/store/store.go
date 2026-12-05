@@ -579,6 +579,30 @@ func (s *Store) UpdateScheduledAction(ctx context.Context, id string, fn func(*a
 	return tx.Commit()
 }
 
+// PutSelfHealingRule creates or replaces a self-healing rule.
+func (s *Store) PutSelfHealingRule(ctx context.Context, r *api.SelfHealingRule) error {
+	return s.putDoc(ctx, "self_healing", r.ID, r.CreatedAt, r)
+}
+
+// GetSelfHealingRule loads a self-healing rule.
+func (s *Store) GetSelfHealingRule(ctx context.Context, id string) (*api.SelfHealingRule, error) {
+	var r api.SelfHealingRule
+	if err := s.getDoc(ctx, "self_healing", id, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListSelfHealingRules returns every self-healing rule, oldest first.
+func (s *Store) ListSelfHealingRules(ctx context.Context) ([]*api.SelfHealingRule, error) {
+	return listDocs[api.SelfHealingRule](ctx, s, "self_healing")
+}
+
+// DeleteSelfHealingRule removes a self-healing rule.
+func (s *Store) DeleteSelfHealingRule(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "self_healing", id)
+}
+
 // ListScheduledActions returns every scheduled action, oldest first.
 func (s *Store) ListScheduledActions(ctx context.Context) ([]*api.ScheduledAction, error) {
 	return listDocs[api.ScheduledAction](ctx, s, "scheduled_actions")

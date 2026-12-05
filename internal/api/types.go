@@ -738,6 +738,9 @@ type HeartbeatRequest struct {
 	// Backlog holds readings the agent took while it couldn't reach the
 	// server, oldest first (at most MaxBacklogPerHeartbeat per heartbeat).
 	Backlog []BacklogSample `json:"backlog,omitempty"`
+	// SelfHealing reports the fixes the agent applied since its last
+	// check-in, and whether they worked.
+	SelfHealing []SelfHealingReport `json:"self_healing,omitempty"`
 }
 
 // MaxBacklogPerHeartbeat bounds the readings one heartbeat carries.
@@ -769,6 +772,8 @@ type HeartbeatResponse struct {
 	Policy *DevicePolicy `json:"policy,omitempty"`
 	// Monitors are the server-defined checks this device should run.
 	Monitors []MonitorCheck `json:"monitors,omitempty"`
+	// SelfHealing are the fixes this device applies when a check fails.
+	SelfHealing []SelfHealingFix `json:"self_healing,omitempty"`
 	// PeripheralUpdates are firmware updates for peripherals behind this gateway.
 	PeripheralUpdates []UpdateInstruction `json:"peripheral_updates,omitempty"`
 	// Config is set when the device's configuration needs changing.
@@ -2118,4 +2123,67 @@ type CentralStatus struct {
 	LastPushAt *time.Time `json:"last_push_at,omitempty"`
 	LastOKAt   *time.Time `json:"last_ok_at,omitempty"`
 	LastError  string     `json:"last_error,omitempty"`
+}
+
+// ---- self-healing ----
+
+// SelfHealingRule fixes a failing health check on the device itself, as
+// soon as it fails: restart a service, or run a command. The agent then
+// checks again before reporting, so a fix that works raises no alert.
+type SelfHealingRule struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Enabled  bool     `json:"enabled"`
+	Selector Selector `json:"selector"` // which devices; empty is all
+	// Check is the check's name as the device shows it ("service myapp",
+	// "disk /", "monitor kiosk-web"); a trailing * matches a prefix.
+	Check string `json:"check"`
+	// MinStatus is how bad the check must be: warning or critical
+	// (default critical).
+	MinStatus string         `json:"min_status,omitempty"`
+	Fix       SelfHealingAct `json:"fix"`
+	// MaxAttempts per device in 24 hours (default 3), and CooldownMinutes
+	// between attempts (default 10), so a fix that doesn't help can't loop.
+	MaxAttempts     int       `json:"max_attempts,omitempty"`
+	CooldownMinutes int       `json:"cooldown_minutes,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	CreatedBy       string    `json:"created_by,omitempty"`
+}
+
+// SelfHealingAct is what a rule does.
+type SelfHealingAct struct {
+	// Type is restart-service (Service: a systemd unit, launchd label or
+	// Windows service) or command (Command; needs allow_exec on the device).
+	Type    string   `json:"type"`
+	Service string   `json:"service,omitempty"`
+	Command []string `json:"command,omitempty"`
+}
+
+// Self-healing fix types.
+const (
+	FixRestartService = "restart-service"
+	FixCommand        = "command"
+)
+
+// SelfHealingFix is a rule as sent to a device.
+type SelfHealingFix struct {
+	Rule            string         `json:"rule"`
+	Check           string         `json:"check"`
+	MinStatus       string         `json:"min_status"`
+	Fix             SelfHealingAct `json:"fix"`
+	MaxAttempts     int            `json:"max_attempts"`
+	CooldownMinutes int            `json:"cooldown_minutes"`
+}
+
+// SelfHealingReport is one attempt, reported by the agent.
+type SelfHealingReport struct {
+	Rule  string    `json:"rule"`
+	Check string    `json:"check"`
+	At    time.Time `json:"at"`
+	// Result is fixed (the check passed afterwards), failed (it still
+	// fails, or the fix couldn't run) or skipped (attempts used up, or not
+	// allowed on this device).
+	Result  string `json:"result"`
+	Message string `json:"message,omitempty"`
 }

@@ -85,6 +85,11 @@ Monitoring and alerts:
   monitors create --name N --type http|tcp|systemd|process|command [--target T]
                   [--interval 60] [--contains S] [--label K=V]... [-- command args]
   monitors delete <id>
+  self-healing list
+  self-healing create --name N --check "service kiosk" [--when critical|warning] [--label K=V]...
+                      [--max-attempts 3] [--cooldown 10] (--restart SERVICE | -- COMMAND ARGS...)
+                                             fix a failing check on the device itself, then check again
+  self-healing delete <id>
   channels list
   channels create --name N --type webhook --url URL [--secret S] [--header "K: V"]... [--template T]
   channels create --name N --type slack --url HOOK_URL
@@ -271,6 +276,8 @@ func (c *cli) run(args []string) error {
 		return c.apps(verb, rest)
 	case "monitors", "monitor":
 		return c.monitors(verb, rest)
+	case "self-healing", "heal":
+		return c.selfHealing(verb, rest)
 	case "channels", "channel":
 		return c.channels(verb, rest)
 	case "rules", "rule":

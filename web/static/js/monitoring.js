@@ -16,6 +16,17 @@ function kvLines(text) {
 async function viewMonitoring(root) {
   const alertsBox = h('div', { class: 'card flush' });
   const monitorsBox = h('div', { class: 'card flush' });
+  const healBox = h('div', { class: 'card flush fleet-only' });
+  const hName = h('input', { required: true, placeholder: 'e.g. restart kiosk app', 'aria-label': 'Self-healing rule name' });
+  const hCheck = h('input', { required: true, placeholder: 'service kiosk, monitor kiosk-web, disk /, or a prefix*', 'aria-label': 'Check to fix' });
+  const hMin = h('select', { 'aria-label': 'Fix when' }, h('option', { value: 'critical' }, 'critical'), h('option', { value: 'warning' }, 'warning or worse'));
+  const hType = h('select', { 'aria-label': 'Fix' }, h('option', { value: 'restart-service' }, 'Restart a service'), h('option', { value: 'command' }, 'Run a command (needs allow_exec)'));
+  const hTarget = h('input', { required: true, placeholder: 'kiosk.service', 'aria-label': 'Service or command' });
+  const hLabels = h('input', { placeholder: 'empty = all devices', 'aria-label': 'Self-healing devices (labels)' });
+  const hAttempts = h('input', { type: 'number', min: '1', max: '24', value: '3', 'aria-label': 'Attempts a day' });
+  const hCooldown = h('input', { type: 'number', min: '1', max: '1440', value: '10', 'aria-label': 'Minutes between attempts' });
+  hType.addEventListener('change', () => { hTarget.placeholder = hType.value === 'command' ? '/usr/local/bin/cleanup --quick' : 'kiosk.service'; });
+  const describeHealFix = f => f.type === 'command' ? 'run ' + (f.command || []).join(' ') : 'restart ' + f.service;
   const rulesBox = h('div', { class: 'card flush' });
   const channelsBox = h('div', { class: 'card flush' });
   let channels = [];
@@ -183,6 +194,24 @@ async function viewMonitoring(root) {
       h('label', {}, 'Must contain', mContains), h('label', {}, 'Every (seconds)', mInterval), h('label', {}, 'Devices (labels)', mLabels)),
     h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add monitor')))),
     monitorsBox,
+    section('Self-healing', 'Fix a failing check on the device as soon as it fails, then check again: if the fix works, no alert fires. Every attempt is in the device\'s timeline.', 'fleet-only'),
+    h('div', { class: 'card mb need-operator fleet-only' }, h('form', { class: 'stack', onsubmit: async e => {
+      e.preventDefault();
+      let labels;
+      try { labels = parseLabels(hLabels.value); } catch (err) { return toast(err.message, true); }
+      const target = hTarget.value.trim();
+      const fix = hType.value === 'command'
+        ? { type: 'command', command: target.match(/"[^"]*"|'[^']*'|\S+/g)?.map(a => a.replace(/^(["'])(.*)\1$/, '$2')) || [] }
+        : { type: 'restart-service', service: target };
+      const body = { name: hName.value.trim(), enabled: true, check: hCheck.value.trim(), min_status: hMin.value, fix, selector: { labels },
+        max_attempts: parseInt(hAttempts.value || '3', 10), cooldown_minutes: parseInt(hCooldown.value || '10', 10) };
+      if (await guard(() => api('POST', '/api/v1/self-healing', body), 'Self-healing rule added')) { hName.value = hCheck.value = hTarget.value = ''; refresh(); }
+    } },
+    h('div', { class: 'form-grid' }, h('label', {}, 'Name', hName), h('label', {}, 'When this check', hCheck), h('label', {}, 'Is', hMin),
+      h('label', {}, 'Fix', hType), h('label', { class: 'wide' }, 'Service or command', hTarget), h('label', {}, 'Devices (labels)', hLabels),
+      h('label', {}, 'At most (attempts a day)', hAttempts), h('label', {}, 'Wait between attempts (minutes)', hCooldown)),
+    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add self-healing rule')))),
+    healBox,
     section('Alert rules', isAdmin ? 'When to notify, and which channels to use. Rules for a client only see that client\'s devices and can only use its channels.'
       : 'When to notify you about your devices, and where.'),
     h('div', { class: 'card mb' + (canManageAlerts ? '' : ' hidden') }, h('form', { class: 'stack', onsubmit: async e => {
@@ -244,12 +273,13 @@ async function viewMonitoring(root) {
   rFor.input.addEventListener(isAdmin ? 'input' : 'change', syncRuleChannels);
 
   async function refresh() {
-    const [alerts, monitors, rules, chs, maint] = await Promise.all([
+    const [alerts, monitors, rules, chs, maint, heals] = await Promise.all([
       api('GET', '/api/v1/alerts'),
       fleetWide() ? api('GET', '/api/v1/monitors') : [],
       api('GET', '/api/v1/alert-rules'),
       api('GET', '/api/v1/channels'),
-      api('GET', '/api/v1/maintenance')]);
+      api('GET', '/api/v1/maintenance'),
+      fleetWide() ? api('GET', '/api/v1/self-healing') : []]);
     channels = chs;
     const chName = Object.fromEntries(chs.map(c => [c.id, c.name]));
     const firing = alerts.filter(a => a.status === 'firing');
@@ -319,6 +349,19 @@ async function viewMonitoring(root) {
           } }, m.enabled ? 'Disable' : 'Enable'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/monitors/' + m.id, `Delete monitor ${m.name}?`) }, 'Delete'))))),
       'No program monitors yet.'));
+    replace(healBox, table(['Rule', 'When', 'Fix', 'Devices', 'Limits', ''],
+      heals.map(r => h('tr', {},
+        h('td', {}, h('strong', {}, r.name), ' ', badge(r.enabled ? 'enabled' : 'disabled')),
+        h('td', {}, h('span', { class: 'mono' }, r.check), ' is ', r.min_status === 'warning' ? 'warning or worse' : 'critical'),
+        h('td', { class: 'mono' }, describeHealFix(r.fix)),
+        h('td', {}, Object.keys(r.selector.labels || {}).length ? labelChips(r.selector.labels) : h('span', { class: 'muted' }, 'all')),
+        h('td', { class: 'muted nowrap' }, `${r.max_attempts}/day, ${r.cooldown_minutes} min apart`),
+        h('td', {}, h('div', { class: 'btn-row need-operator' },
+          h('button', { class: 'btn small', onclick: async () => {
+            if (await guard(() => api('PUT', '/api/v1/self-healing/' + r.id, { ...r, enabled: !r.enabled }))) refresh();
+          } }, r.enabled ? 'Disable' : 'Enable'),
+          h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
+      'No self-healing rules yet.'));
     const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring" };
     const forCell = sc => scopeText(sc) ? labelChips(sc.labels) : h('span', { class: 'muted' }, 'vendor-wide');
     replace(rulesBox, table(['Rule', 'For', 'When', 'Devices', 'Notify', ''],

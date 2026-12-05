@@ -148,6 +148,11 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		return
 	}
 	resp.Actions = actions
+	if resp.SelfHealing, err = s.selfHealingFor(ctx, dev); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	s.recordSelfHealing(ctx, dev, req.SelfHealing)
 	if resp.Monitors, err = s.monitorsFor(ctx, dev); err != nil {
 		s.internalError(w, err)
 		return

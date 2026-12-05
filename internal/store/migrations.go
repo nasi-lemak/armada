@@ -153,6 +153,13 @@ CREATE TABLE IF NOT EXISTS event_chain (
 INSERT OR IGNORE INTO event_chain (id, after_id, hash, reason, at)
 	SELECT 1, COALESCE(MAX(id), 0), '', 'started', CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM events;
 `},
+	{Version: 19, Name: "self-healing rules", SQL: `
+CREATE TABLE IF NOT EXISTS self_healing (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+`},
 	// Append new migrations here.
 }
 

@@ -82,6 +82,34 @@ Storage stays small: one sample per check every 5 minutes is kept for 3 days, th
 bytes per hourly summary). Tune it with `-history-resolution`, `-history-raw-retention` and `-history-retention`
 (`-history-resolution 0` disables history).
 
+
+## Self-healing
+
+A self-healing rule fixes a failing check on the device itself, the moment it fails: restart a
+service, or run a command. The agent then runs the check again. If it passes, the server only hears
+that it was fixed (no alert fires); if not, the failure is reported as usual and the check's message
+says what was tried.
+
+```bash
+armadactl self-healing create --name "restart kiosk" --check "service kiosk" --restart kiosk.service
+armadactl self-healing create --name "free space" --check "disk /" --when warning --label site=hq \
+  -- /usr/local/bin/cleanup --quick
+```
+
+Or **Monitoring → Self-healing** in the dashboard.
+
+- **Which check:** its name as the device page shows it (`service kiosk`, `disk /`,
+  `monitor kiosk-web`); a trailing `*` matches a prefix (`service *`).
+- **When:** critical (the default), or warning or worse.
+- **Fixes:** `restart-service` restarts a systemd unit (Linux), a launchd job (macOS) or a Windows
+  service. `command` runs a command as root, so it only runs on devices with `allow_exec: true`;
+  elsewhere the attempt is reported as skipped.
+- **Limits:** at most 3 attempts per device per 24 hours, at least 10 minutes apart (both
+  adjustable), so a fix that doesn't help can't loop. While waiting, the check's message says so.
+- **Recorded:** every attempt (fixed, didn't fix, skipped) is in the device's timeline under
+  *Self-healing* and in the activity log (`self_healing.*` events, which event webhooks pass on).
+- Self-healing rules are fleet-wide settings for operators; client accounts don't see them.
+
 ---
 
 [← Armada documentation](../README.md#documentation)

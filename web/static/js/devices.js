@@ -399,7 +399,7 @@ async function viewBulk(root, id) {
 
 // timelineCard is a device's history: activity, alerts, updates and
 // maintenance in one feed, newest first, grouped by day.
-const TIMELINE_KINDS = [['', 'Everything'], ['alert', 'Alerts'], ['update', 'Updates'], ['action', 'Actions'], ['lifecycle', 'Lifecycle'], ['connectivity', 'Connectivity'],
+const TIMELINE_KINDS = [['', 'Everything'], ['alert', 'Alerts'], ['update', 'Updates'], ['action', 'Actions'], ['self-healing', 'Self-healing'], ['lifecycle', 'Lifecycle'], ['connectivity', 'Connectivity'],
   ['cert', 'Certificates'], ['health', 'Health'], ['config', 'Config'], ['maintenance', 'Maintenance'], ['other', 'Other']];
 function timelineCard(id) {
   const PAGE = 30;

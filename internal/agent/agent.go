@@ -291,8 +291,10 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	}
 	req.Connectivity = a.conn.report()
 	req.Backlog = a.backlog.batch(api.MaxBacklogPerHeartbeat)
+	req.SelfHealing = a.health.takeReports()
 	var resp api.HeartbeatResponse
 	if err := a.client.do(ctx, "POST", "/api/v1/agent/heartbeat", req, &resp); err != nil {
+		a.health.putBack(req.SelfHealing)
 		if a.conn.failed(err) {
 			// Cut off: keep this reading for when the server is back.
 			a.backlog.add(api.BacklogSample{At: time.Now().UTC(), Health: req.Health, Metrics: req.Metrics})
@@ -307,6 +309,7 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 		a.mu.Unlock()
 	}
 	a.health.setMonitors(resp.Monitors)
+	a.health.setSelfHealing(resp.SelfHealing)
 	if a.gw != nil && len(resp.PeripheralUpdates) > 0 {
 		a.gw.enqueue(resp.PeripheralUpdates)
 	}

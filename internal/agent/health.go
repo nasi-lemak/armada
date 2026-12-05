@@ -76,11 +76,13 @@ type healthRunner struct {
 	results       map[string][]api.CheckResult // keyed by check group
 	lastRun       map[string]time.Time
 	changed       chan struct{}
+	heal          selfHealState
 }
 
 func newHealthRunner(cfg HealthConfig) *healthRunner {
 	cfg.defaults()
-	h := &healthRunner{cfg: cfg, now: time.Now, results: map[string][]api.CheckResult{}, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1)}
+	h := &healthRunner{cfg: cfg, now: time.Now, results: map[string][]api.CheckResult{}, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1),
+		heal: selfHealState{attempts: map[string][]time.Time{}, skipped: map[string]time.Time{}, settle: 5 * time.Second, apply: applyFix}}
 	if !cfg.Disabled {
 		h.builtins = platformChecks()
 	}
@@ -148,11 +150,19 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 			h.lastRun[j.key] = now
 		}
 	}
+	before := map[string]string{}
+	for _, j := range due {
+		before[j.key] = statusKey(h.results[j.key])
+	}
+	reportsBefore := len(h.heal.reports)
 	h.mu.Unlock()
 
-	changed := false
+	// New results stay here until self-healing has had its go, so a
+	// check-in meanwhile reports the previous results, never a failure
+	// that is about to be fixed.
+	fresh := map[string][]api.CheckResult{}
 	var wg sync.WaitGroup
-	var rmu sync.Mutex
+	var fmu sync.Mutex
 	for _, j := range due {
 		wg.Add(1)
 		go func() {
@@ -164,17 +174,30 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 					res[i].CheckedAt = ts
 				}
 			}
-			rmu.Lock()
-			defer rmu.Unlock()
-			h.mu.Lock()
-			if statusKey(h.results[j.key]) != statusKey(res) {
-				changed = true
-			}
-			h.results[j.key] = res
-			h.mu.Unlock()
+			fmu.Lock()
+			fresh[j.key] = res
+			fmu.Unlock()
 		}()
 	}
 	wg.Wait()
+	runs := map[string]func(context.Context) []api.CheckResult{}
+	for _, j := range due {
+		runs[j.key] = j.run
+	}
+	h.selfHeal(ctx, runs, fresh)
+
+	changed := false
+	h.mu.Lock()
+	for _, j := range due {
+		h.results[j.key] = fresh[j.key]
+		if statusKey(fresh[j.key]) != before[j.key] {
+			changed = true
+		}
+	}
+	if len(h.heal.reports) != reportsBefore {
+		changed = true // report what self-healing did promptly
+	}
+	h.mu.Unlock()
 	if changed {
 		select {
 		case h.changed <- struct{}{}:
