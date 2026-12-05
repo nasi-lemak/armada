@@ -6,6 +6,6 @@
     "smoke": "node smoke.cjs"
   },
   "dependencies": {
-    "playwright": "1.48.2"
+    "playwright": "1.65.2"
   }
 }
