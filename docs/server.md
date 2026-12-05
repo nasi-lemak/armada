@@ -123,7 +123,8 @@ date:
   it. To go back to an older version, restore the `before-v…` copy.
 
 Deployment options: [`deploy/armada-server.service`](../deploy/armada-server.service)
-(systemd), [`Dockerfile`](../Dockerfile) and
+(systemd), [`Dockerfile`](../Dockerfile) (published releases: `ghcr.io/<owner>/armada-server:<version>`,
+for linux/amd64 and arm64) and
 [`deploy/docker-compose.yml`](../deploy/docker-compose.yml). In production, put the server
 behind TLS, either with `-tls-cert`/`-tls-key` or a reverse proxy.
 

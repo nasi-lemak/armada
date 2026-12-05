@@ -1,14 +1,23 @@
-# Armada server image.
-FROM golang:1.26-alpine AS build
+# Armada server image (linux/amd64 and linux/arm64).
+#
+#   docker build --build-arg VERSION=1.4.0 -t armada-server .
+#
+# The build stage runs on the build machine's own platform and Go
+# cross-compiles for the target, so multi-arch builds need no emulation.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/armada-server ./cmd/armada-server && \
-    CGO_ENABLED=0 go build -trimpath -o /out/armadactl ./cmd/armadactl
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+      -ldflags "-s -w -X main.version=${VERSION}" \
+      -o /out/armadactl ./cmd/armadactl
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 armada && \

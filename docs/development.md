@@ -81,8 +81,11 @@ Package timestamps come from the last commit, so the same commit builds the same
 Then upload the agents to your server with `armadactl releases upload-agents dist/1.4.0`.
 
 Pushing a tag such as `v1.4.0` runs `.github/workflows/release.yml`: the Go checks, then this build,
-published as a GitHub release with all the files (marked a pre-release when the version has a `-`).
-It runs only for tags.
+published as a GitHub release with all the files (marked a pre-release when the version has a `-`),
+and the server's Docker image for linux/amd64 and arm64, pushed to
+`ghcr.io/<owner>/armada-server` as `1.4.0` and `1.4` (and `latest`, except for pre-releases). The
+Dockerfile cross-compiles with Go, so the arm64 image builds without emulation. It runs only for
+tags.
 
 There are no `.rpm` packages yet.
 

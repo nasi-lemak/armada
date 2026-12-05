@@ -1,13 +1,15 @@
 name: Release
 
 # Builds and publishes a release when a version tag (v1.4.0, v1.4.0-rc1) is
-# pushed. It runs for tags only.
+# pushed: binaries and packages as a GitHub release, and the server's
+# Docker image (linux/amd64 and arm64) to ghcr.io. It runs for tags only.
 on:
   push:
     tags: ['v*']
 
 permissions:
   contents: write # to create the release
+  packages: write # to push the image
 
 jobs:
   release:
@@ -27,3 +29,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
         run: gh release create "$GITHUB_REF_NAME" dist/release/* --title "Armada $GITHUB_REF_NAME" --generate-notes $PRERELEASE
+
+  image:
+    runs-on: ubuntu-latest
+    needs: release # only once the checks and the build passed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/armada-server
+          # 1.4.0 and 1.4; "latest" only for releases, not pre-releases.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
