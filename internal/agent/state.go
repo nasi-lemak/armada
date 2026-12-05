@@ -67,6 +67,9 @@ type AppliedConfig struct {
 	// Files are the names written into the target directory, so files a
 	// profile no longer has can be removed.
 	Files []string `json:"files,omitempty"`
+	// FileHashes are the SHA-256 of each file as written, to notice files
+	// changed on the device afterwards (drift).
+	FileHashes map[string]string `json:"file_hashes,omitempty"`
 	// Agent holds the settings override in force (kind "agent").
 	Agent *api.AgentSettings `json:"agent,omitempty"`
 }

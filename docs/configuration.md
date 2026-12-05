@@ -61,3 +61,45 @@ there that the server's administrators shouldn't see.
 ---
 
 [← Armada documentation](../README.md#documentation)
+
+## Drift
+
+Configuration *drifts* when a device stops matching its profile after it
+was applied: someone edits a managed file over SSH, a package upgrade
+replaces it, a clean-up script deletes it.
+
+The Linux agent remembers the SHA-256 of every file it writes and compares
+the files on disk with it every five minutes. A changed, replaced or
+deleted file marks that configuration **drifted**, naming the files, and
+the device reports it at its next check-in. What happens next is the
+profile's choice (`on_drift`):
+
+- `restore` (the default): the server sends the profile's files again and
+  the agent writes them back and runs the reload command, as for any change.
+- `report`: the files are left alone and the drift is only shown, for
+  example while someone on site is troubleshooting. Put the files back by
+  hand, or switch the profile to `restore`, and it clears.
+
+Each drift is recorded in the activity log (`config.drifted`, at most once an
+hour for the same change on the same device), so event webhooks can pass it
+on.
+
+**Config → Drift** lists, fleet-wide, every device whose configuration
+doesn't match its profiles: changed on the device, failed to apply, not
+applied yet (often an offline device), or no longer wanted but still being
+removed. The same report is available as
+
+```bash
+armadactl config drift                         # summary and table
+armadactl config drift --state drifted,failed --group grp_… --csv > drift.csv
+```
+
+and as `GET /api/v1/config/drift` (filters: `state`, `group`, `label`,
+`profile`).
+
+Agents from before drift checks recorded no file hashes. After upgrading,
+the agent asks for each profile's content once and compares it with the
+files on disk without rewriting them or running the reload command; if
+the files were changed while the old agent ran, that is drift and is
+handled as above. Android app settings and agent settings aren't files
+on disk and aren't checked for drift.

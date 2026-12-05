@@ -52,6 +52,11 @@ func validateConfigProfile(p *api.ConfigProfile) error {
 	if p.Priority < -1000 || p.Priority > 1000 {
 		return errors.New("priority must be between -1000 and 1000")
 	}
+	switch p.OnDrift {
+	case "", api.DriftRestore, api.DriftReport:
+	default:
+		return errors.New("on_drift must be restore or report")
+	}
 	// Only the fields for the profile's kind are kept.
 	files, values, su, ag := p.Files, p.Values, p.SystemUpdate, p.Agent
 	p.Files, p.Values, p.SystemUpdate, p.Agent = nil, nil, nil, nil
@@ -263,13 +268,32 @@ func (s *Server) syncConfig(ctx context.Context, dev *api.Device, reported []api
 		if err := s.store.SetDeviceConfig(ctx, dev.ID, reported); err != nil {
 			return nil, err
 		}
-		for _, r := range reported {
-			if r.Status == api.ConfigFailed && !hasState(stored, r.Key, r.Hash, api.ConfigFailed) {
-				s.event(ctx, "config.failed", dev.ID, "", fmt.Sprintf("%s: configuration %s failed: %s", dev.Name, r.Key, truncate(r.Message, 200)))
+	}
+	profiles, err := s.store.ListConfigProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]*api.ConfigProfile{}
+	for _, p := range profiles {
+		byID[p.ID] = p
+	}
+	restore := func(r api.ConfigState) bool {
+		p := byID[r.ProfileID]
+		return p == nil || p.OnDrift != api.DriftReport
+	}
+	for _, r := range reported {
+		switch {
+		case r.Status == api.ConfigFailed && !hasState(stored, r.Key, r.Hash, api.ConfigFailed):
+			s.event(ctx, "config.failed", dev.ID, "", fmt.Sprintf("%s: configuration %s failed: %s", dev.Name, r.Key, truncate(r.Message, 200)))
+		case r.Status == api.ConfigDrifted && !hasState(stored, r.Key, r.Hash, api.ConfigDrifted) && s.noteDrift(dev.ID, r.Key, r.Message, now):
+			what := "restoring the profile's files"
+			if !restore(r) {
+				what = "left as is (the profile only reports drift)"
 			}
+			s.event(ctx, "config.drifted", dev.ID, "", fmt.Sprintf("%s: configuration %s %s; %s", dev.Name, r.Key, truncate(r.Message, 300), what))
 		}
 	}
-	desired, err := s.desiredConfig(ctx, dev, nil)
+	desired, err := s.desiredConfig(ctx, dev, profiles)
 	if err != nil {
 		return nil, err
 	}
@@ -288,6 +312,9 @@ func (s *Server) syncConfig(ctx context.Context, dev *api.Device, reported []api
 			changed = true
 		case r.Status == api.ConfigFailed && now.Sub(r.UpdatedAt) > configRetryAfter:
 			sync.Items = append(sync.Items, it) // try again
+			changed = true
+		case r.Status == api.ConfigDrifted && restore(r):
+			sync.Items = append(sync.Items, it) // put the files back
 			changed = true
 		}
 	}
@@ -403,7 +430,7 @@ func (s *Server) addCompliance(ctx context.Context, ps []*api.ConfigProfile) err
 	}
 	byID := map[string]*api.ConfigProfile{}
 	for _, p := range ps {
-		p.Compliance = map[string]int{api.ConfigApplied: 0, api.ConfigFailed: 0, api.ConfigPending: 0}
+		p.Compliance = map[string]int{api.ConfigApplied: 0, api.ConfigFailed: 0, api.ConfigPending: 0, api.ConfigDrifted: 0}
 		byID[p.ID] = p
 	}
 	for _, d := range devs {
@@ -423,6 +450,8 @@ func (s *Server) addCompliance(ctx context.Context, ps []*api.ConfigProfile) err
 				byID[p.ID].Compliance[api.ConfigApplied]++
 			case ok && st.Hash == it.Hash && st.Status == api.ConfigFailed:
 				byID[p.ID].Compliance[api.ConfigFailed]++
+			case ok && st.Hash == it.Hash && st.Status == api.ConfigDrifted:
+				byID[p.ID].Compliance[api.ConfigDrifted]++
 			default:
 				byID[p.ID].Compliance[api.ConfigPending]++
 			}
@@ -451,6 +480,9 @@ func (s *Server) handlePutConfigProfile(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	var p api.ConfigProfile
 	if !readJSONLimit(w, r, &p, 4*maxConfigBytes) {
+		return
+	}
+	if !s.groupExists(w, r, p.Selector) {
 		return
 	}
 	now := s.now()

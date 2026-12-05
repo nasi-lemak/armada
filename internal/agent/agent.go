@@ -58,6 +58,8 @@ type Agent struct {
 	health   *healthRunner
 	gw       *gateway
 	wake     chan struct{} // the server asked for a check-in now
+
+	lastDriftCheck time.Time // guarded by configMu
 }
 
 // New creates an agent from a validated config.

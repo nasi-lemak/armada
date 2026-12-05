@@ -211,7 +211,7 @@ const STATUS_TONE = {
   running: 'info', paused: 'warn', aborted: 'bad', completed: 'ok',
   succeeded: 'ok', failed: 'bad', rolled_back: 'warn', pending: '', downloading: 'info', installing: 'info',
   queued: '', sent: 'info', rejected: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', 'attested (unlocked)': 'warn',
-  maintenance: 'info', acked: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
+  maintenance: 'info', drifted: 'warn', acked: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
   spare: '', repair: 'warn', retired: '', skipped: '', applied: 'ok',
   requested: 'info', csr_ready: 'warn', installing: 'info', installed: 'ok', cancelled: '',
 };

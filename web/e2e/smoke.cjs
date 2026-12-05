@@ -46,6 +46,14 @@ async function seed() {
       dns_names: ['broker.acme.example'], issuer: 'CN=Acme Issuing CA', serial: '1F', key_type: 'ecdsa-p256', fingerprint: 'ab12', key_matches: true,
       not_before: new Date(Date.now() - 345 * day).toISOString(), not_after: new Date(Date.now() + 20 * day).toISOString() } }] }) });
 
+  // globex's kiosk file was edited on the device: configuration drift. Report-only, so it stays.
+  const prof = await api('POST', '/api/v1/config-profiles', { name: 'Kiosk settings', kind: 'files', target: 'kiosk', enabled: true, on_drift: 'report',
+    selector: { labels: { customer: 'globex' } }, files: [{ name: 'kiosk.conf', content: 'url = https://shop.example\n' }] });
+  const hb = async config => (await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys.globex },
+    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-GLOBEX' }, packages: { myapp: '1.0.0' }, config }) })).json();
+  const want = (await hb([])).config.items[0];
+  await hb([{ key: want.key, hash: want.hash, status: 'drifted', message: 'changed on the device: kiosk.conf', profile_id: prof.id }]);
+
   // globex is in maintenance; acme has a firing alert to acknowledge.
   await api('POST', '/api/v1/maintenance', { name: 'Smoke maintenance', selector: { device_ids: [ids.globex] },
     ends_at: new Date(Date.now() + 3600e3).toISOString(), note: 'replacing the screen' });
@@ -304,6 +312,15 @@ async function visit(page, who, hash, expectHeading) {
   const grouped = await admin.$eval('#view table', t => t.querySelectorAll('tbody tr.clickable').length); // the device list, not recent bulk operations
   if (grouped !== acmeCount) fail(`devices filtered by group: ${grouped} rows, expected ${acmeCount}`);
   for (const p of await a11y.check(admin, 'admin #/devices?group=')) fail('accessibility: ' + p);
+
+  // Configuration drift: globex's edited file is listed on the Config page.
+  await visit(admin, 'admin', '#/config', 'Configuration');
+  const driftRows = await admin.$$eval('section[aria-labelledby="drift-h"] tbody tr', rows => rows.map(r => r.textContent));
+  if (driftRows.length !== 1 || !driftRows[0].includes('globex-kiosk') || !driftRows[0].includes('changed on device') || !driftRows[0].includes('left as is')) {
+    fail(`drift table: ${driftRows.join(' | ')}`);
+  }
+  const driftSummary = await admin.textContent('section[aria-labelledby="drift-h"] p');
+  if (!driftSummary.includes('0 of 1 device')) fail(`drift summary: ${driftSummary}`);
 
   // Scheduled actions: create a nightly reboot for acme, then run it now.
   await visit(admin, 'admin', '#/schedules', 'Scheduled actions');

@@ -28,6 +28,10 @@ type ConfigProfile struct {
 	Selector Selector `json:"selector"`
 	Priority int      `json:"priority"`
 	Enabled  bool     `json:"enabled"`
+	// OnDrift is what happens when a device's files are changed there:
+	// "restore" (the default) writes the profile's files back; "report"
+	// leaves them and only shows the drift.
+	OnDrift string `json:"on_drift,omitempty"`
 
 	Files        []ConfigFile        `json:"files,omitempty"`
 	Values       map[string]any      `json:"values,omitempty"`
@@ -39,6 +43,12 @@ type ConfigProfile struct {
 	// Compliance counts matching devices by state (only in list/get responses).
 	Compliance map[string]int `json:"compliance,omitempty"`
 }
+
+// Drift settings.
+const (
+	DriftRestore = "restore"
+	DriftReport  = "report"
+)
 
 // ConfigFile is one file of a files profile.
 type ConfigFile struct {
@@ -96,6 +106,9 @@ type ConfigSync struct {
 const (
 	ConfigApplied = "applied"
 	ConfigFailed  = "failed"
+	// ConfigDrifted: applied, then changed on the device (files edited,
+	// replaced or deleted there). The message names the files.
+	ConfigDrifted = "drifted"
 	ConfigPending = "pending" // server-side only: not yet reported
 )
 
@@ -103,8 +116,35 @@ const (
 type ConfigState struct {
 	Key       string    `json:"key"`
 	Hash      string    `json:"hash"`
-	Status    string    `json:"status"` // applied | failed
+	Status    string    `json:"status"` // applied | failed | drifted
 	Message   string    `json:"message,omitempty"`
 	ProfileID string    `json:"profile_id,omitempty"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
+}
+
+// ConfigDriftItem is one configuration key on one device that doesn't
+// match its profile.
+type ConfigDriftItem struct {
+	DeviceID     string `json:"device_id"`
+	DeviceName   string `json:"device_name"`
+	DeviceStatus string `json:"device_status"` // online | offline
+	Key          string `json:"key"`
+	ProfileID    string `json:"profile_id,omitempty"`
+	ProfileName  string `json:"profile_name,omitempty"`
+	// State is drifted (changed on the device), failed (didn't apply),
+	// pending (not applied yet) or removing (no longer wanted, still there).
+	State   string     `json:"state"`
+	Message string     `json:"message,omitempty"`
+	Since   *time.Time `json:"since,omitempty"` // when the device last reported on this key
+	// Restoring is true when the server is putting drifted files back
+	// (the profile's on_drift is restore).
+	Restoring bool `json:"restoring,omitempty"`
+}
+
+// ConfigDriftReport is the fleet's configuration drift.
+type ConfigDriftReport struct {
+	Devices   int               `json:"devices"`   // devices with configuration to apply
+	Compliant int               `json:"compliant"` // of those, devices with all of it applied
+	Counts    map[string]int    `json:"counts"`    // items by state
+	Items     []ConfigDriftItem `json:"items"`
 }

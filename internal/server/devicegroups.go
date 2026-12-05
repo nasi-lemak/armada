@@ -142,6 +142,12 @@ func (s *Server) groupUsers(r *http.Request, id string) ([]string, error) {
 			out = append(out, "alert rule "+ru.Name)
 		}
 	}
+	profiles, _ := s.store.ListConfigProfiles(ctx)
+	for _, p := range profiles {
+		if p.Selector.Group == id {
+			out = append(out, "configuration profile "+p.Name)
+		}
+	}
 	mws, _ := s.store.ListMaintenance(ctx)
 	for _, m := range mws {
 		if m.Selector.Group == id {

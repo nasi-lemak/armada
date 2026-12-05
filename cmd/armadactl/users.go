@@ -37,6 +37,9 @@ func scopeString(sel api.Selector) string {
 	if l := fmtLabels(sel.Labels); l != "" && l != "-" {
 		parts = append(parts, l)
 	}
+	if sel.Group != "" {
+		parts = append(parts, "group="+sel.Group)
+	}
 	if len(parts) == 0 {
 		return "whole fleet"
 	}

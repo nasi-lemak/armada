@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,10 +24,15 @@ var configMu sync.Mutex
 // configReport lists every configuration key for the heartbeat. It is never
 // nil, which tells the server this agent supports configuration profiles.
 func (a *Agent) configReport() []api.ConfigState {
+	a.checkDrift()
 	st := a.state.get()
 	out := make([]api.ConfigState, 0, len(st.Config))
 	for k, c := range st.Config {
-		out = append(out, api.ConfigState{Key: k, Hash: c.Hash, Status: c.Status, Message: c.Message, ProfileID: c.ProfileID, UpdatedAt: c.UpdatedAt})
+		hash := c.Hash
+		if unverified(c) {
+			hash = "" // ask for the content again, to check the files against it
+		}
+		out = append(out, api.ConfigState{Key: k, Hash: hash, Status: c.Status, Message: c.Message, ProfileID: c.ProfileID, UpdatedAt: c.UpdatedAt})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
@@ -51,16 +58,33 @@ func (a *Agent) applyConfig(ctx context.Context, sync *api.ConfigSync) {
 			continue // stale item
 		}
 		prev, had := a.state.get().Config[it.Key]
-		if had && prev.Hash == it.Hash && prev.Status == api.ConfigApplied {
+		if had && prev.Hash == it.Hash && prev.Status == api.ConfigApplied && unverified(prev) {
+			if hashes, ok := a.filesMatch(it); ok {
+				_ = a.state.update(func(s *State) {
+					c := s.Config[it.Key]
+					c.FileHashes = hashes
+					s.Config[it.Key] = c
+				})
+				changed = true
+				continue
+			}
+			a.log.Warn("managed configuration changed on the device; restoring it", "key", it.Key)
+		} else if had && prev.Hash == it.Hash && prev.Status == api.ConfigApplied {
 			continue
 		}
+		// A drifted item is applied again: the server wants it restored.
 		next := AppliedConfig{Hash: it.Hash, ProfileID: it.ProfileID, Status: api.ConfigApplied, UpdatedAt: a.now().UTC()}
 		var err error
 		switch it.Kind {
 		case api.ConfigFiles:
 			next.Files, err = a.applyFiles(ctx, it, prev.Files)
 			if err != nil {
-				next.Files = prev.Files // the previous files were restored
+				next.Files, next.FileHashes = prev.Files, prev.FileHashes // the previous files were restored
+			} else {
+				next.FileHashes = map[string]string{}
+				for _, f := range it.Files {
+					next.FileHashes[f.Name] = sha256Hex([]byte(f.Content))
+				}
 			}
 		case api.ConfigAgent:
 			if !*a.cfg.AllowRemoteSettings {
@@ -279,4 +303,89 @@ func (a *Agent) maintenanceWindow() (string, []Window) {
 		}
 	}
 	return a.cfg.MaintenanceWindow, a.windows
+}
+
+// driftCheckEvery is how often managed files are compared with what the
+// agent wrote.
+const driftCheckEvery = 5 * time.Minute
+
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// checkDrift notices managed files changed, replaced or deleted on the
+// device since the agent wrote them, and marks their configuration
+// drifted (with the files named) until it is applied again or the files
+// are put back.
+func (a *Agent) checkDrift() {
+	configMu.Lock()
+	defer configMu.Unlock()
+	now := a.now()
+	if since := now.Sub(a.lastDriftCheck); !a.lastDriftCheck.IsZero() && since >= 0 && since < driftCheckEvery { // (a clock set back checks now)
+		return
+	}
+	a.lastDriftCheck = now
+	for key, ac := range a.state.get().Config {
+		if (ac.Status != api.ConfigApplied && ac.Status != api.ConfigDrifted) || len(ac.FileHashes) == 0 {
+			continue
+		}
+		kind, target, _ := strings.Cut(key, ":")
+		mc, ok := a.cfg.ManagedConfig[target]
+		if kind != api.ConfigFiles || !ok {
+			continue
+		}
+		var changed []string
+		for name, want := range ac.FileHashes {
+			b, err := os.ReadFile(filepath.Join(mc.Dir, name))
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				changed = append(changed, name+" (deleted)")
+			case err != nil:
+				changed = append(changed, name+" (unreadable: "+err.Error()+")")
+			case sha256Hex(b) != want:
+				changed = append(changed, name)
+			}
+		}
+		sort.Strings(changed)
+		status, msg := api.ConfigApplied, ""
+		if len(changed) > 0 {
+			status, msg = api.ConfigDrifted, "changed on the device: "+strings.Join(changed, ", ")
+		}
+		if status == ac.Status && msg == ac.Message {
+			continue
+		}
+		if status == api.ConfigDrifted {
+			a.log.Warn("managed configuration changed on the device", "key", key, "files", strings.Join(changed, ", "))
+		}
+		_ = a.state.update(func(s *State) {
+			c := s.Config[key]
+			c.Status, c.Message, c.UpdatedAt = status, msg, now.UTC()
+			s.Config[key] = c
+		})
+	}
+}
+
+// unverified: files applied by an agent that didn't record their hashes
+// (before drift checks). The agent checks them once against the content.
+func unverified(c AppliedConfig) bool {
+	return c.Status == api.ConfigApplied && len(c.Files) > 0 && len(c.FileHashes) == 0
+}
+
+// filesMatch reports whether the files on disk are exactly the item's,
+// with their hashes; nothing is written or reloaded.
+func (a *Agent) filesMatch(it api.ConfigItem) (map[string]string, bool) {
+	mc, ok := a.cfg.ManagedConfig[it.Target]
+	if !ok || it.Kind != api.ConfigFiles {
+		return nil, false
+	}
+	hashes := map[string]string{}
+	for _, f := range it.Files {
+		b, err := os.ReadFile(filepath.Join(mc.Dir, f.Name))
+		if err != nil || string(b) != f.Content {
+			return nil, false
+		}
+		hashes[f.Name] = sha256Hex(b)
+	}
+	return hashes, true
 }

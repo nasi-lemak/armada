@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 )
@@ -46,9 +48,80 @@ func (c *cli) config(verb string, args []string) error {
 				key += ":" + p.Target
 			}
 			rows = append(rows, []string{p.ID, p.Name, key, scopeString(p.Selector), strconv.Itoa(p.Priority), state,
-				fmt.Sprintf("%d applied, %d pending, %d failed", p.Compliance[api.ConfigApplied], p.Compliance[api.ConfigPending], p.Compliance[api.ConfigFailed])})
+				fmt.Sprintf("%d applied, %d pending, %d failed, %d drifted", p.Compliance[api.ConfigApplied], p.Compliance[api.ConfigPending],
+					p.Compliance[api.ConfigFailed], p.Compliance[api.ConfigDrifted])})
 		}
 		c.table("ID\tNAME\tCONFIGURES\tDEVICES\tPRIORITY\tSTATE\tCOMPLIANCE", rows)
+		return nil
+	case "drift":
+		fs := flag.NewFlagSet("config drift", flag.ContinueOnError)
+		group := fs.String("group", "", "")
+		state := fs.String("state", "", "")
+		profile := fs.String("profile", "", "")
+		asCSV := fs.Bool("csv", false, "")
+		var labels multiFlag
+		fs.Var(&labels, "label", "")
+		if _, err := parse(fs, args); err != nil {
+			return err
+		}
+		q := url.Values{}
+		if *group != "" {
+			q.Set("group", *group)
+		}
+		for _, s := range strings.Split(*state, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				q.Add("state", s)
+			}
+		}
+		if *profile != "" {
+			p, err := c.findProfile([]string{*profile})
+			if err != nil {
+				return err
+			}
+			q.Set("profile", p.ID)
+		}
+		for _, l := range labels {
+			q.Add("label", l)
+		}
+		var rep api.ConfigDriftReport
+		if err := c.do("GET", "/api/v1/config/drift?"+q.Encode(), nil, &rep); err != nil {
+			return err
+		}
+		if c.json {
+			return c.printJSON(rep)
+		}
+		since := func(it api.ConfigDriftItem) string {
+			if it.Since == nil {
+				return ""
+			}
+			return it.Since.UTC().Format(time.RFC3339)
+		}
+		if *asCSV {
+			w := csv.NewWriter(c.out)
+			w.Write([]string{"device_id", "device", "device_status", "key", "profile", "state", "message", "restoring", "since"})
+			for _, it := range rep.Items {
+				w.Write([]string{it.DeviceID, csvSafe(it.DeviceName), it.DeviceStatus, it.Key, csvSafe(it.ProfileName), it.State, csvSafe(it.Message), strconv.FormatBool(it.Restoring), since(it)})
+			}
+			w.Flush()
+			return w.Error()
+		}
+		fmt.Fprintf(c.out, "%d of %d devices match their profiles\n", rep.Compliant, rep.Devices)
+		if len(rep.Items) == 0 {
+			return nil
+		}
+		var rows [][]string
+		for _, it := range rep.Items {
+			detail := it.Message
+			if it.State == api.ConfigDrifted {
+				if it.Restoring {
+					detail += " (restoring)"
+				} else {
+					detail += " (left as is)"
+				}
+			}
+			rows = append(rows, []string{it.DeviceName, it.DeviceStatus, it.Key, it.ProfileName, it.State, detail})
+		}
+		c.table("DEVICE\tSTATUS\tCONFIGURATION\tPROFILE\tSTATE\tDETAIL", rows)
 		return nil
 	case "get", "show":
 		p, err := c.findProfile(args)

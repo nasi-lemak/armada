@@ -12,6 +12,28 @@ const CONFIG_KINDS = {
 
 async function viewConfig(root) {
   const list = h('div', { class: 'card flush' });
+  const driftCard = h('section', { class: 'mt', 'aria-labelledby': 'drift-h' });
+  const driftState = h('select', { 'aria-label': 'Drift state filter' }, [['', 'Everything that doesn\'t match'], ['drifted', 'Changed on the device'],
+    ['failed', 'Failed to apply'], ['pending', 'Not applied yet'], ['removing', 'Being removed']].map(([v, l]) => h('option', { value: v }, l)));
+  const driftBody = h('div', { class: 'card flush' });
+  const driftSummary = h('p', { class: 'muted' });
+  append(driftCard, h('h2', { id: 'drift-h' }, 'Drift'), driftSummary, h('div', { class: 'toolbar' }, driftState), driftBody);
+  driftState.addEventListener('change', () => guard(refreshDrift));
+  const DRIFT_LABEL = { drifted: 'changed on device', failed: 'failed', pending: 'pending', removing: 'removing' };
+  async function refreshDrift() {
+    const rep = await api('GET', '/api/v1/config/drift' + (driftState.value ? '?state=' + driftState.value : ''));
+    const n = rep.counts || {};
+    replace(driftSummary, rep.devices ? `${rep.compliant} of ${rep.devices} device${rep.devices === 1 ? '' : 's'} match their profiles. ` : 'No devices have configuration to apply. ',
+      [n.drifted && `${n.drifted} changed on the device`, n.failed && `${n.failed} failed`, n.pending && `${n.pending} not applied yet`, n.removing && `${n.removing} being removed`].filter(Boolean).join(' · '));
+    const shown = rep.items.slice(0, 300);
+    replace(driftBody, table(['Device', 'Configuration', 'State', 'Detail', 'Since'], shown.map(it => h('tr', {},
+      h('td', {}, h('a', { href: '#/devices/' + it.device_id }, it.device_name), it.device_status === 'offline' ? h('div', { class: 'muted' }, 'offline') : null),
+      h('td', {}, h('span', { class: 'mono' }, it.key), it.profile_name ? h('div', { class: 'muted' }, it.profile_name) : null),
+      h('td', {}, h('span', { class: 'badge ' + (it.state === 'pending' || it.state === 'removing' ? '' : it.state === 'failed' ? 'bad' : 'warn') }, DRIFT_LABEL[it.state] || it.state)),
+      h('td', {}, it.message || '', it.state === 'drifted' ? h('div', { class: 'muted' }, it.restoring ? 'putting the profile\'s files back' : 'left as is (the profile only reports drift)') : null),
+      h('td', { class: 'nowrap' }, it.since ? h('span', { title: new Date(it.since).toLocaleString() }, ago(it.since)) : '—'))),
+    'Every device matches its configuration profiles.'), rep.items.length > shown.length ? h('p', { class: 'muted' }, `Showing ${shown.length} of ${rep.items.length}. Narrow it with the filter, or use armadactl config drift --csv.`) : null);
+  }
   let editing = null;
   const nameIn = h('input', { required: true, 'aria-label': 'Profile name' });
   const kindIn = h('select', { 'aria-label': 'Kind' }, Object.entries(CONFIG_KINDS).map(([k, v]) => h('option', { value: k }, v.label)));
@@ -21,6 +43,10 @@ async function viewConfig(root) {
   const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Channel' });
   const prioIn = h('input', { type: 'number', value: '0', min: '-1000', max: '1000', 'aria-label': 'Priority' });
   const enabledIn = h('input', { type: 'checkbox', checked: true });
+  const groupIn = groupPicker('Device group');
+  const driftIn = h('select', { 'aria-label': 'When files are changed on a device' },
+    h('option', { value: 'restore' }, 'Put the profile\'s files back'), h('option', { value: 'report' }, 'Leave them; only report it'));
+  const driftLabel = h('label', {}, 'When the files are changed on a device', driftIn);
 
   // files
   const filesBox = h('div', { class: 'stack' });
@@ -61,6 +87,7 @@ async function viewConfig(root) {
     appFields.classList.toggle('hidden', kindIn.value !== 'android_app');
     suFields.classList.toggle('hidden', kindIn.value !== 'android_system_update');
     agentFields.classList.toggle('hidden', kindIn.value !== 'agent');
+    driftLabel.classList.toggle('hidden', kindIn.value !== 'files');
     if (kindIn.value === 'files' && !filesBox.children.length) addFile();
   };
   kindIn.addEventListener('change', syncKind);
@@ -70,7 +97,7 @@ async function viewConfig(root) {
     editing = null;
     title.textContent = 'New profile';
     nameIn.value = targetIn.value = labelsIn.value = chanIn.value = valuesIn.value = suStart.value = suEnd.value = agWin.value = '';
-    prioIn.value = '0'; enabledIn.checked = true; agAuto.value = ''; kindIn.disabled = false;
+    prioIn.value = '0'; enabledIn.checked = true; agAuto.value = ''; kindIn.disabled = false; groupIn.value = ''; driftIn.value = 'restore';
     filesBox.replaceChildren();
     syncKind();
   };
@@ -81,6 +108,7 @@ async function viewConfig(root) {
     nameIn.value = p.name; kindIn.value = p.kind; kindIn.disabled = true; targetIn.value = p.target || '';
     labelsIn.value = sortedEntries(p.selector.labels || {}).map(([k, v]) => k + '=' + v).join(' ');
     chanIn.value = p.selector.channel || ''; prioIn.value = p.priority; enabledIn.checked = p.enabled;
+    groupIn.value = p.selector.group || ''; driftIn.value = p.on_drift || 'restore';
     filesBox.replaceChildren();
     (p.files || []).forEach(addFile);
     valuesIn.value = p.values ? JSON.stringify(p.values, null, 2) : '';
@@ -97,7 +125,8 @@ async function viewConfig(root) {
         let labels;
         try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
         const body = { name: nameIn.value.trim(), kind: kindIn.value, target: targetIn.value.trim(), priority: parseInt(prioIn.value || '0', 10),
-          enabled: enabledIn.checked, selector: { labels, channel: chanIn.value.trim() } };
+          enabled: enabledIn.checked, selector: { labels, channel: chanIn.value.trim(), group: groupIn.value || undefined } };
+        if (body.kind === 'files') body.on_drift = driftIn.value;
         if (body.kind === 'files') body.files = [...filesBox.children].map(r => r.read()).filter(f => f.name);
         if (body.kind === 'android_app') {
           try { body.values = JSON.parse(valuesIn.value || '{}'); } catch (err) { return toast('Values must be valid JSON: ' + err.message, true); }
@@ -113,12 +142,12 @@ async function viewConfig(root) {
         if (saved) { reset(); refresh(); }
       } },
       h('div', { class: 'form-grid' }, h('label', {}, 'Name', nameIn), h('label', {}, 'Kind', kindIn), targetLabel,
-        h('label', {}, 'Devices (labels)', labelsIn), h('label', {}, 'Channel', chanIn),
-        h('label', {}, 'Priority (higher wins)', prioIn), h('label', { class: 'check' }, enabledIn, 'Enabled')),
+        h('label', {}, 'Devices (labels)', labelsIn), h('label', {}, 'Channel', chanIn), h('label', {}, 'In group', groupIn),
+        h('label', {}, 'Priority (higher wins)', prioIn), driftLabel, h('label', { class: 'check' }, enabledIn, 'Enabled')),
       filesFields, appFields, suFields, agentFields,
       h('p', { class: 'muted' }, 'When several profiles of the same kind and target match a device, the highest priority wins; they are not merged. Files only go into directories the device lists in managed_config, and a failed reload restores the previous files.'),
       h('div', { class: 'btn-row' }, submit, h('button', { class: 'btn ghost', type: 'button', onclick: reset }, 'Clear')))),
-    h('div', { class: 'spacer' }), list);
+    h('div', { class: 'spacer' }), list, driftCard);
   reset();
 
   async function refresh() {
@@ -134,7 +163,8 @@ async function viewConfig(root) {
             Object.keys(p.selector.labels || {}).length ? labelChips(p.selector.labels) : h('span', { class: 'muted' }, 'all')),
           h('td', {}, String(p.priority)),
           h('td', { class: 'nowrap' }, `${c.applied || 0} applied · ${c.pending || 0} pending`,
-            c.failed ? [' · ', h('span', { class: 'bad-text' }, `${c.failed} failed`)] : null),
+            c.failed ? [' · ', h('span', { class: 'bad-text' }, `${c.failed} failed`)] : null,
+            c.drifted ? [' · ', h('span', { class: 'warn-text' }, `${c.drifted} changed on device`)] : null),
           h('td', {}, h('div', { class: 'btn-row need-operator' },
             h('button', { class: 'btn small', onclick: () => fill(p) }, 'Edit'),
             h('button', { class: 'btn small', onclick: async () => {
@@ -143,6 +173,8 @@ async function viewConfig(root) {
             h('button', { class: 'btn small danger', onclick: del(p) }, 'Delete'))));
       }), 'No configuration profiles yet.'));
   }
+  await guard(() => groupIn.load());
   await guard(refresh);
-  return async () => { if (!root.contains(document.activeElement) || document.activeElement === document.body) await refresh(); };
+  await guard(refreshDrift);
+  return async () => { if (!root.contains(document.activeElement) || document.activeElement === document.body) { await refresh(); await refreshDrift(); } };
 }

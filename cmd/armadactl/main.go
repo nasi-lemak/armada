@@ -190,6 +190,8 @@ Maintenance (alerts held and updates paused for the covered devices):
 Configuration profiles:
   config list                                profiles and how many devices applied each
   config get <id|name>
+  config drift [--state drifted,failed,pending,removing] [--group ID] [--label K=V]... [--profile P] [--csv]
+                                             devices whose configuration doesn't match their profiles
   config apply -f profile.json               create or update by name (one profile or a list;
                                              files may use "content_file": "./app.conf")
   config enable|disable|delete <id|name>
@@ -2040,16 +2042,19 @@ func (c *cli) backup(args []string) error {
 	return nil
 }
 
+// csvSafe keeps a value from being read as a formula by spreadsheets.
+func csvSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
+}
+
 // writeDevicesCSV writes devices with their inventory as CSV.
 func writeDevicesCSV(w io.Writer, devs []api.Device) error {
 	cw := csv.NewWriter(w)
 	cw.Write([]string{"id", "name", "serial", "asset_tag", "location", "contact", "status", "lifecycle", "health", "channel", "platform", "labels", "packages", "ips", "last_seen", "enrolled"})
-	safe := func(v string) string {
-		if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
-			return "'" + v
-		}
-		return v
-	}
+	safe := csvSafe
 	for _, d := range devs {
 		inv := api.Inventory{}
 		if d.Inventory != nil {

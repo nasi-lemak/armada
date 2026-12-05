@@ -115,8 +115,9 @@ It has three parts, all in Go with no external services:
     backend requires a license bound to the device's secure hardware.
   - App settings per customer or site, OS update timing, and remote lock and wipe.
 - **Configuration profiles** ([details](docs/configuration.md)): files, agent settings and Android app
-  settings kept applied on matching devices, with per-device templates, rollback on failed reload, and
-  compliance reporting.
+  settings kept applied on matching devices, with per-device templates, rollback on failed reload,
+  compliance reporting, and [drift detection](docs/configuration.md#drift): files changed on a device are
+  noticed and put back (or only reported).
 
 ## Quick start
 
@@ -305,7 +306,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 |---|---|
 | [Android devices](docs/android.md) | Android devices you ship to customers: silent app updates, device-bound licenses, provisioning |
 | [Health monitoring](docs/health.md) | Built-in health checks and program monitors |
-| [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates |
+| [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates, drift |
 | [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), acknowledging, maintenance, alerts for client accounts |
 | [Device inventory](docs/inventory.md) | Serials, asset tags, locations, device groups, pre-registration, CSV import and export, QR labels |
 | [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
