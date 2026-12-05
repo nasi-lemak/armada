@@ -28,7 +28,7 @@ var timelineKinds = []string{"alert", "update", "action", "self-healing", "lifec
 // eventKindTypes are the event types behind each kind ("other" is the rest).
 var eventKindTypes = map[string][]string{
 	"action":       {"action.*", "bulk.*"},
-	"lifecycle":    {"device.enrolled", "device.lifecycle", "device.replaced", "device.replacement", "device.deleted", "device.license", "device.discovered"},
+	"lifecycle":    {"device.enrolled", "device.lifecycle", "device.replaced", "device.replacement", "device.deleted", "device.license", "device.discovered", "device.key_*"},
 	"connectivity": {"device.online"},
 	"cert":         {"cert.*"},
 	"health":       {"health.*"},

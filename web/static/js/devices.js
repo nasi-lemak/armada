@@ -631,6 +631,12 @@ async function viewDevice(root, id) {
   } }, h('div', { class: 'inline' }, maintFor, maintNote, h('button', { class: 'btn', type: 'submit' }, 'Start maintenance')));
   const maintBox = h('div', {}, h('h2', {}, 'Maintenance'), maintNow, maintForm,
     h('p', { class: 'muted' }, 'While in maintenance, alerts for this device are held and rollouts skip it. Alerts that are still true afterwards fire then.'));
+  const keyNow = h('p', { class: 'muted' });
+  const keyBox = h('div', {}, h('h2', {}, 'Device key'), keyNow,
+    h('button', { class: 'btn', onclick: async () => {
+      if (!confirm('Give this device a new key at its next check-in? Its old key stops working as soon as it uses the new one. Use this if the key may have been copied (a cloned disk, a leaked backup).')) return;
+      if (await guard(() => api('POST', `/api/v1/devices/${id}/rotate-key`), 'The device gets a new key at its next check-in')) refresh();
+    } }, 'Rotate key'));
   const queue = (type, args) => guard(() => api('POST', `/api/v1/devices/${id}/actions`, { type, args }), `${type} queued; runs at next check-in`).then(r => r && refresh());
   append(actions, h('h2', {}, 'Actions'),
     h('div', { class: 'btn-row' },
@@ -646,7 +652,9 @@ async function viewDevice(root, id) {
       shotBtn),
     h('div', { class: 'need-operator' }, execBox, androidBox,
       h('hr', { class: 'sep' }),
-      maintBox),
+      maintBox,
+      h('hr', { class: 'sep' }),
+      keyBox),
     h('hr', { class: 'sep' }),
     licenseBox,
     h('button', { class: 'btn danger fleet-only', onclick: async () => {
@@ -657,6 +665,11 @@ async function viewDevice(root, id) {
   async function refresh() {
     const det = await api('GET', '/api/v1/devices/' + id);
     dev = det.device;
+    const kr = det.key_rotation;
+    keyBox.classList.toggle('hidden', !!dev.parent_id); // peripherals have no key
+    replace(keyNow, !kr ? 'The key it was given when it enrolled.'
+      : kr.pending ? `Rotation requested ${ago(kr.requested_at)}${kr.requested_by ? ' by ' + kr.requested_by : ''}: ` + (kr.issued_at ? 'new key sent, waiting for the device to use it (agents before this version keep their key).' : 'waiting for its next check-in.')
+      : `Last replaced ${ago(kr.completed_at)}.`);
     certCard.classList.toggle('hidden', !(det.certificates || []).length);
     replace(certCard, h('h2', {}, 'Certificates ', h('a', { href: '#/certificates', class: 'muted' }, '(manage)')),
       table(['Service', 'Certificate', 'Expires', 'Renewal'], (det.certificates || []).map(c => h('tr', {},

@@ -310,6 +310,19 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	}
 	a.health.setMonitors(resp.Monitors)
 	a.health.setSelfHealing(resp.SelfHealing)
+	if k := resp.NewDeviceKey; k != "" && k != a.state.get().DeviceKey {
+		// Save the new key before using it: once the server sees it, the
+		// old one stops working.
+		if err := a.state.update(func(s *State) { s.DeviceKey = k }); err != nil {
+			a.log.Error("could not save the new device key; keeping the old one", "err", err)
+		} else {
+			a.log.Info("device key replaced")
+			select { // check in with it now, which retires the old key
+			case a.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
 	if a.gw != nil && len(resp.PeripheralUpdates) > 0 {
 		a.gw.enqueue(resp.PeripheralUpdates)
 	}

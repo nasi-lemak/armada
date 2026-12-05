@@ -153,6 +153,21 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		return
 	}
 	s.recordSelfHealing(ctx, dev, req.SelfHealing)
+	if kr, err := s.store.KeyRotation(ctx, dev.ID); err != nil {
+		s.internalError(w, err)
+		return
+	} else if kr != nil && kr.Pending {
+		// Hand out a new key; the old one keeps working until the device
+		// uses the new one. Agents that predate rotation ignore it, and the
+		// rotation stays pending.
+		key := newSecret("dk")
+		if ok, err := s.store.IssueRotatedKey(ctx, dev.ID, hashSecret(key), now); err != nil {
+			s.internalError(w, err)
+			return
+		} else if ok {
+			resp.NewDeviceKey = key
+		}
+	}
 	if resp.Monitors, err = s.monitorsFor(ctx, dev); err != nil {
 		s.internalError(w, err)
 		return

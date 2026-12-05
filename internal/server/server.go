@@ -47,6 +47,8 @@ type Config struct {
 	MaxArtifactBytes int64
 	// EventRetention bounds the activity log.
 	EventRetention time.Duration
+	// DeviceKeyMaxAge, if set, rotates device keys older than this.
+	DeviceKeyMaxAge time.Duration
 	// HistoryResolution is how often a sample of each check/metric is kept (0 disables history).
 	HistoryResolution time.Duration
 	// HistoryRawRetention keeps full-resolution samples; older data is kept as hourly summaries.
@@ -501,6 +503,7 @@ func (s *Server) Handler() http.Handler {
 	support := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleSupport, scoped, pattern, h) }
 	support(scopedOK, "POST /api/v1/devices/{id}/actions", s.handleCreateAction)
 	support(scopedOK, "POST /api/v1/devices/{id}/wake", s.handleWakeDevice)
+	operator(scopedOK, "POST /api/v1/devices/{id}/rotate-key", s.handleRotateKey)
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
@@ -666,6 +669,13 @@ func (s *Server) deviceAuth(next func(http.ResponseWriter, *http.Request, *api.D
 		}
 		dev, err := s.store.GetDeviceByKeyHash(r.Context(), hashSecret(tok))
 		if errors.Is(err, store.ErrNotFound) {
+			// The device's newly issued key: using it completes the
+			// rotation, and the old key stops working.
+			if dev, err = s.store.CompleteKeyRotation(r.Context(), hashSecret(tok), s.now()); err == nil {
+				s.event(r.Context(), "device.key_rotated", dev.ID, "", dev.Name+" now uses a new key; the old one no longer works")
+			}
+		}
+		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusUnauthorized, "unknown device key")
 			return
 		} else if err != nil {
@@ -750,6 +760,7 @@ func (s *Server) Run(ctx context.Context) {
 				s.log.Error("prune events failed", "err", err)
 			}
 			s.eventChainTick(ctx) // daily, and on start
+			s.keyAgeTick(ctx)
 		}
 		select {
 		case <-ctx.Done():

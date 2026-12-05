@@ -47,6 +47,7 @@ Commands:
   devices logs <id> [--unit U | --file NAME] [--lines 200] [--since 1h] [--grep TEXT] [--timeout 2m]
                                              fetch recent journal or log-file lines (waits for the answer)
   devices wake <id>                          ask the device to check in now
+  devices rotate-key <id>                    give the device a new key at its next check-in (the old one then stops working)
   devices action <id> lock                   Android: lock the screen
   devices action <id> wipe confirm=<id>      Android: factory reset (lost or stolen devices)
   devices delete <id>                        remove the device and its history (retire keeps them)
@@ -941,6 +942,16 @@ func (c *cli) devices(verb string, args []string) error {
 		} else {
 			fmt.Fprintln(c.out, "device has no live connection; it checks in at its next heartbeat")
 		}
+		return nil
+	case "rotate-key":
+		if err := need(args, 1, "device id"); err != nil {
+			return err
+		}
+		var kr api.KeyRotation
+		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(args[0])+"/rotate-key", nil, &kr); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "the device gets a new key at its next check-in; its old key stops working once it uses the new one")
 		return nil
 	}
 	return fmt.Errorf("unknown devices command %q", verb)

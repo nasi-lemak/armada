@@ -209,6 +209,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"17 token client scope and site token lookup 4f2226d78a79",
 		"18 activity log hash chain d8caa18b6a0e",
 		"19 self-healing rules c8fd22c3e53f",
+		"20 device key rotation cecbe0c11606",
 	}
 	var got []string
 	for i, m := range migrations {

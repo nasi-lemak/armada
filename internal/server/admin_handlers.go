@@ -174,6 +174,8 @@ type deviceDetail struct {
 	Config      []DeviceConfigView  `json:"config"`
 	// Certificates are the device's managed certificates (its managed_certs).
 	Certificates []*api.DeviceCert `json:"certificates"`
+	// KeyRotation is the state of the device's key rotation, if any.
+	KeyRotation *api.KeyRotation `json:"key_rotation,omitempty"`
 }
 
 func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +197,10 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if det.Events, err = s.store.ListEvents(ctx, d.ID, "", 50); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	if det.KeyRotation, err = s.store.KeyRotation(ctx, d.ID); err != nil {
 		s.internalError(w, err)
 		return
 	}

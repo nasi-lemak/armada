@@ -61,6 +61,23 @@ How it works:
   text as text.
 
 
+## Device keys
+
+Each device authenticates with a key it got when it enrolled (only its hash is stored on the
+server). To replace one, for example if a device's disk was cloned or a backup of it leaked, use
+**Rotate key** on the device's page (or `armadactl devices rotate-key <id>`). It happens in two
+steps, so a device can't lock itself out:
+
+1. At its next check-in (at once, if it holds a live connection) the device is sent a new key. Its
+   old key keeps working until then; if the answer is lost, the next check-in gets another.
+2. The agent saves the new key and checks in with it. From that moment the old key no longer works
+   (`device.key_rotated` in the activity log).
+
+`-device-key-max-age` (e.g. `2160h`, 90 days) rotates keys older than that automatically.
+Agents older than this feature ignore the new key, and the rotation stays pending until they are
+updated. If someone may be using a copied key right now, rotation isn't enough on its own (they
+could take the new key at the next check-in): retire the device or delete it and enroll it again.
+
 ## Activity log integrity
 
 The activity log is a hash chain. Each event's hash covers its contents and the hash of the event

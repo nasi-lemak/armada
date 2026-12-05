@@ -160,6 +160,17 @@ CREATE TABLE IF NOT EXISTS self_healing (
 	created_at INTEGER NOT NULL
 );
 `},
+	{Version: 20, Name: "device key rotation", SQL: `
+CREATE TABLE IF NOT EXISTS key_rotations (
+	device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+	requested_at INTEGER NOT NULL,
+	requested_by TEXT NOT NULL DEFAULT '',
+	new_key_hash TEXT NOT NULL DEFAULT '',
+	issued_at INTEGER NOT NULL DEFAULT 0,
+	completed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS key_rotations_new_key ON key_rotations(new_key_hash) WHERE new_key_hash <> '';
+`},
 	// Append new migrations here.
 }
 

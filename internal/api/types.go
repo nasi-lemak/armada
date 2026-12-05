@@ -774,6 +774,9 @@ type HeartbeatResponse struct {
 	Monitors []MonitorCheck `json:"monitors,omitempty"`
 	// SelfHealing are the fixes this device applies when a check fails.
 	SelfHealing []SelfHealingFix `json:"self_healing,omitempty"`
+	// NewDeviceKey replaces the device's key: save it, then use it for
+	// every request. The old key stops working once the new one is used.
+	NewDeviceKey string `json:"new_device_key,omitempty"`
 	// PeripheralUpdates are firmware updates for peripherals behind this gateway.
 	PeripheralUpdates []UpdateInstruction `json:"peripheral_updates,omitempty"`
 	// Config is set when the device's configuration needs changing.
@@ -2123,6 +2126,17 @@ type CentralStatus struct {
 	LastPushAt *time.Time `json:"last_push_at,omitempty"`
 	LastOKAt   *time.Time `json:"last_ok_at,omitempty"`
 	LastError  string     `json:"last_error,omitempty"`
+}
+
+// KeyRotation is the state of a device's key rotation: requested, the new
+// key handed to the device, and done once the device used it (the old key
+// stops working then).
+type KeyRotation struct {
+	RequestedAt time.Time  `json:"requested_at"`
+	RequestedBy string     `json:"requested_by,omitempty"`
+	IssuedAt    *time.Time `json:"issued_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Pending     bool       `json:"pending"`
 }
 
 // ---- self-healing ----

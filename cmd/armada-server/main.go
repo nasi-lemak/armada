@@ -83,6 +83,7 @@ func run() error {
 	flag.DurationVar(&cfg.EngineInterval, "engine-interval", envDur("ARMADA_ENGINE_INTERVAL", cfg.EngineInterval), "how often rollouts are evaluated")
 	flag.DurationVar(&cfg.HistoryResolution, "history-resolution", envDur("ARMADA_HISTORY_RESOLUTION", cfg.HistoryResolution), "how often health history is sampled per check (0 disables history)")
 	flag.DurationVar(&cfg.HistoryRawRetention, "history-raw-retention", envDur("ARMADA_HISTORY_RAW_RETENTION", cfg.HistoryRawRetention), "keep full-resolution history this long; older history is kept hourly")
+	flag.DurationVar(&cfg.DeviceKeyMaxAge, "device-key-max-age", envDur("ARMADA_DEVICE_KEY_MAX_AGE", 0), "give devices a new key when theirs is older than this, e.g. 2160h for 90 days (0: only on request) (ARMADA_DEVICE_KEY_MAX_AGE)")
 	flag.DurationVar(&cfg.EventRetention, "event-retention", envDur("ARMADA_EVENT_RETENTION", cfg.EventRetention), "keep the activity log this long (e.g. 8760h for a year)")
 	flag.DurationVar(&cfg.HistoryRetention, "history-retention", envDur("ARMADA_HISTORY_RETENTION", cfg.HistoryRetention), "keep hourly history this long")
 	flag.DurationVar(&cfg.PushHold, "push-hold", envDur("ARMADA_PUSH_HOLD", cfg.PushHold), "how long agents' long-poll connections are held open, so actions reach them instantly (0 disables; keep below proxy idle timeouts)")
