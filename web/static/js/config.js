@@ -13,6 +13,36 @@ const CONFIG_KINDS = {
 async function viewConfig(root) {
   const list = h('div', { class: 'card flush' });
   const driftCard = h('section', { class: 'mt', 'aria-labelledby': 'drift-h' });
+  const historyCard = h('section', { class: 'card mt hidden', 'aria-labelledby': 'history-h' });
+  // History: a profile's saved versions, what each changed, and restoring one.
+  async function showHistory(p) {
+    const vs = await api('GET', `/api/v1/config-profiles/${p.id}/versions`);
+    const diffBox = h('div', {});
+    const show = async v => {
+      const d = await guard(() => api('GET', `/api/v1/config-profiles/${p.id}/versions/${v.version}/diff`));
+      if (!d) return;
+      replace(diffBox, h('h3', {}, d.from ? `Changes in version ${d.to} (from ${d.from})` : `Version ${d.to}`),
+        d.diff ? diffView(d.diff) : h('p', { class: 'muted' }, 'No changes.'));
+    };
+    const restore = v => async () => {
+      if (!confirm(`Make version ${v.version} of ${p.name} the current profile? Devices apply it within seconds. It is saved as a new version, so this can be undone too.`)) return;
+      if (await guard(() => api('POST', `/api/v1/config-profiles/${p.id}/versions/${v.version}/restore`), `Version ${v.version} restored`)) { refresh(); showHistory(p); }
+    };
+    replace(historyCard, h('div', { class: 'btn-row' }, h('h2', { id: 'history-h' }, 'History of ' + p.name),
+      h('button', { class: 'btn small ghost', onclick: () => historyCard.classList.add('hidden') }, 'Close')),
+    table(['Version', 'Saved', 'By', 'What changed', ''], vs.map((v, i) => h('tr', {},
+      h('td', {}, String(v.version), i === 0 ? h('span', { class: 'muted' }, ' (current)') : null),
+      h('td', { class: 'nowrap', title: new Date(v.saved_at).toLocaleString() }, ago(v.saved_at)),
+      h('td', {}, v.saved_by || '—'),
+      h('td', {}, v.note || ''),
+      h('td', {}, h('div', { class: 'btn-row' },
+        h('button', { class: 'btn small', onclick: () => show(v) }, 'Show changes'),
+        i > 0 ? h('button', { class: 'btn small need-operator', onclick: restore(v) }, 'Restore') : null)))),
+    'No history yet: it starts with the next save.'), diffBox);
+    historyCard.classList.remove('hidden');
+    if (vs.length) show(vs[0]);
+    historyCard.scrollIntoView({ block: 'nearest' });
+  }
   const driftState = h('select', { 'aria-label': 'Drift state filter' }, [['', 'Everything that doesn\'t match'], ['drifted', 'Changed on the device'],
     ['failed', 'Failed to apply'], ['pending', 'Not applied yet'], ['removing', 'Being removed']].map(([v, l]) => h('option', { value: v }, l)));
   const driftBody = h('div', { class: 'card flush' });
@@ -147,7 +177,7 @@ async function viewConfig(root) {
       filesFields, appFields, suFields, agentFields,
       h('p', { class: 'muted' }, 'When several profiles of the same kind and target match a device, the highest priority wins; they are not merged. Files only go into directories the device lists in managed_config, and a failed reload restores the previous files.'),
       h('div', { class: 'btn-row' }, submit, h('button', { class: 'btn ghost', type: 'button', onclick: reset }, 'Clear')))),
-    h('div', { class: 'spacer' }), list, driftCard);
+    h('div', { class: 'spacer' }), list, historyCard, driftCard);
   reset();
 
   async function refresh() {
@@ -167,6 +197,7 @@ async function viewConfig(root) {
             c.drifted ? [' · ', h('span', { class: 'warn-text' }, `${c.drifted} changed on device`)] : null),
           h('td', {}, h('div', { class: 'btn-row need-operator' },
             h('button', { class: 'btn small', onclick: () => fill(p) }, 'Edit'),
+            h('button', { class: 'btn small', onclick: () => guard(() => showHistory(p)) }, 'History'),
             h('button', { class: 'btn small', onclick: async () => {
               if (await guard(() => api('PUT', '/api/v1/config-profiles/' + p.id, { ...p, enabled: !p.enabled }))) refresh();
             } }, p.enabled ? 'Disable' : 'Enable'),
@@ -177,4 +208,12 @@ async function viewConfig(root) {
   await guard(refresh);
   await guard(refreshDrift);
   return async () => { if (!root.contains(document.activeElement) || document.activeElement === document.body) { await refresh(); await refreshDrift(); } };
+}
+
+// diffView shows a unified diff with added and removed lines marked.
+function diffView(text) {
+  return h('pre', { class: 'diff', tabindex: '0', 'aria-label': 'Changes' }, text.replace(/\n$/, '').split('\n').map(l => {
+    const cls = l.startsWith('@@') ? 'diff-hunk' : l.startsWith('---') || l.startsWith('+++') ? 'diff-file' : l[0] === '+' ? 'diff-add' : l[0] === '-' ? 'diff-del' : '';
+    return h('span', { class: cls }, l + '\n');
+  }));
 }

@@ -53,6 +53,76 @@ func (c *cli) config(verb string, args []string) error {
 		}
 		c.table("ID\tNAME\tCONFIGURES\tDEVICES\tPRIORITY\tSTATE\tCOMPLIANCE", rows)
 		return nil
+	case "history":
+		p, err := c.findProfile(args)
+		if err != nil {
+			return err
+		}
+		var vs []api.ConfigProfileVersion
+		if err := c.do("GET", "/api/v1/config-profiles/"+p.ID+"/versions", nil, &vs); err != nil {
+			return err
+		}
+		if c.json {
+			return c.printJSON(vs)
+		}
+		var rows [][]string
+		for _, v := range vs {
+			rows = append(rows, []string{strconv.Itoa(v.Version), v.SavedAt.Local().Format("2006-01-02 15:04"), v.SavedBy, v.Note})
+		}
+		c.table("VERSION\tSAVED\tBY\tWHAT CHANGED", rows)
+		return nil
+	case "diff":
+		if len(args) < 1 || len(args) > 3 {
+			return errors.New("usage: armadactl config diff <profile> [VERSION [AGAINST]]   (default: the latest against the one before)")
+		}
+		p, err := c.findProfile(args[:1])
+		if err != nil {
+			return err
+		}
+		version := ""
+		if len(args) > 1 {
+			version = args[1]
+		} else {
+			var vs []api.ConfigProfileVersion
+			if err := c.do("GET", "/api/v1/config-profiles/"+p.ID+"/versions", nil, &vs); err != nil {
+				return err
+			}
+			if len(vs) == 0 {
+				return errors.New("no history yet: it starts with the next save")
+			}
+			version = strconv.Itoa(vs[0].Version)
+		}
+		path := "/api/v1/config-profiles/" + p.ID + "/versions/" + url.PathEscape(version) + "/diff"
+		if len(args) > 2 {
+			path += "?against=" + url.QueryEscape(args[2])
+		}
+		var d api.ConfigProfileDiff
+		if err := c.do("GET", path, nil, &d); err != nil {
+			return err
+		}
+		if c.json {
+			return c.printJSON(d)
+		}
+		if d.Diff == "" {
+			fmt.Fprintln(c.out, "no changes")
+			return nil
+		}
+		fmt.Fprint(c.out, d.Diff)
+		return nil
+	case "restore":
+		if len(args) != 2 {
+			return errors.New("usage: armadactl config restore <profile> <VERSION>")
+		}
+		id := args[0]
+		if p, err := c.findProfile(args[:1]); err == nil {
+			id = p.ID
+		} // else: a deleted profile, by ID
+		var p api.ConfigProfile
+		if err := c.do("POST", "/api/v1/config-profiles/"+url.PathEscape(id)+"/versions/"+url.PathEscape(args[1])+"/restore", nil, &p); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "restored %s to version %s\n", p.Name, args[1])
+		return nil
 	case "drift":
 		fs := flag.NewFlagSet("config drift", flag.ContinueOnError)
 		group := fs.String("group", "", "")

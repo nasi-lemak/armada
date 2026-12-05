@@ -44,6 +44,26 @@ type ConfigProfile struct {
 	Compliance map[string]int `json:"compliance,omitempty"`
 }
 
+// ConfigProfileVersion is a profile as it was saved at some point.
+type ConfigProfileVersion struct {
+	ProfileID string    `json:"profile_id"`
+	Version   int       `json:"version"`
+	SavedBy   string    `json:"saved_by,omitempty"`
+	SavedAt   time.Time `json:"saved_at"`
+	// Note says what happened: what changed, "restored version 3", "deleted".
+	Note string `json:"note,omitempty"`
+	// Profile is the saved profile (left out of lists).
+	Profile *ConfigProfile `json:"profile,omitempty"`
+}
+
+// ConfigProfileDiff compares two versions of a profile.
+type ConfigProfileDiff struct {
+	From int `json:"from"`
+	To   int `json:"to"`
+	// Diff is a unified diff of the two versions written out as text.
+	Diff string `json:"diff"`
+}
+
 // Drift settings.
 const (
 	DriftRestore = "restore"

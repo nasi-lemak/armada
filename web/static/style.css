@@ -220,6 +220,14 @@ pre.out {
   font-family: var(--mono); font-size: 12px; background: var(--panel-2); border-radius: 6px;
   padding: 8px; margin: 4px 0 0; max-height: 160px; overflow: auto; white-space: pre-wrap;
 }
+pre.diff {
+  font-family: var(--mono); font-size: 12px; line-height: 1.45; background: var(--panel-2); border-radius: 6px;
+  padding: 10px; margin: 8px 0 0; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+}
+pre.diff .diff-add { color: var(--ok-text); }
+pre.diff .diff-del { color: var(--bad-text); }
+pre.diff .diff-hunk { color: var(--muted); }
+pre.diff .diff-file { font-weight: 600; }
 .callout { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--panel-2); border-radius: 6px; }
 
 /* ---- role- and scope-dependent UI (the server enforces; this only hides) ---- */

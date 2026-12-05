@@ -69,6 +69,7 @@ armadactl webhooks list
 | `POST /api/v1/devices/{id}/lifecycle` (`{"state": "spare\|repair\|active\|retired", "note": …}`) | Change a device's lifecycle state (retiring is final) |
 | `POST /api/v1/devices/{id}/replace` (`{"replacement_id": …, "old_state": "repair"}`) | Replace a device (RMA): the replacement takes over name, channel and labels |
 | `GET/POST /api/v1/config-profiles`, `GET/PUT/DELETE /api/v1/config-profiles/{id}` | Configuration profiles (with compliance counts) |
+| `GET /api/v1/config-profiles/{id}/versions`, `GET …/versions/{n}`, `GET …/versions/{n}/diff?against=m`, `POST …/versions/{n}/restore` | [Profile history](configuration.md#history): saved versions, a unified diff between two, restoring one (also brings back a deleted profile) |
 | `GET /api/v1/config/drift` | [Configuration drift](configuration.md#drift): devices whose configuration doesn't match their profiles. Filters: `state` (drifted, failed, pending, removing; repeatable), `group`, `label`, `profile` |
 | `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}` | Enrollment tokens (`"lifecycle": "spare"` enrolls devices as spares) |
 | `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`) |

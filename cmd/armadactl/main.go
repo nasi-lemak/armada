@@ -190,6 +190,10 @@ Maintenance (alerts held and updates paused for the covered devices):
 Configuration profiles:
   config list                                profiles and how many devices applied each
   config get <id|name>
+  config history <id|name>                   every saved version, who saved it and what changed
+  config diff <id|name> [VERSION [AGAINST]]  what a version changed (default: the latest)
+  config restore <id|name> <VERSION>         make an earlier version current again (a deleted
+                                             profile too, by its ID)
   config drift [--state drifted,failed,pending,removing] [--group ID] [--label K=V]... [--profile P] [--csv]
                                              devices whose configuration doesn't match their profiles
   config apply -f profile.json               create or update by name (one profile or a list;

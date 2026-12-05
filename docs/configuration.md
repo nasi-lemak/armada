@@ -62,6 +62,30 @@ there that the server's administrators shouldn't see.
 
 [← Armada documentation](../README.md#documentation)
 
+## History
+
+Every save of a profile is kept as a version (the last 50 per profile):
+who saved it, when, and what changed ("priority 0 → 5; kiosk.conf
+changed"). Under **Config**, **History** on a profile lists them; **Show
+changes** gives a line-by-line comparison with the version before, and
+**Restore** makes an earlier version current again. Devices apply it within
+seconds. A restore is saved as a new version, so it can be undone the same way.
+
+Deleting a profile keeps its history, so a profile deleted by mistake can be
+brought back by its ID:
+
+```bash
+armadactl config history kiosk           # versions, newest first
+armadactl config diff kiosk              # what the latest save changed
+armadactl config diff kiosk 5 2          # version 5 against version 2
+armadactl config restore kiosk 4
+armadactl config restore cfg_… 7         # a deleted profile
+```
+
+Profiles saved before history was kept get their first version the next time
+they change (their state just before that change), so that change can be
+undone too.
+
 ## Drift
 
 Configuration *drifts* when a device stops matching its profile after it

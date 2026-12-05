@@ -187,6 +187,17 @@ CREATE TABLE IF NOT EXISTS device_groups (
 	created_at INTEGER NOT NULL
 );
 `},
+	{Version: 23, Name: "config profile history", SQL: `
+CREATE TABLE IF NOT EXISTS config_profile_versions (
+	profile_id TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	spec TEXT NOT NULL,
+	saved_by TEXT NOT NULL DEFAULT '',
+	saved_at INTEGER NOT NULL,
+	note TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (profile_id, version)
+);
+`},
 	// Append new migrations here.
 }
 

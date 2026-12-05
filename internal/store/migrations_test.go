@@ -212,6 +212,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"20 device key rotation cecbe0c11606",
 		"21 held notifications 58f921cd0eac",
 		"22 device groups 4ee1448c5805",
+		"23 config profile history 5731bf171346",
 	}
 	var got []string
 	for i, m := range migrations {

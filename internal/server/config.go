@@ -487,8 +487,10 @@ func (s *Server) handlePutConfigProfile(w http.ResponseWriter, r *http.Request) 
 	}
 	now := s.now()
 	verb := "created"
+	var old *api.ConfigProfile
 	if id := r.PathValue("id"); id != "" {
-		old, err := s.store.GetConfigProfile(ctx, id)
+		var err error
+		old, err = s.store.GetConfigProfile(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "profile not found")
 			return
@@ -512,7 +514,11 @@ func (s *Server) handlePutConfigProfile(w http.ResponseWriter, r *http.Request) 
 		s.internalError(w, err)
 		return
 	}
+	s.recordProfileVersion(ctx, old, &p, "")
 	s.event(ctx, "config."+verb, "", "", fmt.Sprintf("configuration profile %q %s (%s)", p.Name, verb, configKey(p.Kind, p.Target)))
+	if old != nil && !sameJSON(old.Selector, p.Selector) {
+		s.wakeMatching(ctx, old.Selector) // devices leaving it remove its configuration
+	}
 	s.wakeMatching(ctx, p.Selector)
 	code := http.StatusOK
 	if verb == "created" {
@@ -535,6 +541,7 @@ func (s *Server) handleDeleteConfigProfile(w http.ResponseWriter, r *http.Reques
 		s.internalError(w, err)
 		return
 	}
+	s.recordProfileVersion(ctx, p, p, "deleted")
 	s.event(ctx, "config.deleted", "", "", fmt.Sprintf("configuration profile %q deleted; devices remove its configuration", p.Name))
 	s.wakeMatching(ctx, p.Selector)
 	w.WriteHeader(http.StatusNoContent)

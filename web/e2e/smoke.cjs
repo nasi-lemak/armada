@@ -321,6 +321,12 @@ async function visit(page, who, hash, expectHeading) {
   }
   const driftSummary = await admin.textContent('section[aria-labelledby="drift-h"] p');
   if (!driftSummary.includes('0 of 1 device')) fail(`drift summary: ${driftSummary}`);
+  // Its history: the version it was created as, with its content shown.
+  await admin.click('#view tr:has-text("Kiosk settings") button:has-text("History")');
+  await admin.waitForSelector('section[aria-labelledby="history-h"] pre.diff', { timeout: 5000 }).catch(() => fail('profile history not shown'));
+  const hist = await admin.textContent('section[aria-labelledby="history-h"]');
+  if (!hist.includes('created') || !hist.includes('+url = https://shop.example')) fail(`profile history: ${hist.slice(0, 300)}`);
+  for (const p of await a11y.check(admin, 'admin #/config history')) fail('accessibility: ' + p);
 
   // Scheduled actions: create a nightly reboot for acme, then run it now.
   await visit(admin, 'admin', '#/schedules', 'Scheduled actions');

@@ -116,8 +116,9 @@ It has three parts, all in Go with no external services:
   - App settings per customer or site, OS update timing, and remote lock and wipe.
 - **Configuration profiles** ([details](docs/configuration.md)): files, agent settings and Android app
   settings kept applied on matching devices, with per-device templates, rollback on failed reload,
-  compliance reporting, and [drift detection](docs/configuration.md#drift): files changed on a device are
-  noticed and put back (or only reported).
+  compliance reporting, [history with one-click restore](docs/configuration.md#history), and
+  [drift detection](docs/configuration.md#drift): files changed on a device are noticed and put back (or
+  only reported).
 
 ## Quick start
 
