@@ -50,6 +50,14 @@ cd web/e2e && npm ci && npx playwright install chromium
 node smoke.cjs http://localhost:8080 "$(cat ../../data/admin-token)"
 ```
 
+## Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens one grouped pull request a month per ecosystem: Go
+modules, GitHub Actions, the Android build (Gradle), the browser test (npm) and the Docker base
+images. Turn on **Dependabot security updates** in the repository's settings so fixes for published
+advisories arrive straight away rather than at the next monthly run. CI checks each pull request
+like any other; the vulnerability scan (`govulncheck`) also runs on every change.
+
 ## Releasing
 
 ```bash
