@@ -104,6 +104,7 @@ Monitoring and alerts:
                --channel ID [--channel ID]... [--min-severity warning|critical] [--kind storage]...
                [--offline-minutes 10] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
                [--client K=V]...             a client's rule: only their devices, only their channels
+               [--escalate MINUTES:CHANNEL[:LABEL]]...  if unacknowledged after MINUTES, also notify CHANNEL
   rules delete <id>
   alerts [--firing]
   alerts ack <id> [--note "replacing the disk"]   stop repeat notifications (getting worse still notifies)
@@ -1732,6 +1733,8 @@ func (c *cli) rules(verb string, args []string) error {
 		fs.Var(&chans, "channel", "")
 		fs.Var(&kinds, "kind", "")
 		fs.Var(&client, "client", "")
+		var escalate multiFlag
+		fs.Var(&escalate, "escalate", "")
 		if _, err := parse(fs, args); err != nil {
 			return err
 		}
@@ -1743,6 +1746,18 @@ func (c *cli) rules(verb string, args []string) error {
 			return err
 		}
 		r.Channels, r.CheckKinds, r.NotifyResolved = chans, kinds, !*noResolved
+		for _, e := range escalate {
+			parts := strings.SplitN(e, ":", 3)
+			mins, err := strconv.Atoi(parts[0])
+			if len(parts) < 2 || err != nil {
+				return fmt.Errorf("--escalate %q: use MINUTES:CHANNEL[:LABEL], e.g. 15:chn_abc:L2", e)
+			}
+			st := api.EscalationStep{AfterMinutes: mins, Channels: []string{parts[1]}}
+			if len(parts) == 3 {
+				st.Label = parts[2]
+			}
+			r.Escalation = append(r.Escalation, st)
+		}
 		var out api.AlertRule
 		if err := c.do("POST", "/api/v1/alert-rules", r, &out); err != nil {
 			return err

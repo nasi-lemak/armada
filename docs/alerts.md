@@ -146,6 +146,26 @@ client's.
     `-smtp-host`, clients can't create email channels.
 
 
+## Escalation
+
+An alert rule can escalate when nobody acknowledges an alert: each step notifies more channels once
+its delay (from when the alert started) has passed. For example, the help desk's channel at once,
+L2 engineers after 15 minutes, the L3 on-call after an hour:
+
+```bash
+armadactl rules create --name "Kiosk offline" --condition device_offline --channel chn_helpdesk \
+  --escalate 15:chn_l2:L2 --escalate 60:chn_l3:L3
+```
+
+In the dashboard, the rule form has two optional steps.
+
+- **Acknowledging stops it.** Steps not yet reached never fire.
+- Each step notifies once. The notification says *Escalated to L2* (the step's name, or
+  `escalation` in webhook payloads), and the alert shows **escalated** on Monitoring.
+- Channels an alert escalated to also get its repeats and its *resolved* notification.
+- Alerts held by a maintenance window don't escalate while held.
+- `alert.escalated` events record each step in the activity log.
+
 ## Runbooks
 
 Every kind of alert has a runbook: what it means, what Armada already did about it (L0), first checks

@@ -403,9 +403,16 @@ func (s *Server) fire(ctx context.Context, r *api.AlertRule, a *api.Alert, dev *
 	return nil
 }
 
-// dispatch queues a notification on each of the rule's channels.
+// dispatch queues a notification on each channel the alert has reached:
+// the rule's own and those of escalation steps already taken.
 func (s *Server) dispatch(ctx context.Context, r *api.AlertRule, a *api.Alert, dev *api.Device) {
-	n := api.AlertNotification{Version: "1", AlertID: a.ID, Status: a.Status, Severity: a.Severity, Rule: r.Name,
+	s.dispatchTo(ctx, r, a, dev, reachedChannels(r, a), "")
+}
+
+// dispatchTo queues a notification on the given channels; escalation names
+// the escalation step it is for, if any.
+func (s *Server) dispatchTo(ctx context.Context, r *api.AlertRule, a *api.Alert, dev *api.Device, channels []string, escalation string) {
+	n := api.AlertNotification{Escalation: escalation, Version: "1", AlertID: a.ID, Status: a.Status, Severity: a.Severity, Rule: r.Name,
 		Condition: r.Condition, Summary: a.Summary, DeviceID: a.DeviceID, DeviceName: a.DeviceName,
 		DeploymentID: a.DeploymentID, StartedAt: a.StartedAt, ResolvedAt: a.ResolvedAt, Count: a.Count}
 	if dev == nil && a.DeviceID != "" {
@@ -427,7 +434,7 @@ func (s *Server) dispatch(ctx context.Context, r *api.AlertRule, a *api.Alert, d
 	if strings.HasPrefix(n.RunbookURL, "/") {
 		n.RunbookURL = "" // a relative link means nothing outside the dashboard
 	}
-	for _, id := range r.Channels {
+	for _, id := range channels {
 		ch, err := s.store.GetChannel(ctx, id)
 		if err != nil {
 			s.log.Warn("alert rule refers to a missing channel", "rule", r.Name, "channel", id)
@@ -846,6 +853,31 @@ func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request) {
 		if !sameScope(ch.ClientScope, rule.ClientScope) {
 			writeError(w, http.StatusBadRequest, "channel "+ch.Name+" belongs to a different client")
 			return
+		}
+	}
+	if len(rule.Escalation) > maxEscalationSteps {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("escalation has at most %d steps", maxEscalationSteps))
+		return
+	}
+	prev := 0
+	for i := range rule.Escalation {
+		st := &rule.Escalation[i]
+		st.Label = strings.TrimSpace(st.Label)
+		if st.AfterMinutes <= prev || st.AfterMinutes > 7*24*60 || len(st.Channels) == 0 || len(st.Label) > 40 {
+			writeError(w, http.StatusBadRequest, "each escalation step needs channels and a delay in minutes (up to a week), later than the step before")
+			return
+		}
+		prev = st.AfterMinutes
+		for _, id := range st.Channels {
+			ch, err := s.store.GetChannel(ctx, id)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "unknown channel "+id)
+				return
+			}
+			if !sameScope(ch.ClientScope, rule.ClientScope) {
+				writeError(w, http.StatusBadRequest, "channel "+ch.Name+" belongs to a different client")
+				return
+			}
 		}
 	}
 	if rule.Channels == nil {

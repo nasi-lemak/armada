@@ -988,9 +988,12 @@ type AlertRule struct {
 	// RunbookURL is your own page on what to do (a wiki, a ticket
 	// template). Empty: notifications link to Armada's built-in runbook
 	// for the rule's condition.
-	RunbookURL string    `json:"runbook_url,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	RunbookURL string `json:"runbook_url,omitempty"`
+	// Escalation notifies more channels while nobody acknowledges the
+	// alert: each step after its delay from when the alert started.
+	Escalation []EscalationStep `json:"escalation,omitempty"`
+	CreatedAt  time.Time        `json:"created_at"`
+	UpdatedAt  time.Time        `json:"updated_at"`
 	// ClientScope makes this a client's rule: it only ever matches devices
 	// in that scope, notifies that client's channels, and is managed by its
 	// users. Client rules support device_offline and health. Empty means a
@@ -1030,6 +1033,10 @@ type Alert struct {
 	AckNote string     `json:"ack_note,omitempty"`
 	// RunbookURL is set when alerts are listed: what to do about it.
 	RunbookURL string `json:"runbook_url,omitempty"`
+	// EscalationLevel is how many of the rule's escalation steps have been
+	// notified (0: only the rule's own channels).
+	EscalationLevel int        `json:"escalation_level,omitempty"`
+	EscalatedAt     *time.Time `json:"escalated_at,omitempty"`
 	// ClosedOutOfService means it closed because its device left service
 	// (spare, repair, retired or removed), not because the problem was fixed.
 	ClosedOutOfService bool `json:"closed_out_of_service,omitempty"`
@@ -1110,9 +1117,12 @@ type AlertNotification struct {
 	DeploymentID string            `json:"deployment_id,omitempty"`
 	URL          string            `json:"url,omitempty"`
 	RunbookURL   string            `json:"runbook_url,omitempty"` // what to do about it
-	StartedAt    time.Time         `json:"started_at"`
-	ResolvedAt   *time.Time        `json:"resolved_at,omitempty"`
-	Count        int               `json:"count"`
+	// Escalation names the escalation step this notification is for
+	// ("L2"); empty for the rule's own channels.
+	Escalation string     `json:"escalation,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+	Count      int        `json:"count"`
 }
 
 // ---- history ----
@@ -2200,4 +2210,13 @@ type SelfHealingReport struct {
 	// allowed on this device).
 	Result  string `json:"result"`
 	Message string `json:"message,omitempty"`
+}
+
+// EscalationStep is one step of an alert rule's escalation.
+type EscalationStep struct {
+	// AfterMinutes from when the alert started, if still unacknowledged.
+	AfterMinutes int      `json:"after_minutes"`
+	Channels     []string `json:"channels"`
+	// Label names the step in notifications, e.g. "L2" or "on-call lead".
+	Label string `json:"label,omitempty"`
 }

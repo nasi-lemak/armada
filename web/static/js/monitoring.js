@@ -79,6 +79,12 @@ async function viewMonitoring(root) {
   const rRunbook = h('input', { type: 'url', placeholder: 'empty: Armada\'s runbook for this kind of alert', 'aria-label': 'Runbook link' });
   const rResolved = h('input', { type: 'checkbox', checked: true });
   const rChannels = h('div', { class: 'chips' });
+  // Escalation: up to two steps, each after some minutes unacknowledged.
+  const escRows = [1, 2].map(i => ({
+    after: h('input', { type: 'number', min: '1', placeholder: i === 1 ? '15' : '60', 'aria-label': `Escalation step ${i}: minutes unacknowledged` }),
+    channel: h('select', { 'aria-label': `Escalation step ${i}: channel` }),
+    label: h('input', { placeholder: i === 1 ? 'L2' : 'L3', 'aria-label': `Escalation step ${i}: name` }),
+  }));
   const syncCond = () => {
     rSev.closest('label').classList.toggle('hidden', rCond.value !== 'health');
     rKinds.closest('label').classList.toggle('hidden', rCond.value !== 'health');
@@ -226,7 +232,9 @@ async function viewMonitoring(root) {
         disconnections: parseInt(rDrops.value || '5', 10), window_hours: parseInt(rWindow.value || '24', 10),
         group_by: rCond.value === 'site_outage' ? rGroup.value.trim() : '', min_devices: parseInt(rMinDev.value || '3', 10), min_percent: parseInt(rMinPct.value || '50', 10),
         repeat_minutes: parseInt(rRepeat.value || '0', 10), notify_resolved: rResolved.checked, client_scope: clientScope,
-        runbook_url: rRunbook.value.trim() };
+        runbook_url: rRunbook.value.trim(),
+        escalation: escRows.filter(r => r.after.value && r.channel.value)
+          .map(r => ({ after_minutes: parseInt(r.after.value, 10), channels: [r.channel.value], label: r.label.value.trim() })) };
       if (await guard(() => api('POST', '/api/v1/alert-rules', body), 'Rule added')) { rName.value = rRunbook.value = ''; refresh(); }
     } },
     h('div', { class: 'form-grid' }, rFor.label, h('label', {}, 'Name', rName), h('label', {}, 'When', rCond), h('label', {}, 'At least', rSev),
@@ -239,6 +247,8 @@ async function viewMonitoring(root) {
       h('label', { class: 'wide' }, 'Runbook link (what to do)', rRunbook)),
     h('label', { class: 'check' }, rResolved, 'Also notify when it resolves'),
     h('div', {}, h('div', { class: 'muted mb' }, 'Notify:'), rChannels),
+    h('div', {}, h('div', { class: 'muted mb' }, 'If nobody acknowledges it, escalate (optional):'),
+      ...escRows.map(r => h('div', { class: 'inline mb' }, 'after', r.after, 'minutes, notify', r.channel, 'as', r.label))),
     h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add rule')))),
     rulesBox,
     section('Notification channels', isAdmin ? 'Webhooks reach any service (PagerDuty, Opsgenie, Teams, Discord, your own API) using an optional body template.'
@@ -269,6 +279,7 @@ async function viewMonitoring(root) {
     const usable = allChannels.filter(c => scopeText(c.client_scope) === want);
     replace(rChannels, usable.length ? usable.map(c => h('label', { class: 'check chip' }, h('input', { type: 'checkbox', value: c.id }), c.name))
       : h('span', { class: 'muted' }, 'No channels for this client yet — add one below.'));
+    for (const r of escRows) replace(r.channel, h('option', { value: '' }, '(no one)'), usable.map(c => h('option', { value: c.id }, c.name)));
   };
   rFor.input.addEventListener(isAdmin ? 'input' : 'change', syncRuleChannels);
 
@@ -302,7 +313,8 @@ async function viewMonitoring(root) {
       alerts.slice(0, 50).map(a => h('tr', {},
         h('td', {}, badge(a.status),
           a.status === 'firing' && a.acked_at ? h('div', { title: 'Acknowledged ' + ago(a.acked_at) }, badge('acked')) : null,
-          a.status === 'firing' && a.in_maintenance ? h('div', { title: 'Held: the device is in maintenance' }, badge('maintenance')) : null),
+          a.status === 'firing' && a.in_maintenance ? h('div', { title: 'Held: the device is in maintenance' }, badge('maintenance')) : null,
+          a.status === 'firing' && a.escalation_level ? h('div', { title: 'Escalated ' + ago(a.escalated_at) + ': nobody acknowledged it' }, badge('escalated')) : null),
         h('td', {}, badge(a.severity)), h('td', {}, a.rule_name),
         h('td', {}, a.summary, a.count > 1 ? h('span', { class: 'muted' }, ` (×${a.count})`) : null,
           a.device_id ? h('div', {}, h('a', { href: '#/devices/' + a.device_id }, a.device_name || a.device_id)) : null,
@@ -377,7 +389,8 @@ async function viewMonitoring(root) {
           r.condition === 'site_outage' ? h('div', { class: 'muted' }, `${r.min_devices || 3}+ devices and ${r.min_percent || 50}%+ per ${r.group_by || 'site'}, offline ${r.offline_minutes || 5} min`) : null,
           r.condition === 'server_cert_expiry' ? h('div', { class: 'muted' }, `${r.expiry_days || 21} days before`) : null),
         h('td', {}, labelChips(r.selector.labels)),
-        h('td', {}, r.channels.map(id => chName[id] || id).join(', ')),
+        h('td', {}, r.channels.map(id => chName[id] || id).join(', '),
+          ...(r.escalation || []).map((st, i) => h('div', { class: 'muted' }, `then ${st.label || 'step ' + (i + 1)} after ${st.after_minutes} min: ` + st.channels.map(id => chName[id] || id).join(', ')))),
         h('td', {}, !canEditScope(r.client_scope) ? null : h('div', { class: 'btn-row' },
           h('button', { class: 'btn small', onclick: async () => {
             if (await guard(() => api('PUT', '/api/v1/alert-rules/' + r.id, { ...r, enabled: !r.enabled }))) refresh();

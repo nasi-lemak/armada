@@ -191,6 +191,9 @@ func notificationTitle(n api.AlertNotification) string {
 	if n.Status == "test" {
 		label = "TEST"
 	}
+	if n.Escalation != "" && n.Status == api.AlertFiring {
+		label += " · ESCALATED TO " + strings.ToUpper(n.Escalation)
+	}
 	t := fmt.Sprintf("%s %s: %s", statusIcon(n), label, n.Rule)
 	if n.DeviceName != "" {
 		t += " — " + n.DeviceName
