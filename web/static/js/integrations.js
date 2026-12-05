@@ -1,4 +1,4 @@
-// Armada dashboard: Event webhooks, sites and the API reference.
+// Armada dashboard: Event webhooks, sites, the setup check and the API reference.
 'use strict';
 
 // ---------- event webhooks ----------
@@ -198,4 +198,35 @@ async function viewAPIDocs(root) {
   };
   search.addEventListener('input', render);
   await guard(async () => { doc = await api('GET', '/api/v1/openapi.json'); render(); });
+}
+
+// ---------- setup check ----------
+
+const SETUP_STATUS = { fail: ['bad', 'Fix now'], warn: ['warn', 'Fix soon'], info: ['', 'Note'], ok: ['ok', 'OK'] };
+function setupBadge(status) {
+  const [tone, text] = SETUP_STATUS[status] || ['', status];
+  return h('span', { class: 'badge ' + tone }, h('span', { class: 'dot ' + tone }), text);
+}
+
+async function viewSetup(root) {
+  const summary = h('p', { class: 'muted', 'aria-live': 'polite' });
+  const list = h('div', {});
+  append(root, pageHead('Setup check', 'What this server is missing before it runs a real fleet. Nothing here changes anything.',
+    h('button', { class: 'btn', onclick: () => guard(load) }, 'Check again')),
+    h('section', { class: 'card stack', 'aria-labelledby': 'setup-h' }, h('h2', { id: 'setup-h' }, 'Checks'), summary, list));
+  const order = { fail: 0, warn: 1, info: 2, ok: 3 };
+  async function load() {
+    const rep = await api('GET', '/api/v1/setup-check');
+    summary.textContent = rep.fail + rep.warn
+      ? `${rep.fail} to fix now, ${rep.warn} to fix soon, ${rep.ok} fine. Checked ${fmtTime(rep.checked_at)}.`
+      : `Everything checked is fine. Checked ${fmtTime(rep.checked_at)}.`;
+    const checks = rep.checks.slice().sort((a, b) => order[a.status] - order[b.status]);
+    replace(list, table(['Status', 'Check', 'Finding', 'What to do'], checks.map(c => h('tr', { dataset: { check: c.id } },
+      h('td', {}, setupBadge(c.status)),
+      h('td', {}, h('strong', {}, c.title)),
+      h('td', {}, c.detail),
+      h('td', {}, c.fix ? [c.fix, c.link ? [' ', h('a', { href: c.link, 'aria-label': 'Open the page to fix: ' + c.title }, 'Open')] : null]
+        : h('span', { class: 'muted' }, '—'))))));
+  }
+  await load();
 }

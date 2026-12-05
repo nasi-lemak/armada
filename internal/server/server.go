@@ -617,6 +617,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/v1/signing-key", s.handleSigningKey)
 	admin("GET /api/v1/backup", s.handleBackup)
 	admin("GET /api/v1/backup/status", s.handleBackupStatus)
+	admin("GET /api/v1/setup-check", s.handleSetupCheck)
 	admin("GET /api/v1/sites", s.handleListSites)
 	admin("POST /api/v1/sites", s.handleCreateSite)
 	admin("DELETE /api/v1/sites/{id}", s.handleDeleteSite)

@@ -29,6 +29,7 @@ const routes = [
   [/^#\/certificates$/, 'certificates', viewCertificates],
   [/^#\/users$/, 'users', viewUsers, 'admin'],
   [/^#\/sites$/, 'sites', viewSites, 'admin'],
+  [/^#\/setup$/, 'setup', viewSetup, 'admin'],
   [/^#\/account$/, 'account', viewAccount],
 ];
 const allowed = need => !need || (need === 'fleet' ? fleetWide() : atLeast(need));

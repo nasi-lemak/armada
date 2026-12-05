@@ -114,12 +114,14 @@ async function viewOverview(root) {
   const feed = h('div', {});
   const certWarning = h('div', {});
   const backupWarning = h('div', {});
+  const setupNotice = h('div', {});
   const attention = insightsSection();
   const viewName = sortedEntries(view).map(([, v]) => v).join(' · ');
   append(root,
     pageHead(viewName ? viewName : 'Fleet overview', viewName ? 'Only these devices: ' + viewText().replace(/;/g, ', ') : null),
     certWarning,
     backupWarning,
+    setupNotice,
     stats,
     attention.el,
     fleetHist.el,
@@ -128,6 +130,18 @@ async function viewOverview(root) {
         h('div', { class: 'card fleet-only' }, h('h2', {}, 'Active deployments'), deps),
         h('div', { class: 'card' }, h('h2', {}, 'Installed versions'), dist)),
       h('div', { class: 'card flush' }, h('h2', {}, 'Recent activity'), feed)));
+
+  // Admins: what the setup check found (once per visit; it reads every device).
+  if (atLeast('admin') && fleetWide()) {
+    guard(async () => {
+      const rep = await api('GET', '/api/v1/setup-check');
+      if (!rep.fail && !rep.warn) return;
+      const worst = ['fail', 'warn'].flatMap(st => rep.checks.filter(c => c.status === st).map(c => c.title));
+      replace(setupNotice, h('div', { class: 'callout mb' }, h('strong', {}, 'Setup check: '),
+        [rep.fail && `${rep.fail} to fix now`, rep.warn && `${rep.warn} to fix soon`].filter(Boolean).join(', '),
+        ` (${worst.slice(0, 4).join(', ')}${worst.length > 4 ? ', …' : ''}). `, h('a', { href: '#/setup' }, 'Review the setup check')));
+    });
+  }
 
   async function refresh() {
     if (fleetWide()) fleetHist.load();

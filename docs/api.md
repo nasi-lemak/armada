@@ -80,6 +80,7 @@ armadactl webhooks list
 | `GET /api/v1/events/integrity`, `POST` to check now | The activity log's hash chain: intact or where it breaks, and the newest event's hash (admin) |
 | `GET/POST /api/v1/event-hooks`, `PUT/DELETE /api/v1/event-hooks/{id}`, `POST /api/v1/event-hooks/{id}/test` | Event webhooks |
 | `GET /api/v1/backup`, `GET /api/v1/backup/status`, `POST /api/v1/backup/run` | Download a backup; automatic backups' status; make one now (admins) |
+| `GET /api/v1/setup-check` | The setup check: what the server is missing before it runs a real fleet, with fixes (admins) |
 | `GET/POST /api/v1/sites`, `DELETE /api/v1/sites/{id}`, `POST /api/v1/sites/{id}/token`, `POST /api/v1/sites/{id}/import` | Sites reporting to this central server (admins) |
 | `POST /api/v1/sites/report` | A site server's report (site token) |
 | `GET /api/v1/site/snapshot`, `GET /api/v1/site/central` | This server's snapshot (for export), and how its reports to the central one are doing |

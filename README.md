@@ -324,7 +324,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [API](docs/api.md) | The REST API, the generated API reference, event webhooks |
 | [Security model](docs/security.md) | Security model |
 | [Development](docs/development.md) | Building, testing, the layout of the code |
-| [Operations runbook](docs/operations.md) | Runbook: monitoring, backups, restoring, upgrades, incidents, capacity |
+| [Operations runbook](docs/operations.md) | Runbook: monitoring, the setup check, backups, restoring, upgrades, incidents, capacity |
 | [Pilot checklist](docs/pilot.md) | Checklist for a pilot on real devices |
 | [Scaling and high availability (design)](docs/scaling.md) | Beyond one server |
 

@@ -179,6 +179,8 @@ Maintenance (alerts held and updates paused for the covered devices):
   history <device-id> [--range 24h|7d|30d|90d] [--check NAME] [--csv]
   backup [-o FILE]                           download a full server backup (database, keys, artifacts)
   backup status | backup run                 automatic backups: how they're doing, or make one now
+  doctor [--strict] [--quiet]                the setup check (admin): backups, TLS, admin token, alert rules,
+                                             2FA, old agents; exits non-zero on problems (--strict: on warnings too)
   offboard plan --label K=V [--retire]       what offboarding a customer removes (admin)
   offboard export --label K=V [-o FILE]      everything about the customer, as a zip
   offboard run --label K=V --confirm K=V [--retire]
@@ -281,6 +283,8 @@ func (c *cli) run(args []string) error {
 		return c.status()
 	case "events":
 		return c.events(append([]string{verb}, rest...))
+	case "doctor":
+		return c.doctor(append([]string{verb}, rest...))
 	case "offboard":
 		return c.offboard(verb, rest)
 	case "devices", "device":

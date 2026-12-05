@@ -99,11 +99,21 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
   const pages = [['#/', 'Fleet overview'], ['#/devices', 'Devices'], ['#/devices/' + ids.acme, 'acme-kiosk'],
     ['#/deployments', 'Deployments'], ['#/releases', 'Releases'], ['#/monitoring', 'Monitoring'], ['#/config', 'Configuration'],
-    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/account', 'My account'],
+    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/setup', 'Setup check'], ['#/account', 'My account'],
     ['#/schedules', 'Scheduled actions'], ['#/webhooks', 'Event webhooks'], ['#/api', 'API reference'], ['#/labels?ids=' + ids.acme, 'Print labels'],
     ['#/runbooks', 'Runbooks'], ['#/runbooks/device_offline', 'Device offline']];
   for (const [hash, heading] of pages) {
     await visit(admin, 'admin', hash, heading);
+    if (hash === '#/') {
+      // The smoke server has no backups: the setup check says so on the overview.
+      await admin.waitForSelector('#view a[href="#/setup"]', { timeout: 5000 }).catch(() => fail('overview: no setup check notice'));
+    }
+    if (hash === '#/setup') {
+      const backups = await admin.textContent('#view tr[data-check="backups"]').catch(() => '');
+      if (!backups.includes('Fix now') || !backups.includes('Automatic backups are off')) fail(`setup check backups row: ${backups}`);
+      const first = await admin.textContent('#view tbody tr td').catch(() => '');
+      if (!first.includes('Fix now')) fail(`setup check isn't sorted worst first: ${first}`);
+    }
     if (hash === '#/users') {
       const users = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
       if (!users.some(u => u.includes('it@acme.example'))) fail('admin: users page does not list the client account');

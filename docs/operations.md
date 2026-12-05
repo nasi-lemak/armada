@@ -33,6 +33,25 @@ password. `signing.key` is the one file you can't recover from: keep an extra co
   - Add `-json-logs` for structured logs.
 - **Dashboard:** the **Overview** page shows devices online and health problems. A red banner
   appears there if the server's own TLS certificate is near expiry.
+- **Setup check:** the **Setup check** page (admins), or `armadactl doctor`, checks the settings
+  a production server needs and says how to fix what's missing:
+
+  | Check | Fix now when | Fix soon when |
+  |---|---|---|
+  | Admin token | | the shared token still works |
+  | Two-factor sign-in | | password users have no authenticator or passkey (unless `-require-2fa`) |
+  | HTTPS | `-public-url` is plain HTTP (not localhost), or the certificate is untrusted or expired | the certificate expires within 21 days |
+  | Backups | off, or the last one failed or is overdue | none has finished yet, or they only go to one folder |
+  | Alert rules | none of the recommended conditions is covered | some aren't: a fleet-wide, enabled rule that notifies a channel |
+  | Notification channels | there are none | a delivery failed in the last day |
+  | Activity log | its hash chain is broken | |
+  | Agent versions | | devices run an older agent than the newest in use (or than the server) |
+  | Silent devices | | active devices haven't checked in for a week |
+  | Disk space | under 1 GiB or 2% free | under 5 GiB or 5% free |
+
+  The recommended rules are `device_offline`, `health`, `update_failed`, `deployment_paused`,
+  `cert_expiry` and `config`, plus `server_cert_expiry` when the server can see its certificate.
+  The API is `GET /api/v1/setup-check`.
 - **Alerts worth having** (Monitoring → Alert rules), each notifying your on-call channel:
   - `server_cert_expiry`: the server's certificate. If it lapses, every device stops checking in.
   - `deployment_paused`: a rollout stopped itself because updates were failing.

@@ -2309,3 +2309,33 @@ func (g *DeviceGroup) Contains(d *Device) bool {
 	}
 	return true
 }
+
+// Setup check statuses.
+const (
+	SetupOK   = "ok"
+	SetupInfo = "info" // nothing to fix, but worth knowing
+	SetupWarn = "warn"
+	SetupFail = "fail"
+)
+
+// SetupCheck is one item of the setup check: a setting or habit a
+// production server should have.
+type SetupCheck struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"` // ok | info | warn | fail
+	Detail string `json:"detail"`
+	// Fix says what to do about a warning or failure.
+	Fix string `json:"fix,omitempty"`
+	// Link is the dashboard page to fix it on (e.g. "#/users").
+	Link string `json:"link,omitempty"`
+}
+
+// SetupReport is the result of the setup check.
+type SetupReport struct {
+	CheckedAt time.Time    `json:"checked_at"`
+	OK        int          `json:"ok"`
+	Warn      int          `json:"warn"`
+	Fail      int          `json:"fail"`
+	Checks    []SetupCheck `json:"checks"`
+}

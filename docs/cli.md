@@ -2,6 +2,7 @@
 
 ```
 armadactl status
+armadactl doctor [--strict] [--quiet]        the setup check (admin): what the server is missing, with fixes
 armadactl devices list [--channel C] [--label K=V] [--status online|offline] [--lifecycle spare|repair|retired|all]
 armadactl devices get <id>
 armadactl devices set <id> [--name N] [--channel C] [--label K=V]... [--unlabel K]...

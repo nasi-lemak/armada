@@ -36,6 +36,11 @@ parts have only been exercised in simulation, so the pilot should prove them fir
    - with a central server, `site_silent`.
 
    Send them to a channel people actually read.
+5. Run the setup check: **Setup check** in the dashboard (admins), or `armadactl doctor`. It
+   lists what's still missing (the admin token still on, backups, HTTPS, the recommended alert
+   rules, a channel, two-factor sign-in, old agents, disk space) and how to fix each.
+   `armadactl doctor` exits non-zero while anything must be fixed now (`--strict`: on warnings
+   too), so a deploy script can check it.
 
 **Devices:**
 - **Labels:** make an enrollment token per customer and site, e.g.
