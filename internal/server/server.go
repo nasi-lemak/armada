@@ -195,6 +195,7 @@ func DefaultConfig() Config {
 
 // Server is the Armada control plane.
 type Server struct {
+	configSince sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
 	driftNoted  sync.Map // device ID, key and message -> time.Time of the last drift event
 	cfg         Config
 	store       *store.Store

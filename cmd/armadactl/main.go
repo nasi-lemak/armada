@@ -109,9 +109,9 @@ Monitoring and alerts:
   channels test <id>
   channels delete <id>
   rules list
-  rules create --name N --condition health|device_offline|update_failed|deployment_paused
+  rules create --name N --condition health|device_offline|update_failed|deployment_paused|config|...
                --channel ID [--channel ID]... [--min-severity warning|critical] [--kind storage]...
-               [--offline-minutes 10] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
+               [--offline-minutes 10] [--for-minutes 10 (config)] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
                [--client K=V]...             a client's rule: only their devices, only their channels
                [--escalate MINUTES:CHANNEL[:LABEL]]...  if unacknowledged after MINUTES, also notify CHANNEL
   rules delete <id>
@@ -1758,6 +1758,7 @@ func (c *cli) rules(verb string, args []string) error {
 		fs.StringVar(&r.Condition, "condition", "", "")
 		fs.StringVar(&r.MinSeverity, "min-severity", "", "")
 		fs.IntVar(&r.OfflineMinutes, "offline-minutes", 0, "")
+		fs.IntVar(&r.ForMinutes, "for-minutes", 0, "")
 		fs.IntVar(&r.RepeatMinutes, "repeat-minutes", 0, "")
 		noResolved := fs.Bool("no-resolved", false, "")
 		var labels, chans, kinds, client multiFlag

@@ -82,7 +82,9 @@ profile's choice (`on_drift`):
 
 Each drift is recorded in the activity log (`config.drifted`, at most once an
 hour for the same change on the same device), so event webhooks can pass it
-on.
+on. To be notified, add an alert rule with the
+[`config` condition](alerts.md): it fires for configuration that stays failed or
+drifted (10 minutes by default), not for drift that is put straight back.
 
 **Config → Drift** lists, fleet-wide, every device whose configuration
 doesn't match its profiles: changed on the device, failed to apply, not

@@ -967,6 +967,9 @@ const (
 	// ConditionSiteSilent: a site server (see Sites) hasn't reported for
 	// OfflineMinutes (default 30).
 	ConditionSiteSilent = "site_silent"
+	// ConditionConfig: a device's configuration failed to apply, or was
+	// changed on the device (drift), for ForMinutes (default 10).
+	ConditionConfig = "config"
 )
 
 // AlertRule decides when to notify whom.
@@ -981,6 +984,9 @@ type AlertRule struct {
 	Selector Selector `json:"selector"`
 	// OfflineMinutes is how long a device must be silent (device_offline, default 10).
 	OfflineMinutes int `json:"offline_minutes,omitempty"`
+	// ForMinutes is how long a config problem must last before it fires
+	// (config rules; default 10).
+	ForMinutes int `json:"for_minutes,omitempty"`
 	// MinSeverity is warning or critical (health, default critical).
 	MinSeverity string `json:"min_severity,omitempty"`
 	// ExpiryDays is how early a cert_expiry rule fires (default 30).

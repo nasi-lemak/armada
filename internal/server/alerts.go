@@ -38,7 +38,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		return err
 	}
 	ruleByID := map[string]*api.AlertRule{}
-	needDevices, needDeployments, needCerts, needOutages := false, false, false, false
+	needDevices, needDeployments, needCerts, needOutages, needConfig := false, false, false, false, false
 	var outageWindow time.Duration
 	for _, r := range rules {
 		ruleByID[r.ID] = r
@@ -55,6 +55,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			}
 		case api.ConditionCertExpiry:
 			needDevices, needCerts = true, true
+		case api.ConditionConfig:
+			needDevices, needConfig = true, true
 		case api.ConditionDeploymentPaused:
 			needDeployments = true
 		}
@@ -81,6 +83,17 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
+	var profiles []*api.ConfigProfile
+	var configStates map[string][]api.ConfigState
+	if needConfig {
+		if profiles, err = s.store.ListConfigProfiles(ctx); err != nil {
+			return err
+		}
+		if configStates, err = s.store.AllDeviceConfig(ctx); err != nil {
+			return err
+		}
+	}
+	configSeen := map[string]bool{}
 	var deps []*api.Deployment
 	if needDeployments {
 		if deps, err = s.store.ListDeployments(ctx, api.DeploymentPaused); err != nil {
@@ -117,6 +130,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			s.flakyCandidates(r, devices, outages, held, now, want)
 		case api.ConditionSiteOutage:
 			s.siteOutageCandidates(r, devices, held, now, want)
+		case api.ConditionConfig:
+			s.configCandidates(r, profiles, devices, configStates, held, now, configSeen, want)
 		case api.ConditionSiteSilent:
 			if err := s.siteSilentCandidates(ctx, r, now, want); err != nil {
 				return err
@@ -227,6 +242,14 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
+
+	// Forget config problems that have cleared, so a new one starts afresh.
+	s.configSince.Range(func(k, _ any) bool {
+		if !configSeen[k.(string)] {
+			s.configSince.Delete(k)
+		}
+		return true
+	})
 
 	active, err := s.store.ListAlerts(ctx, true, 10000)
 	if err != nil {
@@ -840,7 +863,7 @@ func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request) {
 		rule.ID, rule.CreatedAt, rule.ClientScope, rule.CreatedBy = newID("rul"), now, sc, p.name
 	}
 	if !scopeEmpty(rule.ClientScope) && !slices.Contains(clientConditions, rule.Condition) {
-		writeError(w, http.StatusBadRequest, "client alert rules can watch "+strings.Join(clientConditions, ", ")+"; update failures, paused rollouts and the server's certificate are vendor-wide")
+		writeError(w, http.StatusBadRequest, "client alert rules can watch "+strings.Join(clientConditions, ", ")+"; update failures, paused rollouts, configuration and the server's certificate are vendor-wide")
 		return
 	}
 	rule.Name = strings.TrimSpace(rule.Name)
@@ -866,6 +889,9 @@ func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request) {
 		return
 	case rule.MinSeverity != "" && rule.MinSeverity != api.HealthWarning && rule.MinSeverity != api.HealthCritical:
 		writeError(w, http.StatusBadRequest, "min_severity must be warning or critical")
+		return
+	case rule.ForMinutes < 0 || rule.ForMinutes > 10080:
+		writeError(w, http.StatusBadRequest, "for_minutes must be between 0 and 10080 (a week)")
 		return
 	case rule.OfflineMinutes < 0 || rule.RepeatMinutes < 0:
 		writeError(w, http.StatusBadRequest, "minutes must not be negative")
@@ -1055,7 +1081,7 @@ func (s *Server) validateClientChannel(c *api.NotificationChannel) error {
 
 var (
 	allConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity,
-		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent}
+		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig}
 	// clientConditions are about a client's own devices.
 	clientConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity, api.ConditionSiteOutage}
 )

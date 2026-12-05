@@ -14,6 +14,7 @@ page or with the CLI.
 | `deployment_paused` | a rollout auto-paused (or was paused) | it is resumed or aborted |
 | `cert_expiry` | a managed certificate on a device is within N days of expiring (default 30; critical within 7) | it's renewed |
 | `server_cert_expiry` | the server's own TLS certificate is within N days of expiring (default 21; critical within 7), or devices may not trust it | it's renewed |
+| `config` | a device's configuration has failed to apply, or was [changed on the device](configuration.md#drift), for at least `for_minutes` (default 10). Drift the server puts straight back doesn't fire; drift on a report-only profile, or that keeps coming back, does. Not for client rules. | it is applied again |
 
 Alerts notify when they fire and when their severity escalates. They can repeat every N minutes, and
 notify again when they resolve. Delivery is retried, and failures show up in the activity log.

@@ -64,10 +64,12 @@ async function viewMonitoring(root) {
   const rName = h('input', { required: true, placeholder: 'Storage failing', 'aria-label': 'Rule name' });
   const rCond = h('select', { 'aria-label': 'Condition' }, [['health', 'Health check failing'], ['device_offline', 'Device offline'], ['cert_expiry', 'Certificate expiring'],
     ['flaky_connectivity', 'Device keeps losing its connection'], ['site_outage', 'Many devices at a site offline at once'],
-    ...(isAdmin ? [['update_failed', 'Update failed'], ['deployment_paused', 'Rollout paused'], ['server_cert_expiry', "Server's own certificate expiring"], ['site_silent', 'A site server stopped reporting']] : [])].map(([v, l]) => h('option', { value: v }, l)));
+    ...(isAdmin ? [['update_failed', 'Update failed'], ['deployment_paused', 'Rollout paused'], ['server_cert_expiry', "Server's own certificate expiring"], ['site_silent', 'A site server stopped reporting'],
+      ['config', 'Configuration failed or changed on the device']] : [])].map(([v, l]) => h('option', { value: v }, l)));
   const rSev = h('select', { 'aria-label': 'Minimum severity' }, ['critical', 'warning'].map(v => h('option', { value: v }, v)));
   const rKinds = h('input', { placeholder: 'any, or storage power temperature', 'aria-label': 'Check kinds' });
   const rOffline = h('input', { type: 'number', min: '1', value: '10', 'aria-label': 'Offline minutes' });
+  const rForMin = h('input', { type: 'number', min: '1', max: '10080', value: '10', 'aria-label': 'Lasting at least minutes' });
   const rExpiry = h('input', { type: 'number', min: '1', max: '365', value: '30', 'aria-label': 'Days before expiry' });
   const rDrops = h('input', { type: 'number', min: '1', value: '5', 'aria-label': 'Disconnections' });
   const rWindow = h('input', { type: 'number', min: '1', max: '720', value: '24', 'aria-label': 'Within hours' });
@@ -92,6 +94,7 @@ async function viewMonitoring(root) {
     if (rCond.value === 'site_silent' && rOffline.value === '10') rOffline.value = '30';
     if (rCond.value === 'site_outage' && rOffline.value === '10') rOffline.value = '5';
     for (const el of [rDrops, rWindow]) el.closest('label').classList.toggle('hidden', rCond.value !== 'flaky_connectivity');
+    rForMin.closest('label').classList.toggle('hidden', rCond.value !== 'config');
     for (const el of [rGroup, rMinDev, rMinPct]) el.closest('label').classList.toggle('hidden', rCond.value !== 'site_outage');
     rExpiry.closest('label').classList.toggle('hidden', rCond.value !== 'cert_expiry' && rCond.value !== 'server_cert_expiry');
     if (rCond.value === 'server_cert_expiry' && rExpiry.value === '30') rExpiry.value = '21';
@@ -251,6 +254,7 @@ async function viewMonitoring(root) {
       if (!chosen.length) return toast('Pick at least one channel (add one below first).', true);
       const body = { name: rName.value.trim(), enabled: true, condition: rCond.value, selector: { labels }, channels: chosen,
         min_severity: rSev.value, check_kinds: rKinds.value.split(/[\s,]+/).filter(Boolean), offline_minutes: parseInt(rOffline.value || '10', 10),
+        for_minutes: rCond.value === 'config' ? parseInt(rForMin.value || '10', 10) : 0,
         expiry_days: ['cert_expiry', 'server_cert_expiry'].includes(rCond.value) ? parseInt(rExpiry.value || '30', 10) : 0,
         disconnections: parseInt(rDrops.value || '5', 10), window_hours: parseInt(rWindow.value || '24', 10),
         group_by: rCond.value === 'site_outage' ? rGroup.value.trim() : '', min_devices: parseInt(rMinDev.value || '3', 10), min_percent: parseInt(rMinPct.value || '50', 10),
@@ -262,6 +266,7 @@ async function viewMonitoring(root) {
     } },
     h('div', { class: 'form-grid' }, rFor.label, h('label', {}, 'Name', rName), h('label', {}, 'When', rCond), h('label', {}, 'At least', rSev),
       h('label', {}, 'Only check kinds', rKinds), h('label', { class: 'hidden' }, 'Offline for (minutes)', rOffline),
+      h('label', { class: 'hidden' }, 'Lasting at least (minutes)', rForMin),
       h('label', { class: 'hidden' }, 'Disconnections', rDrops), h('label', { class: 'hidden' }, 'Within (hours)', rWindow),
       h('label', { class: 'hidden', title: 'Devices with the same value of this label count as one site, e.g. site, project or customer' }, 'Group by label', rGroup),
       h('label', { class: 'hidden' }, 'At least (devices)', rMinDev), h('label', { class: 'hidden' }, 'And at least (%)', rMinPct),
@@ -405,7 +410,8 @@ async function viewMonitoring(root) {
           } }, r.enabled ? 'Disable' : 'Enable'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
       'No self-healing rules yet.'));
-    const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring" };
+    const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring",
+      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent' };
     const forCell = sc => scopeText(sc) ? labelChips(sc.labels) : h('span', { class: 'muted' }, 'vendor-wide');
     replace(rulesBox, table(['Rule', 'For', 'When', 'Devices', 'Notify', ''],
       rules.map(r => h('tr', {},
@@ -418,7 +424,8 @@ async function viewMonitoring(root) {
           r.condition === 'site_silent' ? h('div', { class: 'muted' }, `silent ${r.offline_minutes || 30} min`) : null,
           r.condition === 'flaky_connectivity' ? h('div', { class: 'muted' }, `${r.disconnections || 5}+ drops in ${r.window_hours || 24} h`) : null,
           r.condition === 'site_outage' ? h('div', { class: 'muted' }, `${r.min_devices || 3}+ devices and ${r.min_percent || 50}%+ per ${r.group_by || 'site'}, offline ${r.offline_minutes || 5} min`) : null,
-          r.condition === 'server_cert_expiry' ? h('div', { class: 'muted' }, `${r.expiry_days || 21} days before`) : null),
+          r.condition === 'server_cert_expiry' ? h('div', { class: 'muted' }, `${r.expiry_days || 21} days before`) : null,
+          r.condition === 'config' ? h('div', { class: 'muted' }, `lasting ${r.for_minutes || 10} min`) : null),
         h('td', {}, labelChips(r.selector.labels)),
         h('td', {}, r.channels.map(id => chName[id] || id).join(', '),
           ...(r.escalation || []).map((st, i) => h('div', { class: 'muted' }, `then ${st.label || 'step ' + (i + 1)} after ${st.after_minutes} min: ` + st.channels.map(id => chName[id] || id).join(', ')))),
