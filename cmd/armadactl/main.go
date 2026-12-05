@@ -181,7 +181,7 @@ Configuration profiles:
 Users and access:
   whoami                                     who the token belongs to, role and scope
   users list
-  users create --email E --role viewer|operator|admin [--name N] [--scope K=V]...
+  users create --email E --role viewer|support|operator|admin [--name N] [--scope K=V]...
                [--password P | --sso-only]   password is read from stdin if omitted
   users set <id|email> [--role R] [--name N] [--scope K=V]... [--whole-fleet]
                        [--disable|--enable] [--reset-password]

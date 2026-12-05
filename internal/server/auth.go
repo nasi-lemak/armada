@@ -353,7 +353,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 const minPasswordLen = 10
 
 func validRole(r string) bool {
-	return r == api.RoleViewer || r == api.RoleOperator || r == api.RoleAdmin
+	return r == api.RoleViewer || r == api.RoleSupport || r == api.RoleOperator || r == api.RoleAdmin
 }
 
 func hashPassword(pw string) (string, error) {
@@ -369,7 +369,7 @@ func hashPassword(pw string) (string, error) {
 
 func checkUserFields(role string, scope api.Selector) error {
 	if !validRole(role) {
-		return errors.New("role must be viewer, operator or admin")
+		return errors.New("role must be viewer, support, operator or admin")
 	}
 	if err := validLabels(scope.Labels); err != nil {
 		return err

@@ -479,7 +479,7 @@ async function viewDevice(root, id) {
     onclick: () => queue('screenshot') }, 'Screenshot');
   const info = h('div', { class: 'card' });
   const meta = h('div', { class: 'card need-operator' });
-  const actions = h('div', { class: 'card need-operator' });
+  const actions = h('div', { class: 'card need-support' });
   const lifeCard = h('div', { class: 'card fleet-only need-operator' });
   const updates = h('div', { class: 'card flush' });
   const actionLog = h('div', { class: 'card flush' });
@@ -644,9 +644,9 @@ async function viewDevice(root, id) {
       h('button', { class: 'btn', onclick: () => queue('restart-agent') }, 'Restart agent'),
       h('button', { class: 'btn', title: 'Test the route from the device to the server: DNS, connection, TLS, HTTPS, gateway. The report shows under Actions.', onclick: () => queue('netcheck') }, 'Network check'),
       shotBtn),
-    execBox, androidBox,
-    h('hr', { class: 'sep' }),
-    maintBox,
+    h('div', { class: 'need-operator' }, execBox, androidBox,
+      h('hr', { class: 'sep' }),
+      maintBox),
     h('hr', { class: 'sep' }),
     licenseBox,
     h('button', { class: 'btn danger fleet-only', onclick: async () => {
@@ -702,7 +702,9 @@ async function viewDevice(root, id) {
     replace(labelBox, labelChips(d.labels, async k => {
       if (await guard(() => api('PATCH', '/api/v1/devices/' + id, { remove_labels: [k] }))) refresh();
     }));
-    root.classList.toggle('device-readonly', (ROLE_RANK[roleForDevice(d)] || 0) < ROLE_RANK.operator);
+    const rank = ROLE_RANK[roleForDevice(d)] || 0;
+    root.classList.toggle('device-readonly', rank < ROLE_RANK.operator);
+    root.classList.toggle('device-viewonly', rank < ROLE_RANK.support);
     renderLifecycle(d);
     actions.classList.toggle('hidden', d.lifecycle === 'retired');
     replace(head, h('div', { class: 'crumb' }, h('a', { href: '#/devices' }, 'Devices'), ' / ', d.id),
@@ -886,6 +888,6 @@ function logsCard(id, getDevice) {
   h('div', { class: 'form-grid' }, h('label', {}, 'Source', source), targetLabel, h('label', {}, 'Show', lines),
     h('label', {}, 'Since', since), h('label', {}, 'Only lines containing', grep)),
   h('div', { class: 'btn-row' }, submit, save), status);
-  const el = h('div', { class: 'card need-operator' }, h('h2', {}, 'Logs'), form, out);
+  const el = h('div', { class: 'card need-support' }, h('h2', {}, 'Logs'), form, out);
   return { el };
 }

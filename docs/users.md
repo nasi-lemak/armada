@@ -13,6 +13,7 @@ Or use **Users** in the dashboard. People sign in with their email and password.
 | Role | Can |
 |---|---|
 | `viewer` | See everything their scope allows. Change nothing. |
+| `support` | First-line support (L1): also check in now, reboot, restart the agent, run a network check, read logs, take screenshots, and acknowledge alerts. Nothing else: no commands, configuration, lifecycle, maintenance, enrollment or rollouts. |
 | `operator` | Also edit devices, run actions, create enrollment tokens, and (fleet-wide only) upload releases, run rollouts and manage monitors. |
 | `admin` | Everything: users, alert channels and rules, Android apps, backups. Admins are always fleet-wide. |
 

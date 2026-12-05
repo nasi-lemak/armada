@@ -206,6 +206,9 @@ func (s *Server) sendSlack(ctx context.Context, c *api.SlackConfig, n api.AlertN
 	if n.Count > 1 {
 		text += fmt.Sprintf(" (%d occurrences)", n.Count)
 	}
+	if n.RunbookURL != "" {
+		text += "\n<" + n.RunbookURL + "|What to do>"
+	}
 	if n.URL != "" {
 		text += "\n<" + n.URL + "|Open in Armada>"
 	}
@@ -234,6 +237,9 @@ func sendEmail(ctx context.Context, c *api.EmailConfig, n api.AlertNotification)
 	fmt.Fprintf(&body, "Severity: %s\r\nStatus:   %s\r\nSince:    %s\r\n", n.Severity, n.Status, n.StartedAt.Format(time.RFC1123))
 	if n.Count > 1 {
 		fmt.Fprintf(&body, "Count:    %d\r\n", n.Count)
+	}
+	if n.RunbookURL != "" {
+		fmt.Fprintf(&body, "\r\nWhat to do: %s\r\n", n.RunbookURL)
 	}
 	if n.URL != "" {
 		fmt.Fprintf(&body, "\r\n%s\r\n", n.URL)

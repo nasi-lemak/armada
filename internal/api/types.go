@@ -976,9 +976,13 @@ type AlertRule struct {
 	// RepeatMinutes re-sends a still-firing alert (0 = never).
 	RepeatMinutes int `json:"repeat_minutes,omitempty"`
 	// NotifyResolved also notifies when the condition clears.
-	NotifyResolved bool      `json:"notify_resolved"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	NotifyResolved bool `json:"notify_resolved"`
+	// RunbookURL is your own page on what to do (a wiki, a ticket
+	// template). Empty: notifications link to Armada's built-in runbook
+	// for the rule's condition.
+	RunbookURL string    `json:"runbook_url,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	// ClientScope makes this a client's rule: it only ever matches devices
 	// in that scope, notifies that client's channels, and is managed by its
 	// users. Client rules support device_offline and health. Empty means a
@@ -1016,6 +1020,8 @@ type Alert struct {
 	AckedBy string     `json:"acked_by,omitempty"`
 	AckedAt *time.Time `json:"acked_at,omitempty"`
 	AckNote string     `json:"ack_note,omitempty"`
+	// RunbookURL is set when alerts are listed: what to do about it.
+	RunbookURL string `json:"runbook_url,omitempty"`
 	// ClosedOutOfService means it closed because its device left service
 	// (spare, repair, retired or removed), not because the problem was fixed.
 	ClosedOutOfService bool `json:"closed_out_of_service,omitempty"`
@@ -1095,6 +1101,7 @@ type AlertNotification struct {
 	DeviceLabels map[string]string `json:"device_labels,omitempty"`
 	DeploymentID string            `json:"deployment_id,omitempty"`
 	URL          string            `json:"url,omitempty"`
+	RunbookURL   string            `json:"runbook_url,omitempty"` // what to do about it
 	StartedAt    time.Time         `json:"started_at"`
 	ResolvedAt   *time.Time        `json:"resolved_at,omitempty"`
 	Count        int               `json:"count"`
@@ -1158,7 +1165,11 @@ type FleetHistory struct {
 
 // Roles, from least to most privileged.
 const (
-	RoleViewer   = "viewer"   // read-only
+	RoleViewer = "viewer" // read-only
+	// RoleSupport is first-line support (L1): read-only, plus the safe,
+	// reversible device actions (check in now, reboot, restart the agent,
+	// network check, logs, screenshots) and acknowledging alerts.
+	RoleSupport  = "support"
 	RoleOperator = "operator" // device actions, rollouts, releases, monitors, enrollment
 	RoleAdmin    = "admin"    // everything, including users, apps, alerting and backups
 )
@@ -1168,10 +1179,12 @@ func RoleRank(r string) int {
 	switch r {
 	case RoleViewer:
 		return 1
-	case RoleOperator:
+	case RoleSupport:
 		return 2
-	case RoleAdmin:
+	case RoleOperator:
 		return 3
+	case RoleAdmin:
+		return 4
 	}
 	return 0
 }

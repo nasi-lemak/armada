@@ -498,8 +498,9 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/devices/{id}/actions", s.handleListActions)
 	operator(scopedOK, "GET /api/v1/actions/{id}/attachment", s.handleGetAttachment)
 	operator(scopedOK, "PATCH /api/v1/devices/{id}", s.handlePatchDevice)
-	operator(scopedOK, "POST /api/v1/devices/{id}/actions", s.handleCreateAction)
-	operator(scopedOK, "POST /api/v1/devices/{id}/wake", s.handleWakeDevice)
+	support := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleSupport, scoped, pattern, h) }
+	support(scopedOK, "POST /api/v1/devices/{id}/actions", s.handleCreateAction)
+	support(scopedOK, "POST /api/v1/devices/{id}/wake", s.handleWakeDevice)
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
@@ -555,7 +556,9 @@ func (s *Server) Handler() http.Handler {
 	operator(scopedOK, "POST /api/v1/report-schedules", s.handleCreateReportSchedule)
 	operator(scopedOK, "DELETE /api/v1/report-schedules/{id}", s.handleDeleteReportSchedule)
 	operator(scopedOK, "POST /api/v1/report-schedules/{id}/send", s.handleSendReportNow)
-	operator(scopedOK, "POST /api/v1/alerts/{id}/ack", s.handleAckAlert)
+	route(api.RoleSupport, scopedOK, "POST /api/v1/alerts/{id}/ack", s.handleAckAlert)
+	viewer(scopedOK, "GET /api/v1/runbooks", s.handleListRunbooks)
+	viewer(scopedOK, "GET /api/v1/runbooks/{name}", s.handleGetRunbook)
 	operator(scopedOK, "POST /api/v1/alerts/{id}/unack", s.handleUnackAlert)
 	// Maintenance: fleet operators manage all; client operators their
 	// client's (checked per object in the handlers).

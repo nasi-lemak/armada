@@ -423,6 +423,10 @@ func (s *Server) dispatch(ctx context.Context, r *api.AlertRule, a *api.Alert, d
 			n.URL = base + "/#/deployments/" + a.DeploymentID
 		}
 	}
+	n.RunbookURL = runbookURL(r, s.cfg.Android.PublicURL)
+	if strings.HasPrefix(n.RunbookURL, "/") {
+		n.RunbookURL = "" // a relative link means nothing outside the dashboard
+	}
 	for _, id := range r.Channels {
 		ch, err := s.store.GetChannel(ctx, id)
 		if err != nil {
@@ -800,12 +804,16 @@ func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rule.Name = strings.TrimSpace(rule.Name)
+	rule.RunbookURL = strings.TrimSpace(rule.RunbookURL)
 	switch {
 	case rule.Name == "":
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	case !slices.Contains(allConditions, rule.Condition):
 		writeError(w, http.StatusBadRequest, "condition must be one of "+strings.Join(allConditions, ", "))
+		return
+	case !validRunbookURL(strings.TrimSpace(rule.RunbookURL)):
+		writeError(w, http.StatusBadRequest, "runbook_url must be an http(s) URL of up to 500 characters")
 		return
 	case rule.Disconnections < 0 || rule.WindowHours < 0 || rule.WindowHours > 24*30 || rule.MinDevices < 0 || rule.MinPercent < 0 || rule.MinPercent > 100:
 		writeError(w, http.StatusBadRequest, "disconnections, window_hours (up to 720), min_devices and min_percent (0-100) must be in range")
@@ -884,6 +892,19 @@ func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	alerts = s.visibleAlerts(r.Context(), principalFrom(r.Context()), alerts)
+	if rules, err := s.store.ListAlertRules(r.Context()); err == nil {
+		byID := map[string]*api.AlertRule{}
+		for _, ru := range rules {
+			byID[ru.ID] = ru
+		}
+		for _, a := range alerts {
+			ru := byID[a.RuleID]
+			if ru == nil {
+				ru = &api.AlertRule{Condition: a.Condition}
+			}
+			a.RunbookURL = runbookURL(ru, "")
+		}
+	}
 	if mn, err := s.activeMaintenance(r.Context(), s.now()); err == nil && !mn.empty() {
 		devs := map[string]*api.Device{}
 		for _, a := range alerts {

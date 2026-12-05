@@ -15,6 +15,7 @@ const routes = [
   [/^#\/labels\?(.*)$/, 'devices', viewLabels],
   [/^#\/webhooks$/, 'activity', viewWebhooks, 'operator'],
   [/^#\/api$/, 'account', viewAPIDocs],
+  [/^#\/runbooks(?:\/([\w-]+))?$/, 'monitoring', viewRunbooks],
   [/^#\/deployments$/, 'deployments', viewDeployments, 'fleet'],
   [/^#\/deployments\/([\w-]+)$/, 'deployments', viewDeployment, 'fleet'],
   [/^#\/releases$/, 'releases', viewReleases, 'fleet'],
@@ -48,7 +49,7 @@ async function route() {
     const root = $('#view');
     root.replaceChildren();
     root.classList.toggle('fleet-page', need === 'fleet');
-    root.classList.remove('device-readonly');
+    root.classList.remove('device-readonly', 'device-viewonly');
     const refresh = await view(root, ...m.slice(1));
     if (typeof refresh === 'function') {
       currentRefresh = refresh;

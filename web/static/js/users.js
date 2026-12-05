@@ -5,6 +5,7 @@
 
 const ROLE_HELP = {
   viewer: 'Read-only',
+  support: 'First-line support: read-only, plus check in, reboot, restart the agent, network check, logs, screenshots and acknowledging alerts',
   operator: 'Manage devices, rollouts and monitors',
   admin: 'Everything, including users, alert channels and signing keys',
 };

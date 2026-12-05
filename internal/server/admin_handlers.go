@@ -409,11 +409,15 @@ func (s *Server) handleListActions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.loadDevice(w, r)
-	if !ok || !needDeviceRole(w, r, d, api.RoleOperator) || !notRetired(w, d) {
+	if !ok || !needDeviceRole(w, r, d, api.RoleSupport) || !notRetired(w, d) {
 		return
 	}
 	var req api.CreateActionRequest
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if api.RoleRank(principalFrom(r.Context()).roleFor(d)) < api.RoleRank(api.RoleOperator) && !supportActions[req.Type] {
+		writeError(w, http.StatusForbidden, "the support role can check in, reboot, restart the agent, run a network check, read logs and take screenshots; "+req.Type+" needs operator")
 		return
 	}
 	if code, err := s.checkAction(principalFrom(r.Context()), d, &req); err != nil {
@@ -427,6 +431,12 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 	}
 	s.push.wake(d.ID) // a connected agent runs it within a second or two
 	writeJSON(w, http.StatusCreated, a)
+}
+
+// supportActions are what the support role may send: safe and reversible.
+var supportActions = map[string]bool{
+	api.ActionReboot: true, api.ActionRestartAgent: true, api.ActionNetCheck: true,
+	api.ActionLogs: true, api.ActionScreenshot: true,
 }
 
 // checkAction validates an action for a device (normalizing its args) and

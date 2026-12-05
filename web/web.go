@@ -18,3 +18,10 @@ var InstallScript []byte
 //
 //go:embed install.ps1
 var InstallPowerShell []byte
+
+// Runbooks are what to do about each kind of alert, by support tier
+// (runbooks/<condition>.md). The dashboard shows them, and alert
+// notifications link to them.
+//
+//go:embed runbooks/*.md
+var Runbooks embed.FS

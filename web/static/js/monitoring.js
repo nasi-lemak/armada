@@ -65,6 +65,7 @@ async function viewMonitoring(root) {
   const rMinPct = h('input', { type: 'number', min: '1', max: '100', value: '50', 'aria-label': 'At least percent' });
   const rLabels = h('input', { placeholder: 'all devices, or site=sg', 'aria-label': 'Rule labels' });
   const rRepeat = h('input', { type: 'number', min: '0', value: '0', 'aria-label': 'Repeat minutes' });
+  const rRunbook = h('input', { type: 'url', placeholder: 'empty: Armada\'s runbook for this kind of alert', 'aria-label': 'Runbook link' });
   const rResolved = h('input', { type: 'checkbox', checked: true });
   const rChannels = h('div', { class: 'chips' });
   const syncCond = () => {
@@ -161,7 +162,7 @@ async function viewMonitoring(root) {
   h('label', { class: 'check' }, xAlerts, 'Hold alerts'), h('label', { class: 'check' }, xUpdates, 'Pause updates'),
   h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Plan maintenance'))));
 
-  append(root, pageHead('Monitoring', 'Health checks on devices, and who gets told when something goes wrong'),
+  append(root, pageHead('Monitoring', 'Health checks on devices, and who gets told when something goes wrong', h('a', { class: 'btn', href: '#/runbooks' }, 'Runbooks')),
     alertsBox,
     section('Maintenance', 'Planned work: alerts for the covered devices are held and rollouts skip them. For one device, use its page.'),
     maintForm, maintBox,
@@ -195,8 +196,9 @@ async function viewMonitoring(root) {
         expiry_days: ['cert_expiry', 'server_cert_expiry'].includes(rCond.value) ? parseInt(rExpiry.value || '30', 10) : 0,
         disconnections: parseInt(rDrops.value || '5', 10), window_hours: parseInt(rWindow.value || '24', 10),
         group_by: rCond.value === 'site_outage' ? rGroup.value.trim() : '', min_devices: parseInt(rMinDev.value || '3', 10), min_percent: parseInt(rMinPct.value || '50', 10),
-        repeat_minutes: parseInt(rRepeat.value || '0', 10), notify_resolved: rResolved.checked, client_scope: clientScope };
-      if (await guard(() => api('POST', '/api/v1/alert-rules', body), 'Rule added')) { rName.value = ''; refresh(); }
+        repeat_minutes: parseInt(rRepeat.value || '0', 10), notify_resolved: rResolved.checked, client_scope: clientScope,
+        runbook_url: rRunbook.value.trim() };
+      if (await guard(() => api('POST', '/api/v1/alert-rules', body), 'Rule added')) { rName.value = rRunbook.value = ''; refresh(); }
     } },
     h('div', { class: 'form-grid' }, rFor.label, h('label', {}, 'Name', rName), h('label', {}, 'When', rCond), h('label', {}, 'At least', rSev),
       h('label', {}, 'Only check kinds', rKinds), h('label', { class: 'hidden' }, 'Offline for (minutes)', rOffline),
@@ -204,7 +206,8 @@ async function viewMonitoring(root) {
       h('label', { class: 'hidden', title: 'Devices with the same value of this label count as one site, e.g. site, project or customer' }, 'Group by label', rGroup),
       h('label', { class: 'hidden' }, 'At least (devices)', rMinDev), h('label', { class: 'hidden' }, 'And at least (%)', rMinPct),
       h('label', { class: 'hidden' }, 'Days before expiry (critical within 7)', rExpiry),
-      h('label', {}, 'Devices (labels)', rLabels), h('label', {}, 'Repeat every (minutes, 0 = never)', rRepeat)),
+      h('label', {}, 'Devices (labels)', rLabels), h('label', {}, 'Repeat every (minutes, 0 = never)', rRepeat),
+      h('label', { class: 'wide' }, 'Runbook link (what to do)', rRunbook)),
     h('label', { class: 'check' }, rResolved, 'Also notify when it resolves'),
     h('div', {}, h('div', { class: 'muted mb' }, 'Notify:'), rChannels),
     h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add rule')))),
@@ -253,7 +256,10 @@ async function viewMonitoring(root) {
     const del = (path, msg) => async () => { if (confirm(msg) && await guard(() => api('DELETE', path)) !== undefined) refresh(); };
     // Operators can acknowledge: fleet operators any alert, client operators
     // their devices' (the server checks).
-    const canAck = a => a.status === 'firing' && (fleetOp || (!!a.device_id && !a.deployment_id && clientScopes.length > 0));
+    // Support and above may acknowledge: on the whole fleet, or their client's devices.
+    const fleetSupport = !!me && (ROLE_RANK[me.fleet_role] || 0) >= ROLE_RANK.support;
+    const ackScopes = ((me && me.grants) || []).filter(g => (ROLE_RANK[g.role] || 0) >= ROLE_RANK.support && scopeText(g.scope));
+    const canAck = a => a.status === 'firing' && (fleetSupport || (!!a.device_id && !a.deployment_id && ackScopes.length > 0));
     const ack = a => async () => {
       const note = prompt(`Acknowledge "${a.rule_name}"? Repeat notifications stop until it resolves or gets worse.\n\nNote (optional):`, '');
       if (note === null) return;
@@ -272,7 +278,8 @@ async function viewMonitoring(root) {
           a.device_id ? h('div', {}, h('a', { href: '#/devices/' + a.device_id }, a.device_name || a.device_id)) : null,
           a.deployment_id && !a.device_id ? h('div', {}, h('a', { href: '#/deployments/' + a.deployment_id }, 'rollout')) : null),
         h('td', { class: 'nowrap' }, ago(a.started_at), a.resolved_at ? h('div', { class: 'muted' }, 'resolved ' + ago(a.resolved_at)) : null),
-        h('td', {}, a.acked_at ? h('div', { class: 'muted' }, 'acked by ' + a.acked_by, a.ack_note ? ': ' + a.ack_note : '') : null,
+        h('td', {}, a.runbook_url ? h('div', {}, h('a', { href: a.runbook_url, target: a.runbook_url.startsWith('/') ? undefined : '_blank', rel: 'noopener' }, 'What to do')) : null,
+          a.acked_at ? h('div', { class: 'muted' }, 'acked by ' + a.acked_by, a.ack_note ? ': ' + a.ack_note : '') : null,
           !canAck(a) ? null : a.acked_at
             ? h('button', { class: 'btn small', onclick: unack(a) }, 'Un-acknowledge')
             : h('button', { class: 'btn small', onclick: ack(a) }, 'Acknowledge')))),

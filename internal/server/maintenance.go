@@ -449,8 +449,8 @@ func (s *Server) loadAlertForAck(w http.ResponseWriter, r *http.Request) (*api.A
 	if d != nil {
 		role = p.roleFor(d)
 	}
-	if api.RoleRank(role) < api.RoleRank(api.RoleOperator) {
-		writeError(w, http.StatusForbidden, "acknowledging this alert needs the operator role")
+	if api.RoleRank(role) < api.RoleRank(api.RoleSupport) {
+		writeError(w, http.StatusForbidden, "acknowledging this alert needs the support role or above")
 		return nil, false
 	}
 	if a.Status != api.AlertFiring {

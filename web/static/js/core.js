@@ -26,7 +26,7 @@ function authHeaders(extra) {
   if (Object.keys(view).length) hd['X-Armada-View'] = viewText();
   return hd;
 }
-const ROLE_RANK = { viewer: 1, operator: 2, admin: 3 };
+const ROLE_RANK = { viewer: 1, support: 2, operator: 3, admin: 4 };
 const atLeast = role => !!me && ROLE_RANK[me.role] >= ROLE_RANK[role];
 const fleetWide = () => !!me && !me.scoped;
 

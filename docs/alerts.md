@@ -145,6 +145,22 @@ client's.
   - **Email:** goes through your SMTP relay. Clients choose recipients only, not a mail server. Without
     `-smtp-host`, clients can't create email channels.
 
+
+## Runbooks
+
+Every kind of alert has a runbook: what it means, what Armada already did about it (L0), first checks
+for support staff (L1, the `support` role), fixes for operators (L2), when to bring in engineering
+(L3) and outside parties (L4). They ship inside the server, so they work on sites without internet
+access:
+
+- **Monitoring → Runbooks** in the dashboard, and a **What to do** link on each alert;
+- in notifications: a *What to do* link in Slack and email, and `runbook_url` in webhook payloads
+  (needs `-public-url`);
+- the source is [`web/runbooks/`](../web/runbooks/), one file per alert condition.
+
+To use your own page instead (a wiki, a ticket template), set **Runbook link** on the alert rule
+(`runbook_url` in the API). Notifications from that rule link there.
+
 ---
 
 [← Armada documentation](../README.md#documentation)
