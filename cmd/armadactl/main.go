@@ -96,6 +96,11 @@ Monitoring and alerts:
   channels create --name N --type slack --url HOOK_URL
   channels create --name N --type email --smtp-host H [--smtp-port 587] [--smtp-user U --smtp-password P]
                   --from ADDR --to ADDR [--to ADDR]...
+  channels create --name N --type rotation --member CHANNEL --member CHANNEL... --start 2026-12-07
+                  [--shift-days 7] [--handover 09:00] [--tz Asia/Singapore]
+                                             an on-call rotation: members take turns
+                  [--active-hours 08:00-18:00] [--active-days mon,tue,wed,thu,fri] [--tz TZ] [--critical-anytime]
+                                             quiet hours (any type): outside them notifications wait
                   [--client K=V]...          a client's channel (client operators: their own client)
   channels test <id>
   channels delete <id>
@@ -1646,14 +1651,26 @@ func (c *cli) channels(verb string, args []string) error {
 		user := fs.String("smtp-user", "", "")
 		pass := fs.String("smtp-password", "", "")
 		from := fs.String("from", "", "")
-		var headers, to, client multiFlag
+		var headers, to, client, members multiFlag
 		fs.Var(&headers, "header", "")
 		fs.Var(&to, "to", "")
 		fs.Var(&client, "client", "")
+		fs.Var(&members, "member", "")
+		start := fs.String("start", "", "")
+		shiftDays := fs.Int("shift-days", 7, "")
+		handover := fs.String("handover", "09:00", "")
+		tz := fs.String("tz", "UTC", "")
+		activeHours := fs.String("active-hours", "", "")
+		activeDays := fs.String("active-days", "", "")
+		criticalAnytime := fs.Bool("critical-anytime", false, "")
 		if _, err := parse(fs, args); err != nil {
 			return err
 		}
 		ch := api.NotificationChannel{Name: *name, Type: *typ}
+		if *activeHours != "" || *activeDays != "" {
+			ch.Schedule = &api.ChannelSchedule{Hours: *activeHours, Days: strings.FieldsFunc(*activeDays, func(r rune) bool { return r == ',' || r == ' ' }),
+				TimeZone: *tz, CriticalAnytime: *criticalAnytime}
+		}
 		cl, err := labelsOf(client)
 		if err != nil {
 			return err
@@ -1674,6 +1691,8 @@ func (c *cli) channels(verb string, args []string) error {
 			ch.Slack = &api.SlackConfig{WebhookURL: *u}
 		case "email":
 			ch.Email = &api.EmailConfig{Host: *host, Port: *port, Username: *user, Password: *pass, From: *from, To: to}
+		case "rotation":
+			ch.Rotation = &api.Rotation{Members: members, Start: *start, ShiftDays: *shiftDays, HandoverAt: *handover, TimeZone: *tz}
 		}
 		var out api.NotificationChannel
 		if err := c.do("POST", "/api/v1/channels", ch, &out); err != nil {

@@ -171,6 +171,15 @@ CREATE TABLE IF NOT EXISTS key_rotations (
 );
 CREATE INDEX IF NOT EXISTS key_rotations_new_key ON key_rotations(new_key_hash) WHERE new_key_hash <> '';
 `},
+	{Version: 21, Name: "held notifications", SQL: `
+CREATE TABLE IF NOT EXISTS held_notifications (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel_id TEXT NOT NULL,
+	spec TEXT NOT NULL,
+	held_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS held_notifications_channel ON held_notifications(channel_id, id);
+`},
 	// Append new migrations here.
 }
 

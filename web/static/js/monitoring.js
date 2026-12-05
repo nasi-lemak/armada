@@ -100,7 +100,29 @@ async function viewMonitoring(root) {
 
   // --- channel form ---
   const cName = h('input', { required: true, placeholder: 'Ops on-call', 'aria-label': 'Channel name' });
-  const cType = h('select', { 'aria-label': 'Channel type' }, [['webhook', 'Webhook (any service)'], ['slack', 'Slack'], ['email', 'Email (SMTP)']].map(([v, l]) => h('option', { value: v }, l)));
+  const cType = h('select', { 'aria-label': 'Channel type' }, [['webhook', 'Webhook (any service)'], ['slack', 'Slack'], ['email', 'Email (SMTP)'],
+    ['rotation', 'On-call rotation (takes turns between channels)']].map(([v, l]) => h('option', { value: v }, l)));
+  const localTZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  // Rotation fields.
+  const rotMembers = h('div', { class: 'chips' });
+  const rotStart = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10), 'aria-label': 'First shift starts' });
+  const rotShift = h('input', { type: 'number', min: '1', max: '28', value: '7', 'aria-label': 'Days per shift' });
+  const rotHand = h('input', { type: 'time', value: '09:00', 'aria-label': 'Handover time' });
+  const rotTZ = h('input', { value: localTZ, 'aria-label': 'Rotation time zone' });
+  const rotationFields = h('div', { class: 'stack hidden' },
+    h('div', {}, h('div', { class: 'muted mb' }, 'Members, in turn (tick them in the order they take shifts):'), rotMembers),
+    h('div', { class: 'form-grid' }, h('label', {}, 'First shift starts', rotStart), h('label', {}, 'Days per shift', rotShift),
+      h('label', {}, 'Handover at', rotHand), h('label', {}, 'Time zone', rotTZ)));
+  const rotOrder = [];
+  // Quiet hours, for any channel.
+  const qHours = h('input', { placeholder: 'e.g. 08:00-18:00 (empty: any time)', 'aria-label': 'Active hours' });
+  const qDays = h('input', { placeholder: 'e.g. mon tue wed thu fri (empty: every day)', 'aria-label': 'Active days' });
+  const qTZ = h('input', { value: localTZ, 'aria-label': 'Active hours time zone' });
+  const qCritical = h('input', { type: 'checkbox', checked: true });
+  const quietFields = h('details', {}, h('summary', {}, 'Quiet hours (optional)'),
+    h('p', { class: 'muted' }, 'Outside these hours, notifications wait until the channel\'s hours begin. Alerts that fired and resolved meanwhile arrive as one summary.'),
+    h('div', { class: 'form-grid' }, h('label', {}, 'Active hours', qHours), h('label', {}, 'Active days', qDays), h('label', {}, 'Time zone', qTZ)),
+    h('label', { class: 'check' }, qCritical, 'Send critical alerts at any hour'));
   const cURL = h('input', { placeholder: 'https://events.pagerduty.com/v2/enqueue', 'aria-label': 'URL' });
   const cSecret = h('input', { type: 'password', placeholder: 'optional, signs each request', 'aria-label': 'Signing secret' });
   const cHeaders = h('textarea', { placeholder: 'Authorization: Bearer …\n(one header per line, optional)', 'aria-label': 'Headers' });
@@ -124,6 +146,7 @@ async function viewMonitoring(root) {
     webhookFields.classList.toggle('hidden', cType.value !== 'webhook');
     slackFields.classList.toggle('hidden', cType.value !== 'slack');
     emailFields.classList.toggle('hidden', cType.value !== 'email');
+    rotationFields.classList.toggle('hidden', cType.value !== 'rotation');
   });
 
   const section = (title, sub, cls) => h('div', { class: 'page-head mt ' + (cls || '') }, h('div', {}, h('h2', {}, title), h('div', { class: 'muted' }, sub)));
@@ -262,11 +285,19 @@ async function viewMonitoring(root) {
         if (cType.value === 'slack') body.slack = { webhook_url: cSlack.value.trim() };
         if (cType.value === 'email') body.email = { host: cHost.value.trim(), port: parseInt(cPort.value || '587', 10), username: cUser.value,
           password: cPass.value, from: cFrom.value.trim(), to: cTo.value.split(/[\s,]+/).filter(Boolean) };
+        if (cType.value === 'rotation') {
+          const members = rotOrder.filter(id => rotMembers.querySelector(`input[value="${id}"]`)?.checked);
+          if (!members.length) throw new Error('Tick the channels that take turns.');
+          body.rotation = { members, start: rotStart.value, shift_days: parseInt(rotShift.value || '7', 10), handover_at: rotHand.value, time_zone: rotTZ.value.trim() };
+        }
+        if (qHours.value.trim() || qDays.value.trim()) {
+          body.schedule = { hours: qHours.value.trim(), days: qDays.value.split(/[\s,]+/).filter(Boolean), time_zone: qTZ.value.trim(), critical_anytime: qCritical.checked };
+        }
       } catch (err) { return toast(err.message, true); }
       if (await guard(() => api('POST', '/api/v1/channels', body), 'Channel added')) { cName.value = ''; refresh(); }
     } },
     h('div', { class: 'form-grid' }, cFor.label, h('label', {}, 'Name', cName), h('label', {}, 'Type', cType)),
-    webhookFields, slackFields, emailFields,
+    webhookFields, slackFields, emailFields, rotationFields, quietFields,
     h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add channel')))),
     channelsBox);
   syncType(); syncCond(); syncKind();
@@ -399,10 +430,20 @@ async function viewMonitoring(root) {
       'No alert rules yet.'));
     allChannels = chs;
     syncRuleChannels();
+    // Rotation members: ordinary channels, ticked in shift order.
+    replace(rotMembers, chs.filter(c => c.type !== 'rotation').map(c => h('label', { class: 'check chip' },
+      h('input', { type: 'checkbox', value: c.id, onchange: e => {
+        const i = rotOrder.indexOf(c.id);
+        if (i >= 0) rotOrder.splice(i, 1);
+        if (e.target.checked) rotOrder.push(c.id);
+      } }), c.name)));
     replace(channelsBox, table(['Channel', 'For', 'Type', 'Destination', ''],
       chs.map(c => h('tr', {},
-        h('td', {}, h('strong', {}, c.name)), h('td', {}, forCell(c.client_scope)), h('td', {}, c.type),
-        h('td', { class: 'mono' }, c.webhook ? c.webhook.url : c.slack ? c.slack.webhook_url : c.email ? c.email.to.join(', ') : ''),
+        h('td', {}, h('strong', {}, c.name), c.quiet_now ? h('div', {}, badge('quiet')) : null,
+          c.schedule ? h('div', { class: 'muted' }, `active ${c.schedule.hours || 'all day'}${(c.schedule.days || []).length ? ' ' + c.schedule.days.join(' ') : ''} (${c.schedule.time_zone || 'UTC'})${c.schedule.critical_anytime ? ', critical any time' : ''}`) : null),
+        h('td', {}, forCell(c.client_scope)), h('td', {}, c.type),
+        h('td', { class: 'mono' }, c.webhook ? c.webhook.url : c.slack ? c.slack.webhook_url : c.email ? c.email.to.join(', ')
+          : c.rotation ? h('span', {}, 'on call: ' + (c.on_call_now || '?'), h('div', { class: 'muted' }, c.rotation.members.map(id => chName[id] || id).join(' → ') + `, ${c.rotation.shift_days}-day shifts`)) : ''),
         h('td', {}, !canEditScope(c.client_scope) ? null : h('div', { class: 'btn-row' },
           h('button', { class: 'btn small', onclick: () => guard(() => api('POST', `/api/v1/channels/${c.id}/test`), 'Test notification sent') }, 'Send test'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/channels/' + c.id, `Delete channel ${c.name}?`) }, 'Delete'))))),

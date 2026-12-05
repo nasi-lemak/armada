@@ -176,6 +176,8 @@ func statusIcon(n api.AlertNotification) string {
 		return "✅"
 	case n.Status == "test":
 		return "🔔"
+	case n.Status == "summary":
+		return "🌙"
 	case n.Severity == api.HealthCritical:
 		return "🔴"
 	}
@@ -190,6 +192,9 @@ func notificationTitle(n api.AlertNotification) string {
 	}
 	if n.Status == "test" {
 		label = "TEST"
+	}
+	if n.Status == "summary" {
+		label = "SUMMARY"
 	}
 	if n.Escalation != "" && n.Status == api.AlertFiring {
 		label += " · ESCALATED TO " + strings.ToUpper(n.Escalation)

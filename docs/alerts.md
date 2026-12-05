@@ -166,6 +166,35 @@ In the dashboard, the rule form has two optional steps.
 - Alerts held by a maintenance window don't escalate while held.
 - `alert.escalated` events record each step in the activity log.
 
+## On-call rotations and quiet hours
+
+**Rotations.** A channel of type *rotation* forwards to whichever member channel is on shift: the
+members take turns, each for `shift_days` (7 by default), handing over at `handover_at` (09:00) in
+the rotation's time zone, starting with the first member on `start`. Point alert rules and
+escalation steps at the rotation, not at people. **Monitoring → Notification channels** shows who
+is on call now and until when; *Send test* reaches them.
+
+```bash
+armadactl channels create --name "L2 on-call" --type rotation --member chn_ann --member chn_bob \
+  --start 2026-12-07 --handover 09:00 --tz Asia/Singapore
+```
+
+**Quiet hours.** Any channel (rotations too) can have active hours, days and a time zone. Outside
+them its notifications wait and are delivered when its hours begin:
+
+- an alert still firing then arrives as usual (its latest state);
+- alerts that fired and resolved on their own meanwhile arrive as one *summary*
+  (`status: "summary"` in webhook payloads);
+- with *Send critical alerts at any hour* (`critical_anytime`), critical alerts go out at once.
+
+```bash
+armadactl channels create --name "Help desk" --type slack --url https://hooks.slack.com/... \
+  --active-hours 08:00-18:00 --active-days mon,tue,wed,thu,fri --tz Asia/Singapore --critical-anytime
+```
+
+A channel shows **quiet** on Monitoring while it's in its quiet hours. Held notifications are kept
+in the database, so a restart doesn't lose them.
+
 ## Runbooks
 
 Every kind of alert has a runbook: what it means, what Armada already did about it (L0), first checks

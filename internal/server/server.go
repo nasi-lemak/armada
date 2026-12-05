@@ -801,6 +801,9 @@ func (s *Server) Tick(ctx context.Context) error {
 	if err := s.escalateAlerts(ctx, now); err != nil {
 		return err
 	}
+	if err := s.flushHeld(ctx, now); err != nil {
+		return err
+	}
 	if err := s.reportTick(ctx, now); err != nil {
 		return err
 	}

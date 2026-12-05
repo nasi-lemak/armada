@@ -440,7 +440,7 @@ func (s *Server) dispatchTo(ctx context.Context, r *api.AlertRule, a *api.Alert,
 			s.log.Warn("alert rule refers to a missing channel", "rule", r.Name, "channel", id)
 			continue
 		}
-		s.enqueueNotification(ch, n)
+		s.deliver(ctx, ch, n, s.now())
 	}
 }
 
@@ -638,10 +638,19 @@ func validateChannel(c *api.NotificationChannel) error {
 			}
 		}
 		c.Webhook, c.Slack = nil, nil
+	case "rotation":
+		if err := validateRotation(c.Rotation); err != nil {
+			return err
+		}
+		c.Webhook, c.Slack, c.Email = nil, nil, nil
 	default:
-		return errors.New("type must be webhook, slack or email")
+		return errors.New("type must be webhook, slack, email or rotation")
 	}
-	return nil
+	if c.Type != "rotation" {
+		c.Rotation = nil
+	}
+	c.OnCallNow, c.QuietNow = "", false
+	return validateSchedule(c.Schedule)
 }
 
 func sampleNotification() api.AlertNotification {
@@ -658,10 +667,17 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFrom(r.Context())
+	names := map[string]string{}
+	for _, c := range chs {
+		names[c.ID] = c.Name
+	}
 	out := make([]api.NotificationChannel, 0, len(chs))
+	now := s.now()
 	for _, c := range chs {
 		if see, _ := alertAccess(p, c.ClientScope, true); see {
-			out = append(out, redactChannel(*c))
+			rc := redactChannel(*c)
+			decorateChannel(&rc, names, now)
+			out = append(out, rc)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -713,6 +729,10 @@ func (s *Server) handleSaveChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := s.checkRotationMembers(r.Context(), &c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	c.UpdatedAt = now
 	if err := s.store.PutChannel(r.Context(), &c); err != nil {
 		s.internalError(w, err)
@@ -747,6 +767,13 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	if c.Type == "rotation" { // test the member on call now, ignoring quiet hours
+		member, _ := onCall(c.Rotation, s.now())
+		if c, err = s.store.GetChannel(ctx, member); err != nil {
+			writeError(w, http.StatusBadRequest, "the member on call is missing")
+			return
+		}
+	}
 	if err := s.sendNotification(ctx, c, sampleNotification()); err != nil {
 		writeError(w, http.StatusBadGateway, "delivery failed: "+err.Error())
 		return

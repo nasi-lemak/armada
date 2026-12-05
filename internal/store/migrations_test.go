@@ -210,6 +210,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"18 activity log hash chain d8caa18b6a0e",
 		"19 self-healing rules c8fd22c3e53f",
 		"20 device key rotation cecbe0c11606",
+		"21 held notifications 58f921cd0eac",
 	}
 	var got []string
 	for i, m := range migrations {

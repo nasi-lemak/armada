@@ -886,12 +886,22 @@ type NotificationChannel struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	// Type is webhook | slack | email.
-	Type      string         `json:"type"`
-	Webhook   *WebhookConfig `json:"webhook,omitempty"`
-	Slack     *SlackConfig   `json:"slack,omitempty"`
-	Email     *EmailConfig   `json:"email,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Type    string         `json:"type"` // webhook | slack | email | rotation
+	Webhook *WebhookConfig `json:"webhook,omitempty"`
+	Slack   *SlackConfig   `json:"slack,omitempty"`
+	Email   *EmailConfig   `json:"email,omitempty"`
+	// Rotation makes this an on-call rotation: it forwards to whichever
+	// member channel is on shift.
+	Rotation *Rotation `json:"rotation,omitempty"`
+	// Schedule limits when the channel is notified (quiet hours outside
+	// it); notifications wait until it opens.
+	Schedule *ChannelSchedule `json:"schedule,omitempty"`
+	// Set when listed: who is on call now (rotations), and whether the
+	// channel is in its quiet hours.
+	OnCallNow string    `json:"on_call_now,omitempty"`
+	QuietNow  bool      `json:"quiet_now,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 	// ClientScope makes this a client's channel (e.g. customer=acme): only
 	// that client's rules can use it, and its users can manage it. Client
 	// webhooks must use public HTTPS addresses; client email goes through
@@ -2219,4 +2229,25 @@ type EscalationStep struct {
 	Channels     []string `json:"channels"`
 	// Label names the step in notifications, e.g. "L2" or "on-call lead".
 	Label string `json:"label,omitempty"`
+}
+
+// ChannelSchedule is when a channel is notified. Outside it (quiet hours)
+// notifications are held and delivered when it opens, alerts that fired
+// and resolved meanwhile as one summary.
+type ChannelSchedule struct {
+	Hours    string   `json:"hours,omitempty"` // "08:00-18:00[,...]"; empty: all day
+	Days     []string `json:"days,omitempty"`  // mon..sun; empty: every day
+	TimeZone string   `json:"time_zone,omitempty"`
+	// CriticalAnytime sends critical alerts at once, even in quiet hours.
+	CriticalAnytime bool `json:"critical_anytime,omitempty"`
+}
+
+// Rotation is an on-call rotation: member channels take turns, each for
+// ShiftDays, handing over at HandoverAt (local time).
+type Rotation struct {
+	Members    []string `json:"members"`               // channel IDs, in order
+	Start      string   `json:"start"`                 // YYYY-MM-DD: the first member's first shift
+	ShiftDays  int      `json:"shift_days,omitempty"`  // default 7
+	HandoverAt string   `json:"handover_at,omitempty"` // HH:MM, default 09:00
+	TimeZone   string   `json:"time_zone,omitempty"`
 }
