@@ -67,8 +67,11 @@ class Agent private constructor(private val context: Context) {
 
     // ---- check-in ----
 
-    /** One check-in: report state, apply policy, install any offered update, run actions. */
-    fun checkIn() {
+    /**
+     * One check-in: report state, apply policy, install any offered update, run actions.
+     * [followUp] allows one more check-in straight away (after a key rotation).
+     */
+    fun checkIn(followUp: Boolean = true) {
         ensureEnrolled()
         confirmSelfUpdate()
         flushOutbox()
@@ -119,6 +122,14 @@ class Agent private constructor(private val context: Context) {
         if (isDeviceOwner) r.optJSONObject("config")?.let { config.apply(it) }
         r.optJSONObject("update")?.let { Updater(context, this).apply(it) }
         r.optJSONArray("actions")?.let { a -> for (i in 0 until a.length()) runAction(a.getJSONObject(i)) }
+        // Key rotation: save the new key, then check in with it, which
+        // retires the old one on the server.
+        val newKey = r.optString("new_device_key")
+        if (newKey.isNotEmpty() && newKey != prefs.deviceKey) {
+            prefs.deviceKey = newKey
+            Log.i(TAG, "device key replaced")
+            if (followUp) checkIn(followUp = false)
+        }
     }
 
     fun applyPolicy() {

@@ -29,7 +29,12 @@ class Prefs(context: Context) {
 
     var deviceKey: String?
         get() = sp.getString("device_key", null)
-        set(v) = sp.edit().putString("device_key", v).apply()
+        // commit(), not apply(): a rotated key must be on disk before it is
+        // used, or a crash could leave the device with a key that no longer works.
+        @SuppressLint("ApplySharedPref")
+        set(v) {
+            sp.edit().putString("device_key", v).commit()
+        }
 
     /** Base64 Ed25519 key that signs releases; trusted from enrollment onwards. */
     var releaseSigningKey: String?

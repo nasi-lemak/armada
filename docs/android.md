@@ -176,6 +176,14 @@ Use [configuration profiles](configuration.md):
 | `-attestation-status-url` | Google's list | Revocation list for attestation keys; set it to empty to disable |
 | `-attestation-status-file` | — | Servers without internet: a copy of that list, re-read when it changes |
 
+
+## Mobile data
+
+Android devices are often on metered mobile data. The Android agent compresses its check-ins once
+the server says it accepts compressed bodies (servers from this version on), which roughly halves
+what it uploads, and resumes interrupted APK downloads where they stopped. The agent also takes part
+in [device key rotation](security.md#device-keys): it saves a new key before using it.
+
 ---
 
 [← Armada documentation](../README.md#documentation)

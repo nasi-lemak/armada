@@ -1,10 +1,12 @@
 package dev.armada.agent
 
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.GZIPOutputStream
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
@@ -12,12 +14,31 @@ class ApiException(val status: Int, message: String) : Exception(message)
 class ApiClient(private val baseUrl: String, private val deviceKey: () -> String?) {
 
     fun post(path: String, body: JSONObject?, auth: Boolean = true): JSONObject {
+        val raw = (body ?: JSONObject()).toString().toByteArray()
+        val compress = gzipAccepted && raw.size >= GZIP_MIN_BODY
+        val conn = send(path, raw, auth, compress)
+        if (compress && (conn.responseCode == 400 || conn.responseCode == 415)) {
+            // The server took that back (an older version restored): send it
+            // plain, and keep sending plain until it says otherwise.
+            gzipAccepted = false
+            conn.errorStream?.close()
+            return readJson(send(path, raw, auth, false))
+        }
+        return readJson(conn)
+    }
+
+    private fun send(path: String, raw: ByteArray, auth: Boolean, compress: Boolean): HttpURLConnection {
         val conn = open(path, auth)
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
-        conn.outputStream.use { it.write((body ?: JSONObject()).toString().toByteArray()) }
-        return readJson(conn)
+        val bytes = if (compress) {
+            conn.setRequestProperty("Content-Encoding", "gzip")
+            ByteArrayOutputStream().also { buf -> GZIPOutputStream(buf).use { it.write(raw) } }.toByteArray()
+        } else raw
+        conn.setFixedLengthStreamingMode(bytes.size)
+        conn.outputStream.use { it.write(bytes) }
+        return conn
     }
 
     /** GET with a custom read timeout, for the push long-poll. */
@@ -59,6 +80,9 @@ class ApiClient(private val baseUrl: String, private val deviceKey: () -> String
 
     private fun readJson(conn: HttpURLConnection): JSONObject {
         val code = conn.responseCode
+        // The server accepts compressed check-ins (it says so in reply to a
+        // plain one); mobile data is metered, and they halve in size.
+        if (conn.getHeaderField("X-Armada-Accept-Encoding")?.contains("gzip") == true) gzipAccepted = true
         if (code >= 300) throw error(conn)
         if (code == HttpURLConnection.HTTP_NO_CONTENT) return JSONObject()
         val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
@@ -70,5 +94,14 @@ class ApiClient(private val baseUrl: String, private val deviceKey: () -> String
             .use { it.readBytes().toString(Charsets.UTF_8) }
         val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty().ifEmpty { text.take(300) }
         return ApiException(conn.responseCode, msg)
+    }
+
+    companion object {
+        /** Bodies smaller than this aren't worth compressing. */
+        const val GZIP_MIN_BODY = 512
+
+        /** Learned from the server; shared by every client in the process. */
+        @Volatile
+        var gzipAccepted = false
     }
 }
