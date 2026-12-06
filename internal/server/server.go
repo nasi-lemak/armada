@@ -434,6 +434,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/agent/releases/{id}/artifact", s.deviceAuth(s.handleAgentArtifact))
 	mux.Handle("POST /api/v1/agent/actions/{id}/result", s.deviceAuth(s.handleActionResult))
 	mux.Handle("GET /api/v1/agent/wait", s.deviceAuth(s.handleAgentWait))
+	mux.Handle("GET /api/v1/agent/whoami", s.deviceAuth(func(w http.ResponseWriter, r *http.Request, dev *api.Device) {
+		writeJSON(w, http.StatusOK, api.AgentWhoami{DeviceID: dev.ID, Name: dev.Name, Lifecycle: dev.Lifecycle, ServerTime: s.now().UTC()})
+	}))
 	mux.Handle("GET /api/v1/agent/releases/{id}/chunks", s.deviceAuth(s.handleAgentChunks))
 	mux.Handle("POST /api/v1/agent/license", s.deviceAuth(s.handleLicense))
 	mux.Handle("PUT /api/v1/agent/actions/{id}/attachment", s.deviceAuth(s.handleActionAttachment))

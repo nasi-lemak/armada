@@ -2374,3 +2374,12 @@ type DeploymentPreview struct {
 	// Devices lists the matched devices (at most 2000), updates first.
 	Devices []PreviewDevice `json:"devices"`
 }
+
+// AgentWhoami is what the server knows about the device whose key made
+// the request (armada-agent doctor checks its key with it).
+type AgentWhoami struct {
+	DeviceID   string    `json:"device_id"`
+	Name       string    `json:"name"`
+	Lifecycle  string    `json:"lifecycle,omitempty"`
+	ServerTime time.Time `json:"server_time"`
+}

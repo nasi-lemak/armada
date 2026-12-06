@@ -108,6 +108,7 @@ PLIST
   launchctl bootout system/com.armada.agent 2>/dev/null || true
   launchctl bootstrap system "$plist" || fail "launchctl could not start the agent"
   echo "armada-agent installed and running. Logs: /var/log/armada-agent.log"
+  echo "If the device does not appear on the server, check its setup with: sudo armada-agent doctor"
   exit 0
 fi
 
@@ -134,3 +135,4 @@ systemctl daemon-reload
 systemctl enable armada-agent >/dev/null
 systemctl restart armada-agent
 echo "armada-agent installed and running. Follow logs with: journalctl -u armada-agent -f"
+echo "If the device does not appear on the server, check its setup with: sudo armada-agent doctor"

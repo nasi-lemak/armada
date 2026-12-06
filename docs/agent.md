@@ -49,6 +49,41 @@
 | `reboot_command` | `["systemctl","reboot"]` | |
 | `command_timeout` | `10m` | Applies to hooks and exec actions |
 
+## Checking a device's setup
+
+Run `armada-agent doctor` on the device (as the user the agent runs as, usually root; on Windows,
+`"C:\Program Files\Armada\armada-agent.exe" -config C:\ProgramData\Armada\agent.json doctor`).
+It is safe while the agent runs and changes nothing:
+
+```
+$ sudo armada-agent doctor
+✓ Config file          Read /etc/armada/agent.json.
+✓ Server URL           https://fleet.example.com.
+✓ State directory      /var/lib/armada is writable and private.
+✓ Enrollment           Enrolled as dev_3f2a….
+✓ Server               Reached in 84 ms; its certificate (fleet.example.com) is trusted and good for 61 more days.
+✗ Clock                This device's clock is about 9 minutes behind the server's. Certificates and signed downloads fail when clocks are this far apart.
+                       → Turn on time sync (NTP): timedatectl set-ntp true, or your OS's equivalent.
+✓ Device key           The server knows this device as till-04 (dev_3f2a…).
+✓ Managed config kiosk /etc/kiosk is writable.
+✓ Package myapp        Its commands are installed.
+```
+
+It checks:
+- **the config:** the file, and its settings;
+- **the state directory:** writable, and not readable by other users (it holds the device key);
+- **enrollment:** enrolled, or there's a token to enroll with;
+- **the server:** reachable through any `HTTPS_PROXY`, answering as Armada rather than a proxy or
+  captive portal, with a certificate this device trusts. A certificate from a private CA needs
+  `ca_cert`;
+- **the clock:** within a minute of the server's (more than 5 minutes is a failure);
+- **the device key:** the server still accepts it (it doesn't once the device is deleted there,
+  or when a state directory is copied between devices);
+- **what the config names:** `managed_config` folders are writable, and every package's commands
+  are installed.
+
+It exits non-zero while anything must be fixed, so an install script or image build can check it.
+
 ## Resource use
 
 Measured on Linux (amd64) with the default settings: a 30-second check-in and push enabled.

@@ -194,7 +194,9 @@ The script downloads the newest agent for the device's system and architecture (
 each: `--os darwin`, `--os windows`), verifies its checksum, writes the config and starts the agent
 as a service that runs at boot and is restarted if it stops. The dashboard's **Enrollment** page shows
 these commands, filled in, when you create a token. Running the script again updates the agent and
-keeps the config.
+keeps the config. If a device doesn't show up, run `sudo armada-agent doctor` on it: it checks the
+config, enrollment, reaching the server, its certificate and the clock, and says what to fix
+(see [checking a device's setup](docs/agent.md#checking-a-devices-setup)).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|

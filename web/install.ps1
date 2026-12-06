@@ -87,6 +87,7 @@ try {
   if ($LASTEXITCODE -ne 0) { Fail 'could not install the service' }
   Start-Service -Name 'armada-agent'
   Write-Host "armada-agent installed and running. Logs: $log"
+  Write-Host "If the device does not appear on the server, check its setup with: & '$exe' -config '$conf' doctor"
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $tmp
 }

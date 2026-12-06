@@ -35,8 +35,12 @@ func run() (err error) {
 		logFile     = flag.String("log-file", os.Getenv("ARMADA_LOG_FILE"), "log to this file instead of standard error; kept under 10 MB, with one older file (.1) (ARMADA_LOG_FILE)")
 		installSvc  = flag.Bool("install-service", false, "Windows: install (or update) the armada-agent service, starting at boot with this -config, and exit")
 		removeSvc   = flag.Bool("uninstall-service", false, "Windows: stop and remove the armada-agent service, and exit")
+		doctor      = flag.Bool("doctor", false, "check this device's setup (config, state directory, enrollment, reaching the server, certificate, clock) and exit; also: armada-agent doctor")
 	)
 	flag.Parse()
+	if flag.NArg() > 0 && flag.Arg(0) == "doctor" {
+		*doctor = true // flags go before it: armada-agent -config FILE doctor
+	}
 	if *showVersion {
 		fmt.Println("armada-agent", agent.Version)
 		return nil
@@ -93,6 +97,9 @@ func run() (err error) {
 	}
 	if *name != "" {
 		cfg.Name = *name
+	}
+	if *doctor {
+		return runDoctor(cfg, *configPath)
 	}
 	a, err := agent.New(cfg, log)
 	if err != nil {
@@ -196,4 +203,30 @@ func envOr(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// runDoctor prints the device's setup check and fails if anything must be
+// fixed.
+func runDoctor(cfg *agent.Config, configPath string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	mark := map[string]string{agent.DoctorOK: "✓", agent.DoctorInfo: "·", agent.DoctorWarn: "!", agent.DoctorFail: "✗"}
+	fails, warns := 0, 0
+	for _, c := range agent.Doctor(ctx, cfg, configPath) {
+		fmt.Printf("%s %-20s %s\n", mark[c.Status], c.Title, c.Detail)
+		if c.Fix != "" {
+			fmt.Printf("  %-20s → %s\n", "", c.Fix)
+		}
+		switch c.Status {
+		case agent.DoctorFail:
+			fails++
+		case agent.DoctorWarn:
+			warns++
+		}
+	}
+	fmt.Printf("\narmada-agent %s: %d to fix, %d to look at\n", agent.Version, fails, warns)
+	if fails > 0 {
+		return fmt.Errorf("the setup check found %d to fix", fails)
+	}
+	return nil
 }
