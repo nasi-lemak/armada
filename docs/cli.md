@@ -11,6 +11,7 @@ armadactl devices list --csv                 the devices, with serial and invent
 armadactl devices action <id> reboot|restart-agent
 armadactl devices action <id> exec -- systemctl status myapp
 armadactl devices logs <id> [--unit myapp.service | --file myapp] [--lines 200] [--since 1h] [--grep error]
+armadactl devices bundle <id> [-o FILE]     a support bundle (zip) to send to support
 armadactl devices wake <id>
 armadactl devices delete <id>
 armadactl devices lifecycle <id> active|spare|repair [--note N]

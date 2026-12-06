@@ -45,6 +45,8 @@ Commands:
   devices set <id> [--name N] [--channel C] [--label K=V]... [--unlabel K]...
                  [--asset-tag T] [--location L] [--contact C] [--notes N]
   devices logs <id> [--unit U | --file NAME] [--lines 200] [--since 1h] [--grep TEXT] [--timeout 2m]
+  devices bundle <id> [-o FILE]                 a support bundle (zip): the device record, events, alerts, updates,
+                                             configuration, outages, health history and recent action output
                                              fetch recent journal or log-file lines (waits for the answer)
   devices wake <id>                          ask the device to check in now
   devices rotate-key <id>                    give the device a new key at its next check-in (the old one then stops working)
@@ -956,6 +958,34 @@ func (c *cli) devices(verb string, args []string) error {
 		return fmt.Errorf("no result yet: the device runs %s at its next check-in; see devices get %s", a.ID, args[0])
 	case "logs", "log":
 		return c.deviceLogs(args)
+	case "bundle", "support-bundle":
+		fs := flag.NewFlagSet("devices bundle", flag.ContinueOnError)
+		out := fs.String("o", "", "")
+		pos, err := parse(fs, args)
+		if err != nil {
+			return err
+		}
+		if err := need(pos, 1, "device id"); err != nil {
+			return err
+		}
+		name := *out
+		if name == "" {
+			name = "armada-" + pos[0] + "-" + time.Now().Format("20060102-1504") + ".zip"
+		}
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := c.download("/api/v1/devices/"+url.PathEscape(pos[0])+"/support-bundle", f); err != nil {
+			f.Close()
+			os.Remove(name)
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "saved "+name+" (it may hold log lines from the device: share it like its logs)")
+		return nil
 	case "wake":
 		if err := need(args, 1, "device id"); err != nil {
 			return err

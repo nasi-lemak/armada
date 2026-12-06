@@ -338,6 +338,15 @@ async function visit(page, who, hash, expectHeading) {
   if (!hist.includes('created') || !hist.includes('+url = https://shop.example')) fail(`profile history: ${hist.slice(0, 300)}`);
   for (const p of await a11y.check(admin, 'admin #/config history')) fail('accessibility: ' + p);
 
+  // Support bundle: one zip for the device (acme's has no live connection, so no logs are asked for).
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  const [bundle] = await Promise.all([
+    admin.waitForEvent('download', { timeout: 8000 }).catch(() => null),
+    admin.click('#view button:has-text("Support bundle")'),
+  ]);
+  if (!bundle) fail('support bundle did not download');
+  else if (!/^armada-acme-kiosk-.*\.zip$/.test(bundle.suggestedFilename())) fail(`support bundle name: ${bundle.suggestedFilename()}`);
+
   // Scheduled actions: create a nightly reboot for acme, then run it now.
   await visit(admin, 'admin', '#/schedules', 'Scheduled actions');
   await admin.click('#view button:has-text("New scheduled action")');

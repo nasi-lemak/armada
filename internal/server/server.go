@@ -508,6 +508,7 @@ func (s *Server) Handler() http.Handler {
 	support := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleSupport, scoped, pattern, h) }
 	support(scopedOK, "POST /api/v1/devices/{id}/actions", s.handleCreateAction)
 	support(scopedOK, "POST /api/v1/devices/{id}/wake", s.handleWakeDevice)
+	support(scopedOK, "GET /api/v1/devices/{id}/support-bundle", s.handleSupportBundle)
 	operator(scopedOK, "POST /api/v1/devices/{id}/rotate-key", s.handleRotateKey)
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)

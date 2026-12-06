@@ -644,6 +644,30 @@ async function viewDevice(root, id) {
       if (!confirm('Give this device a new key at its next check-in? Its old key stops working as soon as it uses the new one. Use this if the key may have been copied (a cloned disk, a leaked backup).')) return;
       if (await guard(() => api('POST', `/api/v1/devices/${id}/rotate-key`), 'The device gets a new key at its next check-in')) refresh();
     } }, 'Rotate key'));
+  // The support bundle: fresh agent logs first when the device is connected
+  // (up to 20 s), then the zip.
+  const supportBundle = async btn => {
+    btn.disabled = true;
+    try {
+      const d = dev || {};
+      if (d.connected && !d.parent_id && d.info && d.info.os !== 'android') {
+        const args = d.info.os === 'linux' ? ['journal', 'unit=armada-agent', 'lines=1000'] : ['file', 'name=agent', 'lines=1000'];
+        const act = await guard(() => api('POST', `/api/v1/devices/${id}/actions`, { type: 'logs', args }));
+        if (act) {
+          toast('Asking the device for its agent log…');
+          for (const started = Date.now(); Date.now() - started < 20000;) {
+            await new Promise(r => setTimeout(r, 700));
+            const a = (await api('GET', `/api/v1/devices/${id}/actions`)).find(x => x.id === act.id);
+            if (a && a.status !== 'queued' && a.status !== 'sent') break;
+          }
+        }
+      }
+      await guard(() => downloadFile(`/api/v1/devices/${id}/support-bundle`, 'armada-support-bundle.zip'), 'Support bundle downloaded');
+      guard(refresh);
+    } finally {
+      btn.disabled = false;
+    }
+  };
   const queue = (type, args) => guard(() => api('POST', `/api/v1/devices/${id}/actions`, { type, args }), `${type} queued; runs at next check-in`).then(r => r && refresh());
   append(actions, h('h2', {}, 'Actions'),
     h('div', { class: 'btn-row' },
@@ -656,7 +680,9 @@ async function viewDevice(root, id) {
       h('button', { class: 'btn', onclick: () => confirm('Reboot this device?') && queue('reboot') }, 'Reboot'),
       h('button', { class: 'btn', onclick: () => queue('restart-agent') }, 'Restart agent'),
       h('button', { class: 'btn', title: 'Test the route from the device to the server: DNS, connection, TLS, HTTPS, gateway. The report shows under Actions.', onclick: () => queue('netcheck') }, 'Network check'),
-      shotBtn),
+      shotBtn,
+      h('button', { class: 'btn', title: 'Download one zip for support: the device record, events, alerts, updates, configuration, outages, health history and recent action output. A connected device is asked for its agent log first.',
+        onclick: e => supportBundle(e.currentTarget) }, 'Support bundle')),
     h('div', { class: 'need-operator' }, execBox, androidBox,
       h('hr', { class: 'sep' }),
       maintBox,

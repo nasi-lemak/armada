@@ -73,7 +73,9 @@ It has three parts, all in Go with no external services:
   Each agent holds a long-poll connection, so actions reach it within a second or two, even behind
   NAT, without opening ports. `exec` is off by default and each device opts in.
 - **Remote logs.** Fetch recent systemd journal lines (any unit) or named log files from a device,
-  filtered by time and text, from the dashboard or `armadactl devices logs`.
+  filtered by time and text, from the dashboard or `armadactl devices logs`. A **support bundle**
+  (device → Support bundle, or `armadactl devices bundle`) puts a device's record, events, alerts,
+  updates, configuration, outages, health history and recent logs into one zip to hand to support.
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.

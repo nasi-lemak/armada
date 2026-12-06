@@ -244,6 +244,12 @@ offline copy.
 - **What to do:** check the logs, disk space (`df` on the data directory), and the certificate.
   Then restore if the data is damaged.
 
+**A device misbehaves and you need help from someone else** (your team, the app's vendor):
+download its **support bundle** (device page → Support bundle, or `armadactl devices bundle <id>`).
+A connected device is asked for its agent log first. The zip has `README.txt` listing what's in it.
+It can hold log lines and command output, so share it like the device's logs. On the device
+itself, `sudo armada-agent doctor` checks its setup.
+
 **A bad release is going out.**
 - **Pause** the rollout (Deployments → Pause, or `armadactl deployments pause <id>`). Devices that
   haven't updated won't.
