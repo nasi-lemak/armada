@@ -596,6 +596,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(fleetOnly, "GET /api/v1/deployments", s.handleListDeployments)
 	viewer(fleetOnly, "GET /api/v1/deployments/{id}", s.handleGetDeployment)
 	operator(fleetOnly, "POST /api/v1/deployments", s.handleCreateDeployment)
+	operator(fleetOnly, "POST /api/v1/deployments/preview", s.handlePreviewDeployment)
 	operator(fleetOnly, "POST /api/v1/deployments/{id}/{op}", s.handleDeploymentOp)
 	viewer(fleetOnly, "GET /api/v1/config/drift", s.handleConfigDrift)
 	viewer(fleetOnly, "GET /api/v1/config-profiles", s.handleListConfigProfiles)

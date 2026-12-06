@@ -192,6 +192,33 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// releaseUnfit says why a release can never go to a device ("" if it can),
+// beyond the release's own OS and architecture (rollout.PlatformMatches).
+// androidApps are the registered Android apps (only needed for Android
+// devices).
+func releaseUnfit(rel *api.Release, dev *api.Device, androidApps map[string]bool) string {
+	isAndroid := strings.EqualFold(dev.Info.OS, "android")
+	switch {
+	// Android devices can only verify and install registered apps (the
+	// agent needs their signing certificates); other devices never get
+	// Android releases, even ones uploaded without an OS.
+	case isAndroid && !androidApps[rel.Package]:
+		return rel.Package + " isn't a registered Android app"
+	case !isAndroid && strings.EqualFold(rel.OS, "android"):
+		return "an Android release"
+	// Peripheral firmware (OS "ble") only goes to peripherals, and peripherals only get firmware.
+	case dev.Info.OS == api.PeripheralOS && !strings.EqualFold(rel.OS, api.PeripheralOS):
+		return "a peripheral only takes firmware"
+	case dev.Info.OS != api.PeripheralOS && strings.EqualFold(rel.OS, api.PeripheralOS):
+		return "peripheral firmware"
+	// Firmware is per hardware model: never offer one model's image to another,
+	// even when the device has no version of that package yet.
+	case dev.Info.OS == api.PeripheralOS && rel.Package != dev.Info.Model:
+		return "firmware for " + rel.Package + ", the peripheral is a " + dev.Info.Model
+	}
+	return ""
+}
+
 // decideUpdate evaluates the active deployments for a device, records any
 // progress implied by its reported versions, and returns the update to offer.
 func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (*api.UpdateInstruction, error) {
@@ -218,22 +245,7 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		if err != nil {
 			return nil, err
 		}
-		// Android devices can only verify and install registered apps (the
-		// agent needs their signing certificates); other devices never get
-		// Android releases, even ones uploaded without an OS.
-		if isAndroid && !androidApps[rel.Package] {
-			continue
-		}
-		if !isAndroid && strings.EqualFold(rel.OS, "android") {
-			continue
-		}
-		// Peripheral firmware (OS "ble") only goes to peripherals, and peripherals only get firmware.
-		if (dev.Info.OS == api.PeripheralOS) != strings.EqualFold(rel.OS, api.PeripheralOS) {
-			continue
-		}
-		// Firmware is per hardware model: never offer one model's image to another,
-		// even when the device has no version of that package yet.
-		if dev.Info.OS == api.PeripheralOS && rel.Package != dev.Info.Model {
+		if releaseUnfit(rel, dev, androidApps) != "" {
 			continue
 		}
 		prog, err := s.store.GetDeviceUpdate(ctx, d.ID, dev.ID)

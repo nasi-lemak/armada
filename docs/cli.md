@@ -20,7 +20,7 @@ armadactl tokens create|list|revoke             (create --spare: devices join as
 armadactl releases upload|list|delete
 armadactl deployments create --release <id> [--channel C] [--label K=V] [--device ID]
                              [--stages 5,25,100] [--stage-duration 15m] [--max-failure-rate 0.2]
-                             [--min-samples 3] [--manual] [--allow-downgrade]
+                             [--min-samples 3] [--manual] [--allow-downgrade] [--dry-run]
 armadactl deployments list|get|approve|pause|resume|advance|retry|complete|abort
 armadactl events [--device ID] [--deployment ID] [--type T,prefix.*] [--actor WHO|system]
                  [--search TEXT] [--since 2026-11-01] [--until 2026-11-30] [--limit N] [--csv]

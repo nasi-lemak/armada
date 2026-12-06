@@ -37,7 +37,10 @@ It has three parts, all in Go with no external services:
 - **Staged rollouts.** Cumulative stages such as `5% → 25% → 50% → 100%`, each with a soak
   time. Each rollout picks a different random slice of the fleet for its canary
   (deterministic per device). Rollouts can be scheduled and limited to time windows
-  (for example weeknights 22:00-05:00 in the customer's time zone).
+  (for example weeknights 22:00-05:00 in the customer's time zone). **Preview** a rollout first
+  (dashboard, or `deployments create --dry-run`) to see which devices it would update, which
+  get it later (offline, in maintenance) and which it skips (wrong platform, already on it,
+  in repair), and why.
 - **Safety.**
   - On the device: each install runs your health check, and the agent rolls back if it fails.
   - On the server: a rollout **auto-pauses** once its failure rate passes a threshold, so a

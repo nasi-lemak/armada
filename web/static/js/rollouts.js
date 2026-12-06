@@ -53,15 +53,41 @@ async function viewDeployments(root) {
   const devIn = h('input', { placeholder: 'dev_… (comma separated)', 'aria-label': 'Device IDs' });
   const groupIn = groupPicker('Target group');
   const strat = strategyFields();
+  const previewOut = h('section', { class: 'stack hidden', 'aria-labelledby': 'preview-h', 'aria-live': 'polite' });
+  const request = () => {
+    let labels;
+    try { labels = parseLabels(labelsIn.value); } catch (err) { toast(err.message, true); return null; }
+    return {
+      name: nameIn.value, release_id: relSel.value, strategy: strat.value(),
+      selector: { channel: chanIn.value.trim(), labels, group: groupIn.value || undefined, device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) },
+    };
+  };
+  const preview = async () => {
+    const body = request();
+    if (!body) return;
+    const p = await guard(() => api('POST', '/api/v1/deployments/preview', body));
+    if (!p) return;
+    const outcome = { update: ['ok', 'updates'], later: ['info', 'later'], skip: ['', 'skipped'] };
+    const shown = p.devices.slice(0, 200);
+    replace(previewOut, h('h3', { id: 'preview-h' }, `Preview: ${p.package} ${p.version}`),
+      h('p', {}, p.matched
+        ? `${p.matched} device${p.matched === 1 ? '' : 's'} match: ${p.update} would update, ${p.later} later, ${p.skip} skipped. ` +
+          `The first stage (${p.first_stage_percent}%) reaches about ${p.first_stage}.`
+        : 'No device matches.'),
+      p.notes && p.notes.length ? h('ul', { class: 'mini-list' }, p.notes.map(n => h('li', {}, n))) : null,
+      p.devices.length ? table(['Device', 'Installed', 'Outcome', 'Why'], shown.map(d => h('tr', {},
+        h('td', {}, h('a', { href: '#/devices/' + d.id }, d.name)),
+        h('td', { class: 'mono' }, d.installed || '—'),
+        h('td', {}, h('span', { class: 'badge ' + outcome[d.outcome][0] }, h('span', { class: 'dot ' + (outcome[d.outcome][0] === 'info' ? '' : outcome[d.outcome][0]) }), outcome[d.outcome][1])),
+        h('td', {}, d.reason)))) : null,
+      p.matched > shown.length ? h('p', { class: 'muted' }, `Showing ${shown.length} of ${p.matched}.`) : null);
+    previewOut.classList.remove('hidden');
+  };
   append(form, h('h2', {}, 'New deployment'),
-    h('form', { class: 'stack', onsubmit: async e => {
+    h('form', { class: 'stack', oninput: () => previewOut.classList.add('hidden'), onchange: () => previewOut.classList.add('hidden'), onsubmit: async e => {
       e.preventDefault();
-      let labels;
-      try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
-      const body = {
-        name: nameIn.value, release_id: relSel.value, strategy: strat.value(),
-        selector: { channel: chanIn.value.trim(), labels, group: groupIn.value || undefined, device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) },
-      };
+      const body = request();
+      if (!body) return;
       const d = await guard(() => api('POST', '/api/v1/deployments', body));
       if (d) toast(d.status === 'scheduled' ? 'Deployment scheduled' : 'Deployment started');
       if (d) location.hash = '#/deployments/' + d.id;
@@ -74,7 +100,9 @@ async function viewDeployments(root) {
       h('label', {}, 'Target devices', devIn),
       h('label', {}, 'Target group', groupIn)),
     h('div', { class: 'form-grid' }, strat.nodes),
+    previewOut,
     h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start rollout'),
+      h('button', { class: 'btn', type: 'button', onclick: preview }, 'Preview'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => form.classList.add('hidden') }, 'Cancel'))));
 
   append(root, pageHead('Deployments', 'Staged rollouts of releases to devices',

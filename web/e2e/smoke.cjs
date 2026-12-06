@@ -390,6 +390,23 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForFunction(() => location.hash.startsWith('#/deployments'), null, { timeout: 5000 }).catch(() => fail('Update these did not start a rollout'));
   const catchUp = (await api('GET', '/api/v1/deployments')).find(d => d.name.startsWith('Catch up myapp 1.1.0'));
   if (!catchUp || !catchUp.selector.device_ids || catchUp.selector.device_ids.length < 1) fail(`catch-up rollout: ${JSON.stringify(catchUp)}`);
+  // Rollout preview: globex is in maintenance, so it would get 1.1.0 later; nothing is created.
+  const before = (await api('GET', '/api/v1/deployments')).length;
+  await admin.goto(base + '/#/deployments');
+  await admin.waitForTimeout(600);
+  await admin.click('#view button:has-text("New deployment")');
+  await admin.waitForSelector('#view select[aria-label="Release"] option', { state: 'attached', timeout: 5000 });
+  const relOption = await admin.$eval('#view select[aria-label="Release"]', sel => [...sel.options].find(o => o.textContent.startsWith('myapp 1.1.0')).value);
+  await admin.selectOption('#view select[aria-label="Release"]', relOption);
+  await admin.fill('#view input[aria-label="Labels"]', 'customer=globex');
+  await admin.click('#view button:has-text("Preview")');
+  await admin.waitForSelector('#preview-h', { timeout: 5000 }).catch(() => fail('no rollout preview'));
+  const previewRows = await admin.$$eval('section[aria-labelledby="preview-h"] tbody tr', rows => rows.map(r => r.textContent));
+  if (previewRows.length !== 1 || !previewRows[0].includes('globex-kiosk') || !previewRows[0].includes('later') || !previewRows[0].includes('in maintenance')) {
+    fail(`rollout preview: ${previewRows.join(' | ')}`);
+  }
+  for (const p of await a11y.check(admin, 'admin #/deployments preview')) fail('accessibility: ' + p);
+  if ((await api('GET', '/api/v1/deployments')).length !== before) fail('preview created a deployment');
   await admin.goto(base + '/?customer=acme#/devices');
   await admin.waitForTimeout(1200);
   const pickedRows = await admin.$$eval('#view table tbody tr', rows => rows.map(r => r.textContent));

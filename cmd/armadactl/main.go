@@ -74,6 +74,7 @@ Commands:
                   [--max-failure-rate 0.2] [--min-samples 3] [--manual]
                   [--allow-downgrade] [--start-at "2026-12-01 02:00"]
                   [--windows 22:00-05:00] [--days mon,tue,wed,thu,fri] [--tz Asia/Singapore]
+                  [--dry-run]       --dry-run: list the devices it would update, later or skip, and why
   deployments approve <id>                   let a rollout go past its canary (someone other than its creator)
   deployments pause|resume|advance|retry|complete|abort <id>
   events [--device ID] [--deployment ID] [--type T[,T2|prefix.*]] [--actor WHO|system]
@@ -1197,6 +1198,32 @@ func (c *cli) upload(fields map[string]*string, autoDeploy bool, path string) er
 	return nil
 }
 
+// previewDeployment prints what a deployment would do, without creating it.
+func (c *cli) previewDeployment(req api.CreateDeploymentRequest) error {
+	var p api.DeploymentPreview
+	if err := c.do("POST", "/api/v1/deployments/preview", req, &p); err != nil {
+		return err
+	}
+	if c.json {
+		return c.printJSON(p)
+	}
+	fmt.Fprintf(c.out, "%s %s: %d devices match; %d would update, %d later, %d skipped; the first stage (%d%%) reaches about %d\n",
+		p.Package, p.Version, p.Matched, p.Update, p.Later, p.Skip, p.FirstStagePercent, p.FirstStage)
+	for _, n := range p.Notes {
+		fmt.Fprintln(c.out, "note: "+n)
+	}
+	if len(p.Devices) > 0 {
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "\nDEVICE\tID\tINSTALLED\tOUTCOME\tWHY")
+		for _, d := range p.Devices {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, dash(d.Installed), d.Outcome, d.Reason)
+		}
+		tw.Flush()
+	}
+	fmt.Fprintln(c.out, "\n(dry run: nothing was created)")
+	return nil
+}
+
 func (c *cli) deployments(verb string, args []string) error {
 	switch verb {
 	case "", "list", "ls":
@@ -1268,6 +1295,7 @@ func (c *cli) deployments(verb string, args []string) error {
 		windows := fs.String("windows", "", "")
 		days := fs.String("days", "", "")
 		tz := fs.String("tz", "", "")
+		dryRun := fs.Bool("dry-run", false, "")
 		var labels, devices multiFlag
 		fs.Var(&labels, "label", "")
 		fs.Var(&devices, "device", "")
@@ -1319,6 +1347,9 @@ func (c *cli) deployments(verb string, args []string) error {
 				st.Days = strings.Split(*days, ",")
 			}
 			req.Strategy = &st
+		}
+		if *dryRun {
+			return c.previewDeployment(req)
 		}
 		var d api.Deployment
 		if err := c.do("POST", "/api/v1/deployments", req, &d); err != nil {

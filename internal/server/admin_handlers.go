@@ -995,24 +995,34 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 
 type validationError struct{ error }
 
-func (s *Server) createDeployment(ctx context.Context, req api.CreateDeploymentRequest) (*api.Deployment, error) {
-	rel, err := s.store.GetRelease(ctx, req.ReleaseID)
-	if err != nil {
-		return nil, err
-	}
+// deploymentPlan checks a deployment request and returns its release and
+// strategy (the server default when the request has none).
+func (s *Server) deploymentPlan(ctx context.Context, req api.CreateDeploymentRequest) (*api.Release, api.Strategy, error) {
 	strat := s.cfg.DefaultStrategy
 	strat.Stages = append([]int(nil), strat.Stages...)
+	rel, err := s.store.GetRelease(ctx, req.ReleaseID)
+	if err != nil {
+		return nil, strat, err
+	}
 	if req.Strategy != nil {
 		strat = *req.Strategy
 	}
 	if err := rollout.ValidateStrategy(&strat); err != nil {
-		return nil, validationError{err}
+		return nil, strat, validationError{err}
 	}
 	if err := validLabels(req.Selector.Labels); err != nil {
-		return nil, validationError{err}
+		return nil, strat, validationError{err}
 	}
 	if req.Selector.Channel != "" && !channelRe.MatchString(req.Selector.Channel) {
-		return nil, validationError{errors.New("invalid channel")}
+		return nil, strat, validationError{errors.New("invalid channel")}
+	}
+	return rel, strat, nil
+}
+
+func (s *Server) createDeployment(ctx context.Context, req api.CreateDeploymentRequest) (*api.Deployment, error) {
+	rel, strat, err := s.deploymentPlan(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 	now := s.now()
 	name := strings.TrimSpace(req.Name)

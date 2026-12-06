@@ -2339,3 +2339,38 @@ type SetupReport struct {
 	Fail      int          `json:"fail"`
 	Checks    []SetupCheck `json:"checks"`
 }
+
+// Rollout preview outcomes for a device.
+const (
+	PreviewUpdate = "update" // offered it at its stage
+	PreviewLater  = "later"  // offline, or updates paused by maintenance
+	PreviewSkip   = "skip"   // never: wrong platform, already on it, in repair...
+)
+
+// PreviewDevice is one device in a rollout preview.
+type PreviewDevice struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Installed string `json:"installed,omitempty"` // the package's version on the device now
+	Outcome   string `json:"outcome"`
+	Reason    string `json:"reason"`
+}
+
+// DeploymentPreview is what a deployment would do, before it's created.
+type DeploymentPreview struct {
+	Package string `json:"package"`
+	Version string `json:"version"`
+	// Matched devices match the selector; each is an update, later or skip.
+	Matched int `json:"matched"`
+	Update  int `json:"update"`
+	Later   int `json:"later"`
+	Skip    int `json:"skip"`
+	// FirstStage is about how many devices the first stage reaches.
+	FirstStage        int  `json:"first_stage"`
+	FirstStagePercent int  `json:"first_stage_percent"`
+	NeedsApproval     bool `json:"needs_approval"`
+	// Notes are things to know before starting it.
+	Notes []string `json:"notes,omitempty"`
+	// Devices lists the matched devices (at most 2000), updates first.
+	Devices []PreviewDevice `json:"devices"`
+}
