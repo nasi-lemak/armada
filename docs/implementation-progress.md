@@ -9,6 +9,17 @@ Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
 
 ## Log
 
+### 2026-12-10 — P1-2 restart mid-stage (done)
+
+- `TestRestartMidStage`: a canary with one device verified and others installing; the server is
+  closed and reopened on the same data directory. The stage, its start time and every device's
+  progress are unchanged, the canary is the same devices (the widened stage cutoff is recomputed
+  from progress records), no device outside it is offered the update, and the stage advances on
+  the restarted server once the soak time and evidence are in. No code change was needed.
+- Noted: stage widening is "at least `min_stage_devices`" because devices can share one of the
+  100 buckets; `TestCanaryNeedsVerifiedSuccess` expects exactly 2 of 4 and can fail if two
+  devices tie at the boundary (rare). The new test accepts at least 2.
+
 ### 2026-12-10 — P0-7 freezes and concurrency limits (done)
 
 - **Before:** the only way to hold rollouts was to pause each deployment, or a maintenance window,
