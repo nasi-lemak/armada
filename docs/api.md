@@ -127,7 +127,7 @@ armadactl webhooks retry <id>
 | `PUT /api/v1/trust/delegations` | Signed delegations with a higher version than the current one; 409 without a root; step-up |
 | `GET /api/v1/agent/trust` | Agent: the root chain and current delegations |
 | `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/ack`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact`, `GET /api/v1/agent/wait`, `GET /api/v1/agent/releases/{id}/chunks` | Agent protocol (`wait` is the push long-poll; `chunks` the delta-update index) |
-| `GET /install.sh`, `GET /install.ps1`, `GET /api/v1/agent/download?os=&arch=&package=` | Public bootstrap (agent binaries and APK only) |
+| `GET /install.sh`, `GET /install.ps1`, `GET /api/v1/agent/download?os=&arch=&package=&version=` | Public bootstrap (agent binaries and APK only). `version` picks that release whatever its channel; without it, the newest in `channel` (default `stable`) |
 | `GET/PUT/DELETE /api/v1/apps[/{package}]` | Android apps: signing certificates and licensing |
 | `POST /api/v1/android/provisioning` | Android setup QR code for an enrollment token |
 | `POST /api/v1/agent/challenge`, `POST /api/v1/agent/license` | Attestation and license protocol |

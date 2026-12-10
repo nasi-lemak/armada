@@ -780,6 +780,10 @@ func (s *Server) handleGetRelease(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	// Sign it now if the server's key may (armadactl installer reads it).
+	if err := s.ensureManifest(r.Context(), rel); err != nil {
+		s.log.Warn("signing a release manifest", "release", rel.ID, "err", err)
+	}
 	s.signedBy(r.Context(), rel)
 	writeJSON(w, http.StatusOK, rel)
 }

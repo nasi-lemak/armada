@@ -26,6 +26,8 @@ armadactl trust init --root-key FILE... [--threshold N]      prints the release_
 armadactl trust delegate --root-key FILE... [--server [--server-packages a,b]] [--key NAME=PUB|FILE[:pkg+pkg]]... [--expires 180d]
 armadactl trust delegate --root-key FILE... --renew          same keys, new expiry
 armadactl trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold N]
+armadactl installer --release-root sha256:... [--windows] [--version V] [--server-url URL] [-o FILE]
+                                            an install script with version, checksums and root pinned
 armadactl trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
 armadactl deployments create --release <id> [--channel C] [--label K=V] [--device ID]
                              [--stages 5,25,100] [--stage-duration 15m] [--max-failure-rate 0.2]

@@ -254,6 +254,9 @@ commands that sign only send signed documents to the server.
      manifest to whoever uploads (`--manifest`).
 4. `armadactl trust` (or **Releases** in the dashboard) shows the result. The setup check fails if
    delegations are missing or expired.
+5. Make installers that don't trust the server: `armadactl installer --release-root sha256:… -o
+   install.sh` (and `--windows -o install.ps1`). Make new ones when you release a new agent; older
+   ones keep installing the version they pin, which then updates itself.
 
 **Every few months:** delegations expire (180 days by default; the setup check warns 14 days
 before). Renew with the same keys: `armadactl trust delegate --root-key root1.key --root-key

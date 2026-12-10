@@ -84,6 +84,9 @@ Commands:
   trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold N]
   trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
                                              print a signed manifest (for releases upload --manifest)
+  installer --release-root sha256:... [--windows] [--version V] [--channel C] [--server-url URL] [-o FILE]
+                                             an install script with the agent's version and checksums pinned,
+                                             checked against the release root (--trust-server: no root)
   deployments list [--status running,paused]
   deployments get <id>
   deployments create --release <id> [--name N] [--channel C] [--label K=V]...
@@ -322,6 +325,8 @@ func (c *cli) run(args []string) error {
 		return c.events(append([]string{verb}, rest...))
 	case "doctor":
 		return c.doctor(append([]string{verb}, rest...))
+	case "installer":
+		return c.installer(append([]string{verb}, rest...))
 	case "offboard":
 		return c.offboard(verb, rest)
 	case "devices", "device":

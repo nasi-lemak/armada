@@ -20,8 +20,9 @@ How it works:
 - Roles and client scopes are enforced by the server on every request. The dashboard only hides
   what a user can't use.
 - Enrollment tokens can expire, have a use limit, and be revoked.
-- A device can download only the artifacts it has been offered. The only public download
-  is the newest `armada-agent` binary, which `install.sh` uses.
+- A device can download only the artifacts it has been offered. The only public downloads are
+  `armada-agent` binaries (newest, or a version asked for), which the installers use. See
+  [installing devices](#installing-devices) for installing without trusting the server.
 - Releases are signed with a server-held ed25519 key over
   `(package, version, sha256)`. An artifact therefore can't be replayed under another
   name or version. Once you set up [release trust](#release-trust), agents also need a
@@ -138,6 +139,30 @@ isn't enough to ship code.
 
 See [Operations: release signing keys](operations.md#release-signing-keys) for the key ceremony,
 renewals and rotation.
+
+### Installing devices
+
+`curl …/install.sh | sh` runs a script from the server and checks the agent against a checksum from
+the same server, so a compromised server could install anything on a new device. To avoid that:
+
+- **Pinned installer.** `armadactl installer --release-root sha256:…` (or `--windows`) checks the
+  agent's signed manifests for each platform against your root, then writes an install script with
+  the version, checksums and root pinned. The script comes from `armadactl` itself, not from the
+  server. Hand it to devices another way (your config management, an image, a USB stick) and run it
+  as root with `ARMADA_ENROLLMENT_TOKEN` set. If the server sends anything else, it stops with
+  `checksum mismatch` and installs nothing. The device's config gets `release_root`, so the agent
+  doesn't take the server's word for the root either.
+- **The stock script with pins.** `ARMADA_AGENT_VERSION`, `ARMADA_AGENT_SHA256` and
+  `ARMADA_RELEASE_ROOT` do the same with the server's `install.sh` (and `install.ps1`). The script is
+  still the server's, so it only helps when you trust it (for example, you checked it once).
+- **Packages.** The `.deb` packages and `SHA256SUMS` on the GitHub release don't come from your
+  server. The `.deb` postinst writes `release_root` from `ARMADA_RELEASE_ROOT` too. The GitHub
+  release itself isn't signed yet.
+- **HTTPS.** Both installers refuse an `http://` server URL, except to `localhost` or when
+  `ARMADA_ALLOW_HTTP=1` is set (test networks). The shell installer also refuses redirects away
+  from HTTPS.
+- **Checking a build.** `ARMADA_DOWNLOAD_ONLY=FILE` downloads and verifies the agent, saves it, and
+  installs nothing.
 
 ## Device keys
 

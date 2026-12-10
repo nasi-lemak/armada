@@ -196,12 +196,18 @@ writes the config and starts the agent. Without those variables, write `/etc/arm
 yourself and run `systemctl start armada-agent`.
 
 The script downloads the newest agent for the device's system and architecture (upload a release for
-each: `--os darwin`, `--os windows`), verifies its checksum, writes the config and starts the agent
+each: `--os darwin`, `--os windows`), verifies its checksum against the one the server sends, writes the config and starts the agent
 as a service that runs at boot and is restarted if it stops. The dashboard's **Enrollment** page shows
 these commands, filled in, when you create a token. Running the script again updates the agent and
 keeps the config. If a device doesn't show up, run `sudo armada-agent doctor` on it: it checks the
 config, enrollment, reaching the server, its certificate and the clock, and says what to fix
 (see [checking a device's setup](docs/agent.md#checking-a-devices-setup)).
+
+Because that script and its checksum come from the server, a compromised server could install
+something else. Once you've set up [release trust](docs/security.md#release-trust), use
+`armadactl installer --release-root sha256:… -o install.sh` instead: it checks the signed agent
+builds against your root and writes a script with the version and checksums pinned
+([installing devices](docs/security.md#installing-devices)).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|

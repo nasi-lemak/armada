@@ -127,7 +127,8 @@ android/agent       Android Device Owner agent (Kotlin)
 android/client      Android client library for your app
 web/static          the dashboard: index.html, style.css, charts.js, and js/ (one file per area,
                     plain scripts loaded in order: core.js first, main.js with routing and startup last)
-web/                embedded dashboard and the install scripts (install.sh, install.ps1)
+web/                embedded dashboard and alert runbooks
+web/installer       the install scripts (install.sh, install.ps1) and pinned copies for armadactl installer
 deploy/, examples/  service units, compose file, sample agent config and hooks
 docs/               documentation (go test ./docs checks every link)
 ```

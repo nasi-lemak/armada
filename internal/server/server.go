@@ -29,6 +29,7 @@ import (
 	"github.com/nasi-lemak/armada/internal/rollout"
 	"github.com/nasi-lemak/armada/internal/store"
 	"github.com/nasi-lemak/armada/web"
+	"github.com/nasi-lemak/armada/web/installer"
 )
 
 // Config configures a Server.
@@ -490,11 +491,11 @@ func (s *Server) Handler() http.Handler {
 	// Device onboarding (public: the agent binary is not secret; enrollment still needs a token).
 	mux.HandleFunc("GET /install.sh", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-		_, _ = w.Write(web.InstallScript)
+		_, _ = w.Write(installer.Shell)
 	})
 	mux.HandleFunc("GET /install.ps1", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write(web.InstallPowerShell)
+		_, _ = w.Write(installer.PowerShell)
 	})
 	mux.HandleFunc("GET /api/v1/agent/download", s.handleAgentDownload)
 	mux.HandleFunc("POST /api/v1/agent/challenge", s.handleChallenge)
@@ -519,7 +520,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/agent/trust", s.deviceAuth(s.handleAgentTrust))
 	mux.Handle("PUT /api/v1/agent/actions/{id}/attachment", s.deviceAuth(s.handleActionAttachment))
 
-	// Admin API.
 	// Admin API. Each route states the least role it needs and whether users
 	// limited to some devices (client accounts) may use it.
 	const scopedOK, fleetOnly = true, false

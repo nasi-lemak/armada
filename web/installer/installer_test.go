@@ -1,0 +1,81 @@
+package installer
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestShellConfig runs the part of install.sh that writes agent.json.
+func TestShellConfig(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("needs sh")
+	}
+	lines := strings.Split(string(Shell), "\n")
+	start, end := -1, -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "root_line=" && start < 0 {
+			start = i
+		}
+		if start >= 0 && l == "JSON" {
+			end = i
+			break
+		}
+	}
+	if start < 0 || end < 0 {
+		t.Fatal("can't find the config block in install.sh")
+	}
+	block := strings.Join(lines[start:end+1], "\n")
+	root := "sha256:" + strings.Repeat("0a", 32)
+	for _, releaseRoot := range []string{"", root} {
+		dir := t.TempDir()
+		cmd := exec.Command("sh", "-c", "set -eu\nCONF_DIR=$1\nSTATE_DIR=/var/lib/armada\nroot=$2\nlog_files=\n"+block, "sh", dir, releaseRoot)
+		cmd.Env = append(os.Environ(), "ARMADA_SERVER_URL=https://fleet.example.com", "ARMADA_ENROLLMENT_TOKEN=et_1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, "agent.json"))
+		var cfg map[string]any
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			t.Fatalf("agent.json with root %q isn't JSON: %v\n%s", releaseRoot, err, b)
+		}
+		if got, _ := cfg["release_root"].(string); got != releaseRoot || cfg["server_url"] != "https://fleet.example.com" {
+			t.Fatalf("agent.json: %s", b)
+		}
+	}
+}
+
+func TestPinsRejectUnsafeValues(t *testing.T) {
+	ok := Pins{ServerURL: "https://fleet.example.com", Version: "1.2.3+build.4", ReleaseRoot: "sha256:" + strings.Repeat("ab", 32),
+		SHA256: map[string]string{"linux_amd64": strings.Repeat("cd", 32)}}
+	if _, err := PinnedShell(ok); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PinnedPowerShell(ok); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(p *Pins){
+		"url with a quote":   func(p *Pins) { p.ServerURL = "https://fleet.example.com/'$(id)'" },
+		"url with a space":   func(p *Pins) { p.ServerURL = "https://fleet example.com" },
+		"version with quote": func(p *Pins) { p.Version = "1.0'" },
+		"version with $":     func(p *Pins) { p.Version = "1.0$(id)" },
+		"short root":         func(p *Pins) { p.ReleaseRoot = "sha256:abc" },
+		"bad digest":         func(p *Pins) { p.SHA256["linux_amd64"] = "nothex" },
+		"bad platform":       func(p *Pins) { p.SHA256 = map[string]string{"linux;id": strings.Repeat("cd", 32)} },
+		"no builds":          func(p *Pins) { p.SHA256 = nil },
+		"note with newline":  func(p *Pins) { p.Notes = []string{"a\nrm -rf /"} },
+	} {
+		p := ok
+		p.SHA256 = map[string]string{"linux_amd64": strings.Repeat("cd", 32)}
+		change(&p)
+		if _, err := PinnedShell(p); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		if _, err := PinnedPowerShell(p); err == nil {
+			t.Errorf("%s: accepted by PowerShell", name)
+		}
+	}
+}

@@ -19,6 +19,7 @@ package platformtest
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -368,13 +369,28 @@ func (e *env) install(bin, token string) func() {
 		}
 		return func() { cmd.Process.Kill(); cmd.Wait() }
 	}
+	// Pin the version and checksum, as an installer from armadactl does,
+	// so the installers' pinned path runs on each platform too.
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(b))
 	switch runtime.GOOS {
 	case "windows":
-		script := fmt.Sprintf("$env:ARMADA_SERVER_URL='%s'; $env:ARMADA_ENROLLMENT_TOKEN='%s'; irm %s/install.ps1 | iex", e.url, token, e.url)
-		t.Log(run(t, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script))
+		script := fmt.Sprintf("$env:ARMADA_SERVER_URL='%s'; $env:ARMADA_ENROLLMENT_TOKEN='%s'; $env:ARMADA_AGENT_VERSION='1.0.0'; $env:ARMADA_AGENT_SHA256='%s'; irm %s/install.ps1 | iex", e.url, token, sum, e.url)
+		out := run(t, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
+		t.Log(out)
+		if !strings.Contains(out, "against the pinned SHA-256") {
+			t.Fatal("install.ps1 didn't check the pinned checksum")
+		}
 	default:
-		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s sh", e.url, e.url, token)
-		t.Log(sudo(t, "sh", "-c", sh))
+		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s sh", e.url, e.url, token, sum)
+		out := sudo(t, "sh", "-c", sh)
+		t.Log(out)
+		if !strings.Contains(out, "against the pinned SHA-256") {
+			t.Fatal("install.sh didn't check the pinned checksum")
+		}
 	}
 	return func() {}
 }

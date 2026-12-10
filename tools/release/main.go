@@ -294,21 +294,30 @@ if [ "$1" = configure ]; then
 	chmod 0700 /etc/armada /var/lib/armada
 	conf=/etc/armada/agent.json
 	if [ ! -f "$conf" ] && [ -n "${ARMADA_SERVER_URL:-}" ] && [ -n "${ARMADA_ENROLLMENT_TOKEN:-}" ]; then
+		root=${ARMADA_RELEASE_ROOT:-}
+		hex=${root#sha256:}
 		case "$ARMADA_SERVER_URL$ARMADA_ENROLLMENT_TOKEN" in
 		*'"'* | *'\'*) echo "armada-agent: ARMADA_SERVER_URL or ARMADA_ENROLLMENT_TOKEN has quotes or backslashes; not writing $conf" >&2 ;;
 		*)
-			(umask 077 && cat >"$conf" <<JSON
+			if [ -n "$root" ] && { [ "$hex" = "$root" ] || [ ${#hex} -ne 64 ] || [ -n "$(printf %s "$hex" | tr -d 0-9a-f)" ]; }; then
+				echo "armada-agent: ARMADA_RELEASE_ROOT must look like sha256:<64 hex digits>; not writing $conf" >&2
+			else
+				root_line=
+				[ -z "$root" ] || root_line="
+  \"release_root\": \"$root\","
+				(umask 077 && cat >"$conf" <<JSON
 {
   "server_url": "${ARMADA_SERVER_URL%/}",
   "enrollment_token": "$ARMADA_ENROLLMENT_TOKEN",
-  "state_dir": "/var/lib/armada",
+  "state_dir": "/var/lib/armada",$root_line
   "auto_update": true,
   "allow_reboot": true,
   "allow_exec": false
 }
 JSON
-			)
-			echo "armada-agent: wrote $conf"
+				)
+				echo "armada-agent: wrote $conf"
+			fi
 			;;
 		esac
 	fi

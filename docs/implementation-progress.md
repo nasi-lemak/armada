@@ -5,9 +5,31 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-3, P2-4, P2-5, P2-6 and P2-11 done; next P2-2 installer trust.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; next P2-7 device identity.
 
 ## Log
+
+### 2026-12-10 — P2-2 installer trust (done)
+
+- **What changed:** `armadactl installer` writes install scripts that don't trust the server at
+  install time: the agent version and per-platform digests come from signed manifests verified
+  against the owner's pinned release root, the script text comes from `armadactl`, and the root is
+  pinned in the device's config. The stock `install.sh`/`install.ps1` take the same pins from the
+  environment, require HTTPS (except localhost or `ARMADA_ALLOW_HTTP=1`) and can download and
+  verify without installing. The agent download takes a `version`. The `.deb` writes
+  `release_root` too. Install scripts moved to `web/installer` so `armadactl` can embed them.
+- **Found on the way:** `${var:+...}` with double quotes inside a heredoc loses the quotes, so the
+  first version wrote invalid JSON; caught by running the config block for real. The stray
+  "Admin API." duplicate comment in the router was removed.
+- **Behaviour decisions:** the installer pins one version; a newer release doesn't break it (the
+  device installs the pinned version and updates itself through release trust). `--trust-server` is
+  allowed but labelled. A server URL can still be overridden on the device (it may use another
+  name); the pins can't.
+- **Limits (documented):** the stock one-liner still trusts the server; GitHub release artifacts
+  aren't signed; `install.ps1` can't run here, so its pinned path is covered by the Platforms
+  workflow on a Windows VM, not locally.
+- **Verified:** `go vet ./...`, `go test ./...`, the installer tests listed in the backlog entry with
+  mutations, the `.deb` postinst test.
 
 ### 2026-12-10 — P2-1 release trust (done)
 

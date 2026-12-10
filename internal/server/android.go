@@ -475,9 +475,15 @@ func (s *Server) newestRelease(r *http.Request, pkg, osName string) (*api.Releas
 	if channel == "" {
 		channel = "stable"
 	}
+	// A version picks that release whatever its channel (a pinned installer
+	// asks for the version its checksums are for).
+	version := r.URL.Query().Get("version")
 	var best *api.Release
 	for _, rel := range rels {
-		if rel.Channel != channel || !rollout.PlatformMatches(rel, dev) {
+		if !rollout.PlatformMatches(rel, dev) {
+			continue
+		}
+		if version != "" && rel.Version != version || version == "" && rel.Channel != channel {
 			continue
 		}
 		if best == nil || rollout.Compare(rel.Version, best.Version) > 0 {
