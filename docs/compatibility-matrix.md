@@ -21,8 +21,8 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 | Linux arm64 | ✅ | — | — | — | — | Same code as amd64; no ARM runner yet. |
 | Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
 | Linux 386, riscv64 | ✅ | — | — | — | — | |
-| macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64), before the supervisor | — | Intel not run in CI. The supervisor (P0-5) needs a new Platforms run. |
-| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths), before the supervisor | — | The supervisor runs inside the service and stops the agent by closing its input; needs a new Platforms run. |
+| macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64) | — | Intel not run in CI. Supervisor rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (Platforms runs 48632075220, 48632080920). |
+| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | The supervisor runs inside the service and stops the agent by closing its input. Rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (same runs). |
 | Windows arm64 | ✅ | — | — | — | — | |
 | FreeBSD | ✅ | — | — | — | — | Health subset only. |
 | Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests (5) | — | — | — | Lint passes; no emulator job; no physical device validation recorded. |

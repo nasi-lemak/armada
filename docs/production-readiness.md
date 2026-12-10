@@ -10,7 +10,7 @@ unattended fleet. Last updated 2026-12-10.
 |---|---|---|
 | Server, Linux, SQLite, single host | **Pilot-ready** | Well tested; backups and restore tested. Run nightly encrypted backups off-host, `-disable-admin-token`, second-person approval. |
 | Agent, Linux amd64 | **Pilot-ready** | VM-validated install/update. Self-updates run under a supervisor (P0-5) that rolls back a release that crashes, hangs or can't reach the server; verified with real binaries, including a deliberately crashing release and migration from a pre-supervisor agent. Still roll agent releases out through a canary stage. |
-| Agent, macOS / Windows | **Pilot-ready (VM only)** | Validated on hosted VMs, not physical machines. The supervisor (P0-5) is covered by unit tests on all platforms' portable code but has not yet had a Platforms run on macOS and Windows: run it before relying on it there. |
+| Agent, macOS / Windows | **Pilot-ready (VM only)** | Validated on hosted VMs, not physical machines. The supervisor (P0-5) rolled back a deliberately crashing release and took over from a pre-supervisor agent on the hosted macOS and Windows VMs; not yet on physical machines. |
 | Agent, Linux ARM (Raspberry Pi, gateways) | **Experimental** | Compiles; not yet run in CI or on hardware. |
 | Android agent | **Experimental** | Builds and unit tests pass; no recorded physical-device validation. |
 | BLE peripherals | **Experimental** | No physical peripheral validation. |

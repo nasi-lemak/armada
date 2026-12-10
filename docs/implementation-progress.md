@@ -5,8 +5,7 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-7 freezes and concurrency limits. Pending: a Platforms workflow run (macOS, Windows) for the
-P0-5 supervisor.
+P0-7 freezes and concurrency limits.
 
 ## Log
 
@@ -34,7 +33,12 @@ P0-5 supervisor.
   ~35 times a run), abort is final afterwards; late reports after `failed`/`rolled_back`/`succeeded`.
   Race detector clean.
 
-### 2026-12-10 — P0-5 crash-safe agent self-update (done on Linux)
+### 2026-12-10 — P0-5 crash-safe agent self-update (done)
+
+- **Platforms runs** on the branch at `8af5815`, all three hosted VMs (ubuntu, macos, windows)
+  green: run 48632075220 (fresh 1.0.0: crashing 1.0.2 "went back to 1.0.1") and run 48632080920
+  (`legacy_ref=bdeee37`, a pre-supervisor 1.0.0 replaced in place; crashing 1.0.2 "went back to
+  the installed agent"). Hosted VMs only; no physical hardware.
 
 - **Design:** the installed `armada-agent` is now a supervisor by default
   (`internal/agent/supervisor.go`, `cmd/armada-agent/main.go`): it runs the agent as a child from
