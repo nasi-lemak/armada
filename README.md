@@ -103,7 +103,8 @@ It has three parts, all in Go with no external services:
     Nagios-style command.
 - **Alerts** to any webhook (with a body template and signature, for PagerDuty, Teams, Opsgenie and
   similar), Slack or email. They cover devices going offline, unhealthy checks, failed updates and paused
-  rollouts.
+  rollouts. Notifications are kept in the database until delivered, retried with backoff, and can be
+  retried by hand if a channel was down for long ([delivery](docs/alerts.md#delivery)).
 - **BLE and other peripherals** ([details](docs/peripherals.md)): any agent can be a
   gateway that discovers nearby devices and rolls out their firmware. Drivers exist for MCUboot/Zephyr,
   Nordic DFU, or your own tool.
@@ -320,7 +321,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Android devices](docs/android.md) | Android devices you ship to customers: silent app updates, device-bound licenses, provisioning |
 | [Health monitoring](docs/health.md) | Built-in health checks and program monitors |
 | [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates, drift |
-| [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), acknowledging, maintenance, alerts for client accounts |
+| [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), delivery and retries, acknowledging, maintenance, alerts for client accounts |
 | [Device inventory](docs/inventory.md) | Serials, asset tags, locations, device groups, pre-registration, CSV import and export, QR labels |
 | [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |

@@ -25,7 +25,7 @@ device ──download (GET /api/v1/agent/artifacts/{id}, range + delta)──▶
 operator ──dashboard / armadactl (session or token)──▶ role + scope check ──▶ handlers
 engine tick (every -engine-interval) ──▶ scheduled starts, stale updates, rollout evaluation,
                                         alerts, retention, backups
-alerts ──▶ notification queue (in memory today) ──▶ webhook / Slack / email
+alerts ──▶ notification outbox (database) ──▶ per-channel workers ──▶ webhook / Slack / email
 events ──▶ activity log (hash chained) ──▶ event webhooks
 ```
 

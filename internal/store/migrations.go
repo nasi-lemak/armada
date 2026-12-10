@@ -207,6 +207,26 @@ ALTER TABLE actions ADD COLUMN acks INTEGER NOT NULL DEFAULT 0;
 UPDATE actions SET dispatched_at = updated_at, attempts = 1 WHERE status = 'sent';
 CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
 `},
+	{Version: 25, Name: "notification outbox", SQL: `
+CREATE TABLE IF NOT EXISTS notification_outbox (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel_id TEXT NOT NULL,
+	dedupe_key TEXT NOT NULL,
+	spec TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	next_attempt_at INTEGER NOT NULL DEFAULT 0,
+	give_up_at INTEGER NOT NULL DEFAULT 0,
+	delivered_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL,
+	last_error TEXT NOT NULL DEFAULT '',
+	history TEXT NOT NULL DEFAULT '[]'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS notification_outbox_dedupe ON notification_outbox(dedupe_key) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS notification_outbox_channel ON notification_outbox(channel_id, status, id);
+CREATE INDEX IF NOT EXISTS notification_outbox_status ON notification_outbox(status, updated_at);
+`},
 	// Append new migrations here.
 }
 

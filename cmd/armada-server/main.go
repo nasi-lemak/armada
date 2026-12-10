@@ -51,6 +51,15 @@ func envDur(key string, def time.Duration) time.Duration {
 	return def
 }
 
+func envInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
 func envBool(key string, def bool) bool {
 	switch strings.ToLower(os.Getenv(key)) {
 	case "1", "true", "yes", "on":
@@ -89,6 +98,9 @@ func run() error {
 	flag.DurationVar(&cfg.PushHold, "push-hold", envDur("ARMADA_PUSH_HOLD", cfg.PushHold), "how long agents' long-poll connections are held open, so actions reach them instantly (0 disables; keep below proxy idle timeouts)")
 	flag.DurationVar(&cfg.SessionTTL, "session-ttl", envDur("ARMADA_SESSION_TTL", cfg.SessionTTL), "sign users out of the dashboard after this long without activity")
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
+	flag.IntVar(&cfg.NotifyWorkers, "notify-workers", envInt("ARMADA_NOTIFY_WORKERS", cfg.NotifyWorkers), "alert notifications sent at once (one per channel at a time)")
+	flag.IntVar(&cfg.NotifyMaxAttempts, "notify-max-attempts", envInt("ARMADA_NOTIFY_MAX_ATTEMPTS", cfg.NotifyMaxAttempts), "give up on an alert notification after this many failed attempts")
+	flag.DurationVar(&cfg.NotifyMaxAge, "notify-max-age", envDur("ARMADA_NOTIFY_MAX_AGE", cfg.NotifyMaxAge), "give up on an alert notification not delivered within this long")
 	flag.DurationVar(&cfg.ActionTTL, "action-ttl", envDur("ARMADA_ACTION_TTL", cfg.ActionTTL), "expire remote actions not delivered to their device within this long")
 	flag.DurationVar(&cfg.ActionResultTimeout, "action-result-timeout", envDur("ARMADA_ACTION_RESULT_TIMEOUT", cfg.ActionResultTimeout), "mark remote actions unknown when a device received them this long ago and sent no result")
 	var stageDur time.Duration

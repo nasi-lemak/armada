@@ -856,10 +856,10 @@ type EnrollResponse struct {
 type HeartbeatRequest struct {
 	// Capabilities this agent supports (Cap* constants). Older agents send
 	// none and get the behaviour they were built for.
-	Capabilities []string `json:"capabilities,omitempty"`
+	Capabilities []string          `json:"capabilities,omitempty"`
 	Info         DeviceInfo        `json:"info"`
-	Metrics  Metrics           `json:"metrics"`
-	Packages map[string]string `json:"packages"`
+	Metrics      Metrics           `json:"metrics"`
+	Packages     map[string]string `json:"packages"`
 	// Busy is true while the agent is applying an update; the server will not offer another.
 	Busy bool `json:"busy"`
 	// Status is a short human-readable note, e.g. "update to myapp 1.2.0 deferred: outside maintenance window".
@@ -1282,6 +1282,39 @@ type AlertNotification struct {
 	StartedAt  time.Time  `json:"started_at"`
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
 	Count      int        `json:"count"`
+}
+
+// Notification delivery statuses: waiting to be sent (or retried), sent,
+// or given up on after too many attempts or too long.
+const (
+	DeliveryPending   = "pending"
+	DeliveryDelivered = "delivered"
+	DeliveryDead      = "dead"
+)
+
+// DeliveryAttempt is one try at sending a notification.
+type DeliveryAttempt struct {
+	At         time.Time `json:"at"`
+	DurationMS int64     `json:"duration_ms"`
+	Error      string    `json:"error,omitempty"` // empty: delivered
+	// Note marks an attempt that wasn't a send, such as a manual retry.
+	Note string `json:"note,omitempty"`
+}
+
+// NotificationDelivery is an alert notification in the delivery outbox.
+type NotificationDelivery struct {
+	ID            int64             `json:"id"`
+	ChannelID     string            `json:"channel_id"`
+	ChannelName   string            `json:"channel_name,omitempty"`
+	Status        string            `json:"status"`
+	Attempts      int               `json:"attempts"`
+	CreatedAt     time.Time         `json:"created_at"`
+	NextAttemptAt *time.Time        `json:"next_attempt_at,omitempty"` // pending only
+	DeliveredAt   *time.Time        `json:"delivered_at,omitempty"`
+	GiveUpAt      time.Time         `json:"give_up_at"` // dead-lettered if not delivered by then
+	LastError     string            `json:"last_error,omitempty"`
+	History       []DeliveryAttempt `json:"history"`
+	Notification  AlertNotification `json:"notification"`
 }
 
 // ---- history ----

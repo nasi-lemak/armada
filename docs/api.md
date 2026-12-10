@@ -104,6 +104,8 @@ armadactl webhooks list
 | `GET /api/v1/license/jwks` | Public keys for verifying licenses |
 | `GET/POST /api/v1/monitors`, `PUT/DELETE /api/v1/monitors/{id}` | Program health checks |
 | `GET/POST /api/v1/channels`, `PUT/DELETE /api/v1/channels/{id}`, `POST …/{id}/test` | Notification channels (`client_scope` for a client's) |
+| `GET /api/v1/notifications?status=pending\|delivered\|dead&channel=ID&limit=N`, `GET …/{id}` | The alert notification outbox, newest first, with each attempt (only channels you can see) |
+| `POST /api/v1/notifications/{id}/retry` | Send a given-up or retrying notification again now, with fresh attempts (operators of the channel; 409 if delivered or an identical one is waiting) |
 | `GET/POST /api/v1/alert-rules`, `PUT/DELETE /api/v1/alert-rules/{id}` | Alert rules (`client_scope` for a client's) |
 | `GET /api/v1/alerts[?status=firing]` | Firing and recent alerts |
 | `GET /api/v1/certificates` (`?expiring_within=30&renewal=csr_ready&label=`) | Managed certificates on devices, with renewals |

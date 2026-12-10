@@ -23,44 +23,6 @@ import (
 	"github.com/nasi-lemak/armada/internal/api"
 )
 
-// notifyJob is one notification for one channel.
-type notifyJob struct {
-	ch *api.NotificationChannel
-	n  api.AlertNotification
-}
-
-// notifyLoop delivers notifications in the background with retries, so a
-// slow or broken endpoint never blocks the API or the rollout engine.
-func (s *Server) notifyLoop() {
-	for j := range s.notifyQueue {
-		var err error
-		for attempt := 0; attempt < 3; attempt++ {
-			if attempt > 0 {
-				time.Sleep(time.Duration(attempt*attempt) * 2 * time.Second)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			err = s.sendNotification(ctx, j.ch, j.n)
-			cancel()
-			if err == nil {
-				break
-			}
-		}
-		if err != nil {
-			s.log.Warn("alert notification failed", "channel", j.ch.Name, "alert", j.n.AlertID, "err", err)
-			s.logEvent(context.Background(), "alert.delivery_failed", j.n.DeviceID, j.n.DeploymentID,
-				fmt.Sprintf("could not notify %s about %q: %v", j.ch.Name, j.n.Rule, err))
-		}
-	}
-}
-
-func (s *Server) enqueueNotification(ch *api.NotificationChannel, n api.AlertNotification) {
-	select {
-	case s.notifyQueue <- notifyJob{ch, n}:
-	default:
-		s.log.Error("notification queue full; dropping", "channel", ch.Name, "alert", n.AlertID)
-	}
-}
-
 func (s *Server) sendNotification(ctx context.Context, ch *api.NotificationChannel, n api.AlertNotification) (err error) {
 	client := !scopeEmpty(ch.ClientScope)
 	if client {
@@ -139,6 +101,11 @@ func (s *Server) sendWebhook(ctx context.Context, c *api.WebhookConfig, n api.Al
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "armada-server")
+	if id, ok := deliveryID(ctx); ok {
+		// The same for every attempt at one notification, so the receiver
+		// can drop repeats.
+		req.Header.Set("X-Armada-Delivery", strconv.FormatInt(id, 10))
+	}
 	for k, v := range c.Headers {
 		req.Header.Set(k, v)
 	}

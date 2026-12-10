@@ -50,6 +50,16 @@ type Config struct {
 	// ActionResultTimeout: an action received (or, for agents that don't
 	// acknowledge, sent) this long ago without a result is marked unknown.
 	ActionResultTimeout time.Duration
+	// NotifyWorkers caps alert notifications being sent at once (one per
+	// channel at a time).
+	NotifyWorkers int
+	// NotifyMaxAttempts and NotifyMaxAge: a notification not delivered
+	// after this many attempts or this long is dead-lettered.
+	NotifyMaxAttempts int
+	NotifyMaxAge      time.Duration
+	// NotifyRetryBase and NotifyRetryMax shape the backoff between attempts.
+	NotifyRetryBase time.Duration
+	NotifyRetryMax  time.Duration
 	// EngineInterval is how often rollouts are evaluated.
 	EngineInterval time.Duration
 	// MaxArtifactBytes caps release uploads.
@@ -174,6 +184,11 @@ func DefaultConfig() Config {
 		ActionTTL:              7 * 24 * time.Hour,
 		ActionLease:            2 * time.Minute,
 		ActionResultTimeout:    6 * time.Hour,
+		NotifyWorkers:          8,
+		NotifyMaxAttempts:      20,
+		NotifyMaxAge:           24 * time.Hour,
+		NotifyRetryBase:        10 * time.Second,
+		NotifyRetryMax:         30 * time.Minute,
 		EngineInterval:         10 * time.Second,
 		MaxArtifactBytes:       2 << 30,
 		EventRetention:         30 * 24 * time.Hour,
@@ -225,7 +240,7 @@ type Server struct {
 
 	history      historyState
 	logins       loginLimiter
-	notifyQueue  chan notifyJob
+	outbox       outboxState
 	notifyClient *http.Client
 	// clientNotifyClient sends client-configured webhooks: public HTTPS
 	// addresses only, checked at connect time.
@@ -368,10 +383,25 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s.history.last = map[string]time.Time{}
-	s.notifyQueue = make(chan notifyJob, 1000)
 	s.notifyClient = &http.Client{Timeout: 15 * time.Second}
 	s.clientNotifyClient = s.newClientNotifyClient()
-	go s.notifyLoop()
+	def := DefaultConfig()
+	if s.cfg.NotifyWorkers < 1 {
+		s.cfg.NotifyWorkers = def.NotifyWorkers
+	}
+	if s.cfg.NotifyMaxAttempts < 1 {
+		s.cfg.NotifyMaxAttempts = def.NotifyMaxAttempts
+	}
+	if s.cfg.NotifyMaxAge <= 0 {
+		s.cfg.NotifyMaxAge = def.NotifyMaxAge
+	}
+	if s.cfg.NotifyRetryBase <= 0 {
+		s.cfg.NotifyRetryBase = def.NotifyRetryBase
+	}
+	if s.cfg.NotifyRetryMax < s.cfg.NotifyRetryBase {
+		s.cfg.NotifyRetryMax = max(def.NotifyRetryMax, s.cfg.NotifyRetryBase)
+	}
+	s.startOutbox()
 	s.startEventHooks()
 	return s, nil
 }
@@ -383,7 +413,7 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.push.close()
 		s.bg.Wait()
-		close(s.notifyQueue)
+		s.stopOutbox()
 		close(s.hooks.done)
 		err = s.store.Close()
 	})
@@ -652,6 +682,9 @@ func (s *Server) Handler() http.Handler {
 	operator(scopedOK, "PUT /api/v1/channels/{id}", s.handleSaveChannel)
 	operator(scopedOK, "DELETE /api/v1/channels/{id}", s.handleDeleteChannel)
 	operator(scopedOK, "POST /api/v1/channels/{id}/test", s.handleTestChannel)
+	viewer(scopedOK, "GET /api/v1/notifications", s.handleListDeliveries)
+	viewer(scopedOK, "GET /api/v1/notifications/{id}", s.handleGetDelivery)
+	operator(scopedOK, "POST /api/v1/notifications/{id}/retry", s.handleRetryDelivery)
 	operator(scopedOK, "POST /api/v1/alert-rules", s.handleSaveAlertRule)
 	operator(scopedOK, "PUT /api/v1/alert-rules/{id}", s.handleSaveAlertRule)
 	operator(scopedOK, "DELETE /api/v1/alert-rules/{id}", s.handleDeleteAlertRule)
@@ -789,6 +822,9 @@ func (s *Server) Run(ctx context.Context) {
 			}
 			if err := s.store.PruneEvents(ctx, s.now().Add(-s.cfg.EventRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune events failed", "err", err)
+			}
+			if err := s.store.PruneNotificationOutbox(ctx, time.Now().Add(-outboxDeliveredRetention), time.Now().Add(-outboxDeadRetention)); err != nil && ctx.Err() == nil {
+				s.log.Error("prune notification outbox failed", "err", err)
 			}
 			s.eventChainTick(ctx) // daily, and on start
 			s.keyAgeTick(ctx)

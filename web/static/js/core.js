@@ -213,6 +213,7 @@ const STATUS_TONE = {
   queued: '', sent: 'info', rejected: 'warn', expired: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', 'attested (unlocked)': 'warn',
   maintenance: 'info', drifted: 'warn', acked: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
   spare: '', repair: 'warn', retired: '', skipped: '', applied: 'ok',
+  delivered: 'ok', dead: 'bad', retrying: 'warn',
   requested: 'info', csr_ready: 'warn', installing: 'info', installed: 'ok', cancelled: '',
 };
 const LIFECYCLE_TEXT = { active: 'in service', spare: 'spare', repair: 'in repair', retired: 'retired' };

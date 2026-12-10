@@ -91,9 +91,18 @@ func TestSetupCheck(t *testing.T) {
 	s.logEvent(t.Context(), "alert.delivery_failed", "", "", `could not notify ops about "offline": 502 Bad Gateway`)
 	got = check()
 	expect(got["alert-rules"], api.SetupOK, "")
-	expect(got["channels"], api.SetupWarn, `1 alert notification failed in the last day; the latest: could not notify ops about "offline": 502`)
+	expect(got["channels"], api.SetupWarn, `1 alert notification given up on in the last day; the latest: could not notify ops about "offline": 502`)
 	clock = clock.Add(25 * time.Hour)
 	expect(check()["channels"], api.SetupOK, "")
+	// A notification stuck in the outbox for a while: a channel is failing.
+	s.outbox.mu.Lock()
+	s.outbox.busy[ch.ID] = true // keep the outbox from sending it
+	s.outbox.mu.Unlock()
+	queued := time.Now().Add(-20 * time.Minute)
+	if _, _, err := s.store.QueueNotification(t.Context(), ch.ID, "k", api.AlertNotification{Rule: "offline"}, queued, queued.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	expect(check()["channels"], api.SetupWarn, "1 alert notification waiting to be sent; the oldest for 20m0s")
 
 	// Agents: one behind the server's version; silent for over a week.
 	var tok api.EnrollmentToken

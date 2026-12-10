@@ -165,6 +165,12 @@ async function visit(page, who, hash, expectHeading) {
       admin.once('dialog', d => d.accept('looking into it'));
       await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
       await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(e => fail('acknowledgement not shown' + why(e)));
+      // The alert's notification can't reach hooks.example.invalid: it is
+      // retried, shown under Notification delivery, and can be retried now.
+      await admin.waitForSelector('#view tr:has-text("smoke"):has-text("retrying")', { timeout: 30000 })
+        .catch(e => fail('failed notification not shown as retrying' + why(e)));
+      await admin.click('#view tr:has-text("smoke") button:has-text("Retry now")').catch(e => fail('no Retry now button: ' + e.message));
+      await admin.waitForSelector(':text("Sending again")', { timeout: 5000 }).catch(e => fail('retry not confirmed' + why(e)));
     }
   }
 

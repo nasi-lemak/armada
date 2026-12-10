@@ -68,6 +68,10 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	outbox, err := s.store.NotificationOutboxStats(ctx)
+	if err != nil {
+		return nil, err
+	}
 	certSt := s.serverCertStatus(ctx)
 	checks := []api.SetupCheck{
 		s.checkAdminToken(users),
@@ -75,7 +79,7 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		s.checkTLS(certSt),
 		s.checkBackups(ctx),
 		checkAlertRules(rules, channels, certSt != nil),
-		checkChannels(channels, failures),
+		checkChannels(channels, failures, outbox, time.Now()),
 		s.checkActivityLog(),
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
@@ -272,7 +276,11 @@ func checkAlertRules(rules []*api.AlertRule, channels []*api.NotificationChannel
 		"Add a rule for each, covering all devices and sending to a channel (Monitoring → Alert rules).", "#/monitoring")
 }
 
-func checkChannels(channels []*api.NotificationChannel, failures []*api.Event) api.SetupCheck {
+// notifyBacklogWarn: notifications waiting longer than this mean a channel
+// is failing (they are being retried).
+const notifyBacklogWarn = 15 * time.Minute
+
+func checkChannels(channels []*api.NotificationChannel, failures []*api.Event, outbox store.OutboxStats, now time.Time) api.SetupCheck {
 	const id, title = "channels", "Notification channels"
 	fleet := 0
 	for _, c := range channels {
@@ -286,8 +294,14 @@ func checkChannels(channels []*api.NotificationChannel, failures []*api.Event) a
 	}
 	if len(failures) > 0 {
 		return setupCheck(id, title, api.SetupWarn,
-			fmt.Sprintf("%s failed in the last day; the latest: %s", plural(len(failures), "alert notification"), failures[0].Message),
-			"Fix the channel's settings and send it a test (Monitoring → Channels).", "#/activity?type=alert.delivery_failed")
+			fmt.Sprintf("%s given up on in the last day; the latest: %s", plural(len(failures), "alert notification"), failures[0].Message),
+			"Fix the channel's settings, send it a test, then retry the notifications (Monitoring → Notification delivery).", "#/monitoring")
+	}
+	if !outbox.OldestPending.IsZero() && now.Sub(outbox.OldestPending) > notifyBacklogWarn {
+		return setupCheck(id, title, api.SetupWarn,
+			fmt.Sprintf("%s waiting to be sent; the oldest for %s, so a channel is failing and being retried.",
+				plural(outbox.Pending, "alert notification"), now.Sub(outbox.OldestPending).Round(time.Minute)),
+			"See which channel and why under Monitoring → Notification delivery, and fix its settings.", "#/monitoring")
 	}
 	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%s; no failed deliveries in the last day.", plural(fleet, "channel")), "", "")
 }

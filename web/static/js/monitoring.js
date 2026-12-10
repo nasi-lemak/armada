@@ -29,6 +29,7 @@ async function viewMonitoring(root) {
   const describeHealFix = f => f.type === 'command' ? 'run ' + (f.command || []).join(' ') : 'restart ' + f.service;
   const rulesBox = h('div', { class: 'card flush' });
   const channelsBox = h('div', { class: 'card flush' });
+  const deliveryBox = h('div', { class: 'card' });
   let channels = [];
 
   // --- monitor form ---
@@ -304,7 +305,7 @@ async function viewMonitoring(root) {
     h('div', { class: 'form-grid' }, cFor.label, h('label', {}, 'Name', cName), h('label', {}, 'Type', cType)),
     webhookFields, slackFields, emailFields, rotationFields, quietFields,
     h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add channel')))),
-    channelsBox);
+    channelsBox, deliveryBox);
   syncType(); syncCond(); syncKind();
   // A rule can only notify channels of the same client (or vendor channels
   // for vendor rules): offer just those.
@@ -320,13 +321,14 @@ async function viewMonitoring(root) {
   rFor.input.addEventListener(isAdmin ? 'input' : 'change', syncRuleChannels);
 
   async function refresh() {
-    const [alerts, monitors, rules, chs, maint, heals] = await Promise.all([
+    const [alerts, monitors, rules, chs, maint, heals, sends] = await Promise.all([
       api('GET', '/api/v1/alerts'),
       fleetWide() ? api('GET', '/api/v1/monitors') : [],
       api('GET', '/api/v1/alert-rules'),
       api('GET', '/api/v1/channels'),
       api('GET', '/api/v1/maintenance'),
-      fleetWide() ? api('GET', '/api/v1/self-healing') : []]);
+      fleetWide() ? api('GET', '/api/v1/self-healing') : [],
+      api('GET', '/api/v1/notifications?limit=200')]);
     channels = chs;
     const chName = Object.fromEntries(chs.map(c => [c.id, c.name]));
     const firing = alerts.filter(a => a.status === 'firing');
@@ -455,6 +457,32 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small', onclick: () => guard(() => api('POST', `/api/v1/channels/${c.id}/test`), 'Test notification sent') }, 'Send test'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/channels/' + c.id, `Delete channel ${c.name}?`) }, 'Delete'))))),
       'No channels yet.'));
+    renderDeliveries(sends, chs);
+  }
+  // Notification delivery: what's waiting, retrying or was given up on.
+  function renderDeliveries(sends, chs) {
+    const editable = Object.fromEntries(chs.map(c => [c.id, canEditScope(c.client_scope)]));
+    const trouble = sends.filter(d => d.status === 'dead' || (d.status === 'pending' && d.attempts > 0));
+    const waiting = sends.filter(d => d.status === 'pending' && d.attempts === 0).length;
+    const delivered = sends.filter(d => d.status === 'delivered').length;
+    const state = d => d.status === 'dead' ? badge('dead')
+      : d.status === 'pending' ? h('span', {}, badge('retrying'), h('div', { class: 'muted' }, `${d.attempts} failed, next ${d.next_attempt_at ? fmtTime(d.next_attempt_at) : 'soon'}`))
+      : badge(d.status);
+    const retry = d => async () => {
+      if (await guard(() => api('POST', `/api/v1/notifications/${d.id}/retry`), 'Sending again')) refresh();
+    };
+    replace(deliveryBox, h('h2', {}, 'Notification delivery'),
+      h('p', { class: 'muted' }, `${delivered} delivered recently, ${waiting} waiting, ${trouble.length} with problems. ` +
+        'Failed sends are retried with growing delays until they succeed or are given up on (by default after 20 attempts or a day); given-up ones are kept here for 30 days.'),
+      table(['Channel', 'Notification', 'State', 'Queued', 'Last error', ''],
+        trouble.map(d => h('tr', {},
+          h('td', {}, d.channel_name || h('span', { class: 'muted' }, 'deleted channel')),
+          h('td', {}, `${d.notification.status} — ${d.notification.rule}`, d.notification.device_name ? h('div', { class: 'muted' }, d.notification.device_name) : null),
+          h('td', {}, state(d)),
+          h('td', {}, ago(d.created_at)),
+          h('td', { class: 'mono' }, d.last_error || ''),
+          h('td', {}, editable[d.channel_id] ? h('button', { class: 'btn small', onclick: retry(d) }, d.status === 'dead' ? 'Retry' : 'Retry now') : null))),
+        'No delivery problems.'));
   }
   await guard(refresh);
   return async () => { if (!root.contains(document.activeElement) || document.activeElement === document.body) await refresh(); };

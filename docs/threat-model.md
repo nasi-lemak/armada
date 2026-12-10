@@ -50,7 +50,7 @@ Status: ✅ mitigated · ◐ partially · ✗ open.
 | T8 | XSS steals dashboard session | Strict CSP, all device text rendered as text | ◐ | Session in `localStorage` is readable by any script that does run. **P2-3** (HttpOnly cookies + CSRF). |
 | T9 | CSRF | Bearer header auth (no ambient cookies) | ✅ | Must be re-addressed when moving to cookies (P2-3). |
 | T10 | SSRF via client webhooks | Client channels: public HTTPS only, checked at connect time (DNS rebinding safe) | ◐ | Staff-configured webhooks may target internal hosts by design; document. |
-| T11 | Lost alerts during outages | 3 in-process retries | ✗ | In-memory queue: dropped when full, lost on restart, head-of-line blocking. **P0-4**. |
+| T11 | Lost alerts during outages | Durable outbox in the database; per-channel workers; backoff up to 24h; dead letters kept 30 days with manual retry; backlog metric and setup-check warning | ✅ | P0-4. Event webhooks still use an in-memory queue (P2-11). |
 | T12 | Stale/replayed remote actions | Actions bound to device; results bound to device id; expiry; agent journal refuses a repeated action ID | ✅ | P0-3. Android agent still once-only (no journal). |
 | T13 | Tampering with the activity log | Hash chain, daily verification, event webhooks for external copy | ◐ | A local chain detects edits but not truncation/rewrite by someone with DB access; no signed external checkpoints. **P2-8**. Do not call it tamper-proof. |
 | T14 | Stolen backup | age encryption to a configured recipient | ◐ | Encryption is optional; backups include `signing.key`. **P3**: refuse unencrypted off-host backups in production profile. |

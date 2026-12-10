@@ -5,9 +5,39 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-4 notification outbox, then P0-5 agent supervisor.
+P0-5 agent supervisor (crash-safe self-update), then P0-6 deployment state machine.
 
 ## Log
+
+### 2026-12-10 — P0-4 durable notification outbox (done)
+
+- **Store:** migration 25 `notification_outbox` (frozen fingerprint `8c11e96e801b`), partial
+  unique index on `dedupe_key WHERE status='pending'`. `internal/store/outbox.go`:
+  `QueueNotification`, `DueNotifications` (each channel's oldest pending row, if due),
+  `RecordDeliveryAttempt`, `RetryNotification`, `ListNotificationDeliveries`,
+  `NotificationOutboxStats`, `PruneNotificationOutbox`.
+- **Server:** `internal/server/outbox.go` replaces `notifyLoop`/`enqueueNotification`. A
+  dispatcher wakes on enqueue or every second, starts one goroutine per idle channel with work due
+  (capped by `NotifyWorkers`), records each attempt, backs off with jitter, dead-letters past
+  `NotifyMaxAttempts`/`NotifyMaxAge`. `Close` cancels sends in flight; those aren't recorded as
+  attempts and are sent after the restart. Outbox timing uses wall-clock time, not `s.now`, so
+  tests that move the engine clock don't stall delivery (and there's no data race on `s.now`).
+- **Surfaces:** API (`/api/v1/notifications…`), CLI (`armadactl notifications`), dashboard
+  (Monitoring → Notification delivery, Retry / Retry now), setup check (given-up notifications in
+  the last day; backlog over 15 min), metrics, prune in the hourly retention pass.
+- **Behaviour change:** `alert.delivery_failed` is now logged when a notification is given up on
+  (after up to 24h of retries), not after three quick failures. The setup check's wording changed
+  accordingly (`setupcheck_test.go` updated; it now also tests the backlog warning).
+- **Tests:** `internal/store/outbox_test.go` (ordering, dedupe, backoff head-of-line, dead letter,
+  retry, conflicts, stats, prune); `internal/server/outbox_test.go`: restart mid-send redelivers
+  once with the same delivery id path, a hanging channel doesn't delay another, dead-letter after 3
+  attempts with backoff gaps and a constant `X-Armada-Delivery`, access (viewer can't see or retry
+  vendor channel notifications), manual retry, order (resolved never overtakes firing) and dedupe,
+  alert engine → outbox. Race detector clean on alert/channel/outbox tests. Dashboard smoke test
+  now waits for the failing smoke channel's notification to show as retrying and clicks Retry now.
+- **Found on the way:** `api.HeartbeatRequest` wasn't gofmt-formatted after P0-3; fixed.
+- **Limits:** single server process only (no lease across servers; see scaling.md). Event
+  webhooks keep their own in-memory queue (P2). Scheduled report emails are sent directly.
 
 ### 2026-12-10 — P0-3 durable remote actions (done)
 

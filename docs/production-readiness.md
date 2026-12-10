@@ -16,7 +16,7 @@ unattended fleet. Last updated 2026-12-10.
 | BLE peripherals | **Experimental** | No physical peripheral validation. |
 | Staged rollouts | **Pilot-ready** | Stages advance only on evidence (P0-1): verified successes, nothing unresolved, failure/rollback/offline limits. Set `observe_seconds` (e.g. 600) so a success must survive a while. Still missing: fleet-wide freeze and concurrency limits (P0-7), explicit state machine (P0-6). |
 | Remote actions | **Pilot-ready** | Leases, acknowledgements, expiry and an agent journal (P0-3): a lost response is redelivered and runs once; outcomes that can't be known are reported `unknown`. The Android agent doesn't acknowledge yet (once-only delivery, as before). |
-| Alert delivery | **Not production-ready** | P0-4: notifications are lost on restart and can be delayed by a broken channel. Use a second alerting path (Prometheus `/metrics`) for critical paging. |
+| Alert delivery | **Pilot-ready** | Durable outbox (P0-4): survives restarts, per-channel ordering without head-of-line blocking across channels, backoff, dead letters with manual retry, metrics and a setup-check warning. At least once: receivers should drop repeats by `X-Armada-Delivery`. Still keep a second path (Prometheus on `/metrics`) for paging about the server itself. |
 | Multi-customer isolation | **Pilot-ready** | Enforced server-side per request; label-based (P2-6). Restrict who may edit `client` labels. |
 | Release signing | **Pilot-ready** | Single online key (P2-1). Protect the server host and its backups like a signing system. |
 | PostgreSQL / HA | **Not available** | Backlog P6. |
@@ -29,7 +29,7 @@ unattended fleet. Last updated 2026-12-10.
 3. `-rollout-approval second-person` (default).
 4. Automatic backups to a second location with an age recipient; rehearse a restore
    (`docs/operations.md`).
-5. Scrape `/metrics`; alert on engine tick failures, notification queue length and backup age.
+5. Scrape `/metrics`; alert on engine tick failures, notification backlog (`armada_notification_oldest_pending_seconds`), dead letters and backup age.
 6. Agents: `allow_exec` only where needed; keep `allow_logs` defaults; per-device maintenance
    windows.
 7. Run the **Setup check** page (`#/setup`) or `armadactl doctor` and clear every failure.

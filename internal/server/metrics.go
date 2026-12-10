@@ -243,7 +243,19 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	e.gauge("armada_push_connections", "Agents holding a long-poll connection open, so actions reach them at once.", float64(s.push.connections()))
 
 	// Queues.
-	e.gauge("armada_notification_queue_length", "Alert notifications waiting to be sent.", float64(len(s.notifyQueue)))
+	if st, err := s.store.NotificationOutboxStats(ctx); err == nil {
+		e.gauge("armada_notification_queue_length", "Alert notifications waiting to be sent (or retried).", float64(st.Pending))
+		oldest := 0.0
+		if !st.OldestPending.IsZero() {
+			oldest = time.Since(st.OldestPending).Seconds()
+		}
+		e.gauge("armada_notification_oldest_pending_seconds", "Age of the oldest alert notification not yet delivered.", oldest)
+		e.gauge("armada_notification_dead_letters", "Alert notifications given up on, kept for 30 days for retry.", float64(st.Dead))
+	}
+	e.family("armada_notification_attempts_total", "counter", "Alert notification send attempts since the server started, by result.")
+	e.sample("armada_notification_attempts_total", float64(s.outbox.delivered.Load()), "result", "delivered")
+	e.sample("armada_notification_attempts_total", float64(s.outbox.retried.Load()), "result", "retry")
+	e.sample("armada_notification_attempts_total", float64(s.outbox.dead.Load()), "result", "dead")
 	e.gauge("armada_webhook_queue_length", "Event webhook deliveries waiting to be sent.", float64(len(s.hooks.queue)))
 
 	// Engine.

@@ -214,6 +214,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"22 device groups 4ee1448c5805",
 		"23 config profile history 5731bf171346",
 		"24 durable action delivery 37cee73df06f",
+		"25 notification outbox 8c11e96e801b",
 	}
 	var got []string
 	for i, m := range migrations {

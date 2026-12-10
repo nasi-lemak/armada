@@ -153,7 +153,7 @@ func (s *Server) deliver(ctx context.Context, ch *api.NotificationChannel, n api
 		s.deliver(ctx, m, n, now)
 		return
 	}
-	s.enqueueNotification(ch, n)
+	s.queueNotification(ctx, ch, n)
 }
 
 // flushHeld delivers held notifications of channels whose quiet hours have

@@ -17,7 +17,7 @@ page or with the CLI.
 | `config` | a device's configuration has failed to apply, or was [changed on the device](configuration.md#drift), for at least `for_minutes` (default 10). Drift the server puts straight back doesn't fire; drift on a report-only profile, or that keeps coming back, does. Not for client rules. | it is applied again |
 
 Alerts notify when they fire and when their severity escalates. They can repeat every N minutes, and
-notify again when they resolve. Delivery is retried, and failures show up in the activity log.
+notify again when they resolve. Delivery is durable and retried; see [Delivery](#delivery).
 
 **Channels:**
 - **Webhook:** any URL, with custom headers. Set a secret and every request carries
@@ -48,6 +48,38 @@ armadactl rules create --name "Storage failing" --condition health --min-severit
 
 Set `-public-url` on the server so notifications link to the device page. Secrets aren't returned by
 the API.
+
+## Delivery
+
+Every notification is written to the database (the *outbox*) before anything is sent, so a
+restart, crash or full queue doesn't lose it. From there:
+
+- **Each channel gets its notifications in order**, one at a time, so "resolved" never arrives
+  before "firing". **Channels don't wait for each other:** a slow mail server holds up only its
+  own channel. Up to `-notify-workers` (default 8) channels send at once.
+- **Failed sends are retried** with exponential backoff (10 seconds, doubling, at most 30 minutes
+  apart, with ±20% jitter). Each attempt is kept with its time, duration and error.
+- **Given up on** after `-notify-max-attempts` (default 20) attempts or `-notify-max-age` (default
+  24h), whichever comes first. That is recorded in the activity log as `alert.delivery_failed`,
+  and the setup check warns. Given-up notifications are kept 30 days, delivered ones 7.
+- **Retry by hand** from **Monitoring → Notification delivery**, or
+  `armadactl notifications retry <id>`, once the channel is fixed. Someone who may edit the
+  channel can retry it; the retry is logged as `alert.delivery_retry`.
+- **The same notification isn't queued twice** while an identical one is still waiting.
+- **At least once:** a send cut short by a crash is repeated after the restart. Webhooks carry
+  `X-Armada-Delivery: <id>`, the same on every attempt at one notification, so a receiver can drop
+  repeats (PagerDuty does that by itself with `dedup_key`).
+
+```bash
+armadactl notifications list --status dead      # given up on
+armadactl notifications show 42                 # one notification and every attempt
+armadactl notifications retry 42
+```
+
+`armada_notification_queue_length`, `armada_notification_oldest_pending_seconds`,
+`armada_notification_dead_letters` and `armada_notification_attempts_total{result}` on `/metrics`
+show how delivery is doing. Test notifications (**Send test**) are sent straight away, not queued,
+so you see the error at once.
 
 ## Acknowledging alerts
 

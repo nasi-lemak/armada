@@ -84,7 +84,9 @@ scrape_configs:
 | `armada_http_requests_total{method,route,code}` | Requests, by route pattern (`/api/v1/devices/{id}`, never an ID) |
 | `armada_http_request_duration_seconds{method,route}` | Response time histogram (agent long polls left out) |
 | `armada_engine_tick_duration_seconds`, `armada_engine_last_tick_time_seconds`, `armada_engine_tick_errors_total` | The rollout and alert engine |
-| `armada_notification_queue_length`, `armada_webhook_queue_length` | Alert notifications and event webhooks waiting to be sent |
+| `armada_notification_queue_length`, `armada_notification_oldest_pending_seconds` | Alert notifications waiting to be sent or retried, and how long the oldest has waited |
+| `armada_notification_dead_letters`, `armada_notification_attempts_total{result}` | Alert notifications given up on (kept 30 days), and send attempts by result (`delivered`, `retry`, `dead`) |
+| `armada_webhook_queue_length` | Event webhook deliveries waiting to be sent |
 | `armada_database_size_bytes` | The database with its write-ahead log |
 | `armada_backup_enabled`, `armada_backup_last_success_time_seconds`, `armada_backup_last_failed` | Automatic backups |
 | `armada_tls_cert_expiry_time_seconds` | The `-tls-cert` certificate's expiry |
@@ -104,6 +106,8 @@ groups:
         expr: time() - armada_engine_last_tick_time_seconds > 600
       - alert: ArmadaBackupOverdue
         expr: armada_backup_enabled == 1 and (armada_backup_last_failed == 1 or time() - armada_backup_last_success_time_seconds > 2 * 86400)
+      - alert: ArmadaNotificationsStuck # a channel keeps failing: alerts aren't reaching people
+        expr: armada_notification_oldest_pending_seconds > 900
       - alert: ArmadaCheckinsStopped # devices exist but none are checking in
         expr: sum(armada_devices{lifecycle="active"}) > 0 and rate(armada_heartbeats_total[15m]) == 0
         for: 15m

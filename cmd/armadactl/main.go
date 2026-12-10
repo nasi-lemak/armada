@@ -116,6 +116,10 @@ Monitoring and alerts:
                   [--client K=V]...          a client's channel (client operators: their own client)
   channels test <id>
   channels delete <id>
+  notifications list [--status pending|delivered|dead] [--channel ID] [--limit 50]
+                                             alert notifications: queued, retrying, delivered or given up on
+  notifications show <id>                    one notification and its delivery attempts
+  notifications retry <id>                   send a given-up (or retrying) notification again now
   rules list
   rules create --name N --condition health|device_offline|update_failed|deployment_paused|config|...
                --channel ID [--channel ID]... [--min-severity warning|critical] [--kind storage]...
@@ -313,6 +317,8 @@ func (c *cli) run(args []string) error {
 		return c.channels(verb, rest)
 	case "rules", "rule":
 		return c.rules(verb, rest)
+	case "notifications", "notification", "deliveries":
+		return c.notifications(verb, rest)
 	case "alerts", "alert":
 		if verb == "ack" || verb == "unack" {
 			return c.ackAlert(verb, rest)

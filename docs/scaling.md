@@ -39,4 +39,5 @@ database on every request. Long-polls should go to a load balancer with an idle 
    test suite against both.
 2. Put artifact storage behind an interface (local directory or S3).
 3. Add leader election for the engine, and `LISTEN/NOTIFY` for wake-ups.
-4. Move throttling and the notification queue into the database.
+4. Move throttling into the database. (The alert notification outbox already is; with several
+   servers, a send would also need a lease so only one claims it.)
