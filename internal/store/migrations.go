@@ -264,6 +264,10 @@ ALTER TABLE sessions ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0;
 	{Version: 30, Name: "device customer transfer", SQL: `
 ALTER TABLE devices ADD COLUMN customer_since INTEGER NOT NULL DEFAULT 0;
 `},
+	{Version: 31, Name: "release manifests", SQL: `
+ALTER TABLE releases ADD COLUMN manifest TEXT NOT NULL DEFAULT '';
+ALTER TABLE releases ADD COLUMN security_version INTEGER NOT NULL DEFAULT 0;
+`},
 	// Append new migrations here.
 }
 

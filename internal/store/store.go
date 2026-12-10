@@ -803,29 +803,44 @@ func boolInt(b bool) int {
 
 // ---- releases ----
 
-const releaseCols = `id, package, version, channel, os, arch, sha256, size, signature, notes, created_at, version_code`
+const releaseCols = `id, package, version, channel, os, arch, sha256, size, signature, notes, created_at, version_code, manifest, security_version`
 
 func scanRelease(sc scanner) (*api.Release, error) {
 	var r api.Release
 	var created int64
-	if err := sc.Scan(&r.ID, &r.Package, &r.Version, &r.Channel, &r.OS, &r.Arch, &r.SHA256, &r.Size, &r.Signature, &r.Notes, &created, &r.VersionCode); err != nil {
+	var manifest string
+	if err := sc.Scan(&r.ID, &r.Package, &r.Version, &r.Channel, &r.OS, &r.Arch, &r.SHA256, &r.Size, &r.Signature, &r.Notes, &created, &r.VersionCode, &manifest, &r.SecurityVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
 	r.CreatedAt = fromTS(created)
+	if manifest != "" {
+		r.Manifest = json.RawMessage(manifest)
+	}
 	return &r, nil
 }
 
 // CreateRelease stores release metadata.
 func (s *Store) CreateRelease(ctx context.Context, r *api.Release) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO releases (`+releaseCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.Package, r.Version, r.Channel, r.OS, r.Arch, r.SHA256, r.Size, r.Signature, r.Notes, ts(r.CreatedAt), r.VersionCode)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO releases (`+releaseCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Package, r.Version, r.Channel, r.OS, r.Arch, r.SHA256, r.Size, r.Signature, r.Notes, ts(r.CreatedAt), r.VersionCode, string(r.Manifest), r.SecurityVersion)
 	if isUnique(err) {
 		return ErrConflict
 	}
 	return err
+}
+
+// SetReleaseManifest stores a release's signed manifest, unless it already
+// has one (it reports whether it was stored).
+func (s *Store) SetReleaseManifest(ctx context.Context, id string, manifest []byte) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE releases SET manifest=? WHERE id=? AND manifest=''`, string(manifest), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // GetRelease loads a release by ID.

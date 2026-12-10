@@ -767,6 +767,7 @@ func (s *Server) handleListReleases(w http.ResponseWriter, r *http.Request) {
 	if rels == nil {
 		rels = []*api.Release{}
 	}
+	s.signedBy(r.Context(), rels...)
 	writeJSON(w, http.StatusOK, rels)
 }
 
@@ -779,6 +780,7 @@ func (s *Server) handleGetRelease(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	s.signedBy(r.Context(), rel)
 	writeJSON(w, http.StatusOK, rel)
 }
 
@@ -809,6 +811,7 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	rel := &api.Release{ID: newID("rel"), Channel: "stable", CreatedAt: now}
 	autoDeploy := false
+	var manifest []byte // signed elsewhere (armadactl releases upload --signing-key)
 	var tmpPath string
 	defer func() {
 		if tmpPath != "" {
@@ -875,6 +878,19 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 			rel.Notes = truncate(v, 8192)
 		case "auto_deploy":
 			autoDeploy, _ = strconv.ParseBool(v)
+		case "security_version":
+			if v != "" {
+				n, err := strconv.ParseInt(v, 10, 64)
+				if err != nil || n < 0 {
+					writeError(w, http.StatusBadRequest, "security_version must be a whole number, 0 or more")
+					return
+				}
+				rel.SecurityVersion = n
+			}
+		case "manifest":
+			if v != "" {
+				manifest = []byte(v)
+			}
 		case "version_code":
 			if v != "" {
 				n, err := strconv.ParseInt(v, 10, 64)
@@ -904,6 +920,18 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.signKey, api.SigningPayload(rel.Package, rel.Version, rel.SHA256)))
+	if manifest != nil {
+		t, err := s.loadTrust(ctx)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		if err := checkManifest(t, manifest, rel); err != nil {
+			writeError(w, http.StatusBadRequest, "manifest: "+err.Error())
+			return
+		}
+		rel.Manifest = manifest
+	}
 	if err := os.Rename(tmpPath, s.artifactPath(rel.ID)); err != nil {
 		s.internalError(w, err)
 		return
@@ -918,7 +946,16 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	s.event(ctx, "release.created", "", "", fmt.Sprintf("release %s %s uploaded to %s (%s)", rel.Package, rel.Version, rel.Channel, humanBytes(rel.Size)))
+	// With the server's key delegated, sign the manifest here.
+	if err := s.ensureManifest(ctx, rel); err != nil {
+		s.log.Warn("sign release manifest", "release", rel.ID, "err", err)
+	}
+	s.signedBy(ctx, rel)
+	signed := ""
+	if rel.SignedBy != "" {
+		signed = ", manifest signed by " + rel.SignedBy
+	}
+	s.event(ctx, "release.created", "", "", fmt.Sprintf("release %s %s uploaded to %s (%s%s)", rel.Package, rel.Version, rel.Channel, humanBytes(rel.Size), signed))
 	if rel.Size >= 1<<20 { // precompute the delta-update index off the request path
 		s.bg.Add(1)
 		go func(rel api.Release) {

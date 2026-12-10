@@ -5,9 +5,36 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-3, P2-4, P2-5, P2-6 and P2-11 done; next P2-1 release trust (TUF-style roles).
+Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-3, P2-4, P2-5, P2-6 and P2-11 done; next P2-2 installer trust.
 
 ## Log
+
+### 2026-12-10 — P2-1 release trust (done)
+
+- **What changed:** new package `internal/trust` with three signed document types (root,
+  delegations, release manifest). The server stores the root chain and delegations, serves them to
+  agents, accepts manifests with uploads and signs them itself only when the root delegates its key.
+  Agents keep `trust.json`, trust the server's first root or a pinned `release_root`, follow root
+  rotations, and refuse releases without a valid manifest once they have a root. A per-package
+  security version stops rollbacks. `armadactl trust` runs the key ceremony; the dashboard shows the
+  state and warnings; the setup check fails on missing or expired delegations.
+- **Found on the way:** signing the exact bytes made documents fragile (pretty-printing, Go's HTML
+  escaping of `<`), so signatures and hashes now cover canonical JSON. The trust cache was cleared
+  after the PUT handlers built their reply, so they answered with stale state; cleared right after
+  the write now. A key listed under a made-up ID was accepted; IDs must match keys.
+- **Behaviour decisions:** trust on first use by default (pinning is one config line, printed by
+  `trust init`), because requiring a pin would break every existing install. The trust file is
+  separate from the device state so a re-enrollment or damaged state can't fall back to the old
+  check; a damaged trust file fails closed. The security floor is raised before install, so a
+  failed install can't be used to roll back. The root has no expiry; delegations expire (180 days
+  by default) and can be renewed with the same keys. The server's key may be delegated to keep
+  dashboard uploads working; leaving it out is the strict setup.
+- **Limits (documented):** Android agent and older agents check only the server's signature;
+  losing too many root keys needs a manual reset on each device; expiry uses the device clock.
+- **Verified:** `go vet ./...`, `go test ./...`, `-race` on the trust, agent, server and CLI tests,
+  the browser smoke (root and delegations signed by Node, server-signed manifest shown), upgrade
+  test from 5 earlier releases (migration 31), docs links; mutations listed in the backlog entry
+  caught.
 
 ### 2026-12-10 — P2-6 customer isolation (done)
 

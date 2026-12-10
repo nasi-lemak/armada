@@ -25,7 +25,15 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 | Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | The supervisor runs inside the service and stops the agent by closing its input. Rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (same runs). |
 | Windows arm64 | ✅ | — | — | — | — | |
 | FreeBSD | ✅ | — | — | — | — | Health subset only. |
-| Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests (5) | — | — | — | Lint passes; no emulator job; no physical device validation recorded. |
+| Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests (5) | — | — | — | Lint passes; no emulator job; no physical device validation recorded. Doesn't check signed release manifests (server signature only). |
+
+## Release trust
+
+| Agent | Signed manifests and anti-rollback |
+|---|---|
+| Linux / macOS / Windows agent from this release | Checked (integration tests with a real server: delegation, rollback, rotation, pinning, damaged trust file) |
+| Older Go agents | Ignore manifests; keep checking the server's signature |
+| Android agent | Not implemented |
 
 ## Server
 

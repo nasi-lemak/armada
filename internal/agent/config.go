@@ -80,6 +80,10 @@ type Config struct {
 	// SigningPublicKey pins the server's release-signing key (base64 ed25519).
 	// If empty, the key received at enrollment is trusted from then on.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
+	// ReleaseRoot pins the release root ("sha256:…", from armadactl trust
+	// status). With it, releases must be signed under that root from the
+	// start. Without it, the agent takes the root the server first offers.
+	ReleaseRoot string `json:"release_root,omitempty"`
 	// CACert is an optional PEM bundle for a private CA.
 	CACert string `json:"ca_cert,omitempty"`
 
@@ -184,6 +188,9 @@ func (c *Config) Validate() error {
 	}
 	if c.StateDir == "" {
 		c.StateDir = DefaultStateDir()
+	}
+	if c.ReleaseRoot != "" && !rootPinRe.MatchString(c.ReleaseRoot) {
+		return errors.New(`release_root must look like "sha256:" followed by 64 hex digits (armadactl trust status shows it)`)
 	}
 	if c.AutoUpdate == nil {
 		t := true

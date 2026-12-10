@@ -38,6 +38,7 @@ type Agent struct {
 	cfg     *Config
 	log     *slog.Logger
 	state   *stateFile
+	trust   *trustFile // release trust (trust.json)
 	actions *actionJournal
 	client  *client
 	windows []Window
@@ -81,7 +82,7 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
 	windows, _ := ParseWindows(cfg.MaintenanceWindow)
-	a := &Agent{cfg: cfg, log: log, state: st, actions: newActionJournal(cfg.StateDir), windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second,
+	a := &Agent{cfg: cfg, log: log, state: st, trust: loadTrustFile(cfg.StateDir), actions: newActionJournal(cfg.StateDir), windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second,
 		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
 		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
 	a.health.allowCommands = cfg.AllowExec
@@ -125,6 +126,11 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.log.Info("agent running", "device_id", a.DeviceID(), "version", Version, "server", a.cfg.ServerURL)
+	// Take (or move forward) the release root now rather than at the first
+	// update, so a root offered by the server is pinned as early as possible.
+	if err := a.refreshTrust(ctx); err != nil {
+		a.log.Warn("release trust not refreshed", "err", err)
+	}
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
@@ -537,17 +543,8 @@ func (a *Agent) fetchArtifact(ctx context.Context, u api.UpdateInstruction) (str
 // fetchArtifactNote is fetchArtifact, also returning a note on how it was
 // downloaded (e.g. how much a delta update saved).
 func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) (string, string, error) {
-	pubB64 := a.cfg.SigningPublicKey
-	if pubB64 == "" {
-		pubB64 = a.state.get().SigningPublicKey
-	}
-	pub, err := base64.StdEncoding.DecodeString(pubB64)
-	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return "", "", errors.New("no valid release-signing key; refusing to install")
-	}
-	sig, err := base64.StdEncoding.DecodeString(u.Signature)
-	if err != nil || !ed25519.Verify(pub, api.SigningPayload(u.Package, u.Version, u.SHA256), sig) {
-		return "", "", errors.New("release signature is invalid; refusing to install")
+	if err := a.verifyRelease(ctx, u); err != nil {
+		return "", "", err
 	}
 	dir := filepath.Join(a.cfg.StateDir, "downloads")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -587,6 +584,25 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 		return "", "", fmt.Errorf("artifact checksum mismatch (got %s, %d bytes)", sum, size)
 	}
 	return path, note, nil
+}
+
+// verifyLegacy checks a release against the server's signing key (pinned
+// in the configuration or taken at enrollment): devices without a release
+// root.
+func (a *Agent) verifyLegacy(u api.UpdateInstruction) error {
+	pubB64 := a.cfg.SigningPublicKey
+	if pubB64 == "" {
+		pubB64 = a.state.get().SigningPublicKey
+	}
+	pub, err := base64.StdEncoding.DecodeString(pubB64)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return errors.New("no valid release-signing key; refusing to install")
+	}
+	sig, err := base64.StdEncoding.DecodeString(u.Signature)
+	if err != nil || !ed25519.Verify(pub, api.SigningPayload(u.Package, u.Version, u.SHA256), sig) {
+		return errors.New("release signature is invalid; refusing to install")
+	}
+	return nil
 }
 
 func fileSHA256(path string) (string, int64, error) {

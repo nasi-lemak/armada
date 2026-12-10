@@ -14,6 +14,7 @@ were considered and rejected. Status of individual improvements is tracked in
 | Android agent | `android/agent`, `android/client` | Android 10+ as Device Owner | Silent app updates, lock-task policy, OS update policy, key attestation enrollment, hardware-bound licensing. |
 | CLI (`armadactl`) | `cmd/armadactl` | Operator workstation / CI | Thin client over the REST API. |
 | Sites | `internal/server/sites.go` | Customer premises | A full server reporting a summary to a central one (federation, not replication). |
+| Release trust | `internal/trust` | Offline machine (keys), server (documents), agent (`trust.json`) | Root, delegations and release manifests; the server stores and serves them, the agent verifies before installing. See [security.md](security.md#release-trust). |
 
 ## Request paths
 

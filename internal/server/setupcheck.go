@@ -90,6 +90,7 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		checkChannels(channels, failures, outbox, time.Now()),
 		checkEventHooks(hooks, hookOutbox, time.Now()),
 		s.checkActivityLog(),
+		s.checkReleaseTrust(ctx),
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
 		s.checkDisk(),
@@ -355,6 +356,33 @@ func (s *Server) checkActivityLog() api.SetupCheck {
 			"Compare with a backup and an exported copy of the log; see docs/operations.md.", "#/activity")
 	}
 	return setupCheck(id, title, api.SetupOK, "The hash chain was intact when checked "+ago(s.now(), st.CheckedAt)+".", "", "")
+}
+
+// checkReleaseTrust reports the release root and delegations.
+func (s *Server) checkReleaseTrust(ctx context.Context) api.SetupCheck {
+	const id, title, link = "release-trust", "Release signing", "#/releases"
+	st, err := s.trustStatus(ctx)
+	if err != nil {
+		return setupCheck(id, title, api.SetupFail, "The release root stored on the server doesn't check out: "+err.Error()+".",
+			"Restore the database from a backup; see docs/security.md (Release trust).", link)
+	}
+	if st.RootVersion == 0 {
+		return setupCheck(id, title, api.SetupInfo, "Releases are signed with the server's own key only: whoever controls the server can sign an update.",
+			"Keep a release root offline and delegate signing: armadactl trust keygen, trust init, trust delegate (docs/security.md, Release trust).", link)
+	}
+	detail := fmt.Sprintf("Release root version %d.", st.RootVersion)
+	if st.DelegationsExpire != nil {
+		detail += fmt.Sprintf(" %s delegated until %s.", countOf(len(st.Delegated), "release key", "release keys"), st.DelegationsExpire.Format("2006-01-02"))
+	}
+	if len(st.Warnings) > 0 {
+		status := api.SetupWarn
+		if st.DelegationsVersion == 0 || st.DelegationsExpire == nil || !st.DelegationsExpire.After(s.now()) {
+			status = api.SetupFail // devices with the root take no updates at all
+		}
+		return setupCheck(id, title, status, detail+" "+strings.Join(st.Warnings, "; ")+".",
+			"armadactl trust status; renew with armadactl trust delegate (needs the root key).", link)
+	}
+	return setupCheck(id, title, api.SetupOK, detail, "", "")
 }
 
 // checkAgents lists agents older than the newest one in use on the same

@@ -27,6 +27,8 @@ var routePermissions = map[string]string{
 
 	"GET /api/v1/releases/{id}/artifact": api.PermReleases,
 	"POST /api/v1/releases":              api.PermReleases,
+	"PUT /api/v1/trust/root":             api.PermReleases,
+	"PUT /api/v1/trust/delegations":      api.PermReleases,
 	"DELETE /api/v1/releases/{id}":       api.PermReleases,
 
 	"POST /api/v1/deployments":         api.PermDeploy,

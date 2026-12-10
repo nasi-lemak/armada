@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
@@ -243,7 +244,11 @@ type Server struct {
 	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
 	// offerMu serialises new update offers while a concurrency limit
 	// applies, so two check-ins can't both take the last slot.
-	offerMu     sync.Mutex
+	offerMu sync.Mutex
+	// trustMu serialises changes to the release root and delegations;
+	// trustCache holds the checked set-up for a little while.
+	trustMu     sync.Mutex
+	trustCache  atomic.Pointer[cachedTrust]
 	configSince sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
 	driftNoted  sync.Map // device ID, key and message -> time.Time of the last drift event
 	cfg         Config
@@ -511,6 +516,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.Handle("GET /api/v1/agent/releases/{id}/chunks", s.deviceAuth(s.handleAgentChunks))
 	mux.Handle("POST /api/v1/agent/license", s.deviceAuth(s.handleLicense))
+	mux.Handle("GET /api/v1/agent/trust", s.deviceAuth(s.handleAgentTrust))
 	mux.Handle("PUT /api/v1/agent/actions/{id}/attachment", s.deviceAuth(s.handleActionAttachment))
 
 	// Admin API.
@@ -706,6 +712,9 @@ func (s *Server) Handler() http.Handler {
 	viewer(fleetOnly, "GET /api/v1/apps", s.handleListApps)
 
 	admin("GET /api/v1/signing-key", s.handleSigningKey)
+	viewer(fleetOnly, "GET /api/v1/trust", s.handleTrustStatus)
+	admin("PUT /api/v1/trust/root", s.stepUp("change the release root", s.handlePutTrustRoot))
+	admin("PUT /api/v1/trust/delegations", s.stepUp("change the release signing keys", s.handlePutTrustDelegations))
 	admin("GET /api/v1/backup", s.handleBackup)
 	admin("GET /api/v1/backup/status", s.handleBackupStatus)
 	admin("GET /api/v1/setup-check", s.handleSetupCheck)

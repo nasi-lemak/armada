@@ -24,7 +24,9 @@ How it works:
   is the newest `armada-agent` binary, which `install.sh` uses.
 - Releases are signed with a server-held ed25519 key over
   `(package, version, sha256)`. An artifact therefore can't be replayed under another
-  name or version.
+  name or version. Once you set up [release trust](#release-trust), agents also need a
+  manifest signed by a key that offline root keys delegated, so the server alone can no
+  longer make devices install something.
 - **Rollout approval.** A release is code that runs as root on devices. With `-rollout-approval
   second-person` (the default), every rollout stops after its first stage until someone other than
   the person who started it approves it: **Approve** on the deployment page, or `armadactl
@@ -84,6 +86,58 @@ How it works:
 - The dashboard sends a strict Content-Security-Policy and renders all device-supplied
   text as text.
 
+
+## Release trust
+
+Without it, the server's own signing key decides what devices install, so whoever controls the
+server controls the fleet. Release trust moves that decision to keys you keep offline.
+
+There are three kinds of signed documents:
+
+- **Root.** Lists the root keys and how many of them must sign (the threshold). You create it once
+  with `armadactl trust init` on a machine that isn't the server. Each new root version must be
+  signed by enough keys of both the old and the new root, so a stolen server can't swap the root.
+- **Delegations.** Signed by the root. Names the keys allowed to sign releases, optionally only for
+  some packages, and expires (180 days by default). Each version has a higher number than the last,
+  and agents refuse older ones, so an old list can't be replayed after a key is removed.
+- **Release manifest.** Signed by a delegated key. Binds package, version, sha256, size, OS,
+  architecture, security version and Android version code. The agent checks every one of these
+  against what it downloads.
+
+Signatures cover a fixed prefix, the document type and the canonical JSON of the document, so a
+signature for one kind of document can't be reused as another, and reformatting a document doesn't
+break it.
+
+**Devices.** An agent takes the first root the server offers (trust on first use) unless its
+config pins `release_root` to the root's hash, which `armadactl trust init` prints. After that it
+only accepts roots that chain from the one it has, and refuses any release without a valid
+manifest. Trust is kept in `trust.json` in the state directory, apart from the device state, so
+re-enrolling or losing `state.json` doesn't fall back to the old check. If `trust.json` is damaged
+the agent refuses updates until you fix or remove it.
+
+**Anti-rollback.** A release has a security version (0 by default). Once a device has accepted
+security version N of a package, it refuses manifests for that package with a lower one. The floor
+is raised when the manifest is accepted, before the install, so a failed install can't be used to
+roll back.
+
+**The server's key.** If you delegate the server's key (`armadactl trust delegate --server`,
+optionally `--server-packages`), the server signs manifests for uploads in those packages itself,
+which keeps dashboard uploads working. If you don't, every release needs a manifest signed
+offline (`armadactl releases upload --signing-key` or `--manifest`), and taking over the server
+isn't enough to ship code.
+
+**What it doesn't cover yet:**
+
+- The Android agent still uses only the server's signature.
+- Agents older than this release ignore manifests.
+- Trust on first use trusts whatever the server offers the first time; pin `release_root` in the
+  config you install with to avoid that.
+- If you lose enough root keys to reach the threshold, you can't rotate. Each device then needs its
+  `trust.json` removed (and `release_root` changed) by hand.
+- Expiry depends on the device's clock.
+
+See [Operations: release signing keys](operations.md#release-signing-keys) for the key ceremony,
+renewals and rotation.
 
 ## Device keys
 

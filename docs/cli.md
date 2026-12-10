@@ -19,7 +19,14 @@ armadactl devices retire <id> --yes [--note N]
 armadactl devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
 armadactl devices transfer <id> --customer C|--no-customer --reason R   # admin: move to another customer
 armadactl tokens create|list|revoke             (create --spare: devices join as spares)
-armadactl releases upload|list|delete
+armadactl releases upload|list|delete      (upload --security-version N --signing-key FILE | --manifest FILE)
+armadactl trust [status]                    release root, delegated release keys, warnings
+armadactl trust keygen --out FILE           make an ed25519 key file; keep root keys offline
+armadactl trust init --root-key FILE... [--threshold N]      prints the release_root value to pin on devices
+armadactl trust delegate --root-key FILE... [--server [--server-packages a,b]] [--key NAME=PUB|FILE[:pkg+pkg]]... [--expires 180d]
+armadactl trust delegate --root-key FILE... --renew          same keys, new expiry
+armadactl trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold N]
+armadactl trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
 armadactl deployments create --release <id> [--channel C] [--label K=V] [--device ID]
                              [--stages 5,25,100] [--stage-duration 15m] [--max-failure-rate 0.2]
                              [--min-samples 3] [--manual] [--allow-downgrade] [--dry-run]
@@ -52,6 +59,10 @@ armadactl me tokens [list|create --name N|revoke ID]
 Authenticate with `--token` or `ARMADA_TOKEN`: a personal token, or the admin token.
 
 Add `--json` to any command for machine-readable output.
+
+The `trust` commands that sign (`init`, `delegate`, `rotate-root`, `sign`) read key files locally and
+send only signed documents; run them on the machine that holds the keys, not on the server. See
+[Release trust](security.md#release-trust).
 
 ---
 

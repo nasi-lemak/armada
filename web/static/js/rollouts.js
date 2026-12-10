@@ -306,7 +306,10 @@ async function viewReleases(root) {
   osIn.addEventListener('change', () => vcLabel.classList.toggle('hidden', osIn.value !== 'android'));
   const archIn = h('select', { 'aria-label': 'Architecture' }, ['', 'amd64', 'arm64', 'arm', '386', 'riscv64'].map(o => h('option', { value: o }, o || 'any')));
   const notesIn = h('textarea', { placeholder: 'What changed (optional)', 'aria-label': 'Notes' });
+  const svIn = h('input', { type: 'number', min: '0', placeholder: '0', 'aria-label': 'Security version',
+    title: 'Raise it when a release fixes a security problem: devices with a release root then refuse older releases of this package.' });
   const fileIn = h('input', { type: 'file', required: true, 'aria-label': 'Artifact' });
+  const trustCard = h('div', { class: 'card hidden' });
   const autoIn = h('input', { type: 'checkbox', checked: true });
   const progress = h('div', { class: 'bar hidden' }, h('span', { class: 'info' }));
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Upload');
@@ -322,6 +325,7 @@ async function viewReleases(root) {
         fd.append('os', osIn.value);
         fd.append('arch', archIn.value);
         if (osIn.value === 'android' && vcIn.value) fd.append('version_code', vcIn.value);
+        if (svIn.value) fd.append('security_version', svIn.value);
         fd.append('notes', notesIn.value);
         fd.append('auto_deploy', autoIn.checked ? 'true' : 'false');
         fd.append('file', fileIn.files[0]);
@@ -344,20 +348,43 @@ async function viewReleases(root) {
       h('div', { class: 'form-grid' },
         h('label', {}, 'Package', pkgIn), h('label', {}, 'Version', verIn), h('label', {}, 'Channel', chanIn),
         h('label', {}, 'OS', osIn), h('label', {}, 'Architecture', archIn), vcLabel,
+        h('label', {}, 'Security version', svIn),
         h('label', { class: 'wide' }, 'Artifact file', fileIn),
         h('label', { class: 'wide' }, 'Notes', notesIn)),
       h('label', { class: 'check' }, autoIn, 'Automatically roll out to every device on this channel (staged, auto-pauses on failures)'),
       progress,
       h('div', {}, submit))),
     h('div', { class: 'spacer' }),
+    trustCard,
     list);
 
+  // Release signing: the root and the keys it lets sign (armadactl trust).
+  function renderTrust(st) {
+    trustCard.classList.remove('hidden');
+    const warn = (st.warnings || []).map(w => h('div', { class: 'banner warn', role: 'status' }, w));
+    if (!st.root_version) {
+      return replace(trustCard, h('h2', {}, 'Release signing'),
+        h('p', {}, 'Releases are signed with this server\'s own key (', h('span', { class: 'mono' }, st.server_key_id), ').'),
+        h('p', { class: 'muted' }, 'Keep a release root offline so that even a compromised server can\'t sign updates: armadactl trust keygen, trust init, trust delegate.'));
+    }
+    const keys = (st.delegated || []).map(d => h('tr', {}, h('td', {}, d.name), h('td', { class: 'mono' }, d.key_id),
+      h('td', {}, (d.packages || []).join(', ') || 'every package')));
+    replace(trustCard, h('h2', {}, 'Release signing'), warn,
+      h('p', {}, `Release root version ${st.root_version} (${st.root_threshold} of ${(st.root_keys || []).length} keys sign). `,
+        st.delegations_expire ? `Release keys valid until ${new Date(st.delegations_expire).toLocaleDateString()}.` : ''),
+      keys.length ? table(['Key', 'ID', 'May sign'], keys) : null,
+      h('p', { class: 'muted' }, 'Pin it on devices with "release_root": ', h('span', { class: 'mono' }, st.first_root_hash), ' in the agent config.'));
+  }
+
   async function refresh() {
+    api('GET', '/api/v1/trust').then(renderTrust).catch(() => {});
     const rels = await api('GET', '/api/v1/releases');
     replace(list, table(['Release', 'Channel', 'Platform', 'Size', 'Uploaded', ''],
       rels.map(r => h('tr', {},
         h('td', {}, h('strong', { class: 'mono' }, r.package + ' ' + r.version), r.notes ? h('div', { class: 'muted' }, r.notes) : null,
-          h('div', { class: 'muted mono', title: r.sha256 }, 'sha256 ' + r.sha256.slice(0, 16) + '…')),
+          h('div', { class: 'muted mono', title: r.sha256 }, 'sha256 ' + r.sha256.slice(0, 16) + '…'),
+          h('div', { class: 'muted' }, r.signed_by ? `manifest signed by ${r.signed_by}` : 'no signed manifest',
+            r.security_version ? ` · security version ${r.security_version}` : '')),
         h('td', {}, r.channel),
         h('td', { class: 'nowrap' }, (r.os || 'any') + '/' + (r.arch || 'any')),
         h('td', { class: 'nowrap' }, bytes(r.size)),

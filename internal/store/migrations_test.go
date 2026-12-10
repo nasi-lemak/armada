@@ -220,6 +220,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"28 event webhook outbox a2f5c156b9d2",
 		"29 session step-up e7bd693b9a9e",
 		"30 device customer transfer f6241c56dfa3",
+		"31 release manifests 178cf55469b3",
 	}
 	var got []string
 	for i, m := range migrations {

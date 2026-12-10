@@ -80,6 +80,7 @@ func Doctor(ctx context.Context, cfg *Config, configPath string) []DoctorCheck {
 	st, stateOK := doctorStateDir(cfg.StateDir, add)
 
 	doctorSelfUpdate(cfg.StateDir, time.Now(), add)
+	doctorTrust(cfg, time.Now(), add)
 
 	// Enrollment.
 	enrolled := st.DeviceID != "" && st.DeviceKey != ""

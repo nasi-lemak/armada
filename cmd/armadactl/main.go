@@ -68,10 +68,22 @@ Commands:
                                              --spare: devices join as spares (in stock: updates, no alerts)
   tokens revoke <id>
   releases list [--package P]
-  releases upload-agents DIR [--channel C]   upload every armada-agent_<version>_<os>_<arch> build in DIR
+  releases upload-agents DIR [--channel C] [--security-version N] [--signing-key FILE]
+                                             upload every armada-agent_<version>_<os>_<arch> build in DIR
   releases upload --package P --version V [--channel C] [--os O] [--arch A]
-                  [--notes N] [--version-code N] [--auto-deploy] <file>
+                  [--notes N] [--version-code N] [--auto-deploy]
+                  [--security-version N] [--signing-key FILE | --manifest FILE] <file>
+                                             --signing-key signs the manifest here with a delegated release key
   releases delete <id>
+  trust [status]                             release root, delegated release keys, warnings
+  trust keygen --out FILE                    make a key file (root or release key; keep root keys offline)
+  trust init --root-key FILE... [--threshold N]
+                                             set the release root; prints the value to pin on devices
+  trust delegate --root-key FILE... [--server [--server-packages a,b]] [--key NAME=PUB|FILE[:pkg+pkg]]...
+                 [--expires 180d] | --renew  replace (or renew) the keys allowed to sign releases
+  trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold N]
+  trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
+                                             print a signed manifest (for releases upload --manifest)
   deployments list [--status running,paused]
   deployments get <id>
   deployments create --release <id> [--name N] [--channel C] [--label K=V]...
@@ -345,6 +357,8 @@ func (c *cli) run(args []string) error {
 		return c.schedules(verb, rest)
 	case "sites":
 		return c.sites(verb, rest)
+	case "trust":
+		return c.trust(verb, rest)
 	case "site":
 		return c.site(verb, rest)
 	case "webhooks", "webhook", "hooks":
@@ -1188,10 +1202,12 @@ func (c *cli) releases(verb string, args []string) error {
 	case "upload", "create", "push":
 		fs := flag.NewFlagSet("releases upload", flag.ContinueOnError)
 		fields := map[string]*string{}
-		for _, f := range []string{"package", "version", "channel", "os", "arch", "notes", "version-code"} {
+		for _, f := range []string{"package", "version", "channel", "os", "arch", "notes", "version-code", "security-version"} {
 			fields[f] = fs.String(f, "", "")
 		}
 		autoDeploy := fs.Bool("auto-deploy", false, "")
+		signingKey := fs.String("signing-key", "", "")
+		manifestFile := fs.String("manifest", "", "")
 		pos, err := parse(fs, args)
 		if err != nil {
 			return err
@@ -1202,10 +1218,15 @@ func (c *cli) releases(verb string, args []string) error {
 		if *fields["package"] == "" || *fields["version"] == "" {
 			return errors.New("--package and --version are required")
 		}
+		if err := addManifest(fields, *signingKey, *manifestFile, pos[0]); err != nil {
+			return err
+		}
 		return c.upload(fields, *autoDeploy, pos[0])
 	case "upload-agents":
 		fs := flag.NewFlagSet("releases upload-agents", flag.ContinueOnError)
 		channel := fs.String("channel", "", "")
+		securityVersion := fs.String("security-version", "", "")
+		signingKey := fs.String("signing-key", "", "")
 		pos, err := parse(fs, args)
 		if err != nil {
 			return err
@@ -1219,7 +1240,10 @@ func (c *cli) releases(verb string, args []string) error {
 		}
 		for _, b := range builds {
 			fields := map[string]*string{"package": ptr(api.AgentPackage), "version": &b.version, "channel": channel, "os": &b.os, "arch": &b.arch,
-				"notes": ptr(""), "version-code": ptr("")}
+				"notes": ptr(""), "version-code": ptr(""), "security-version": securityVersion}
+			if err := addManifest(fields, *signingKey, "", b.path); err != nil {
+				return fmt.Errorf("%s: %w", b.path, err)
+			}
 			fmt.Fprintf(c.out, "%s %s/%s: ", b.version, b.os, b.arch)
 			if err := c.upload(fields, false, b.path); err != nil {
 				return fmt.Errorf("%s: %w", b.path, err)
@@ -1249,10 +1273,10 @@ func (c *cli) upload(fields map[string]*string, autoDeploy bool, path string) er
 	mw := multipart.NewWriter(pw)
 	go func() {
 		err := func() error {
-			keys := []string{"package", "version", "channel", "os", "arch", "notes", "version-code"}
+			keys := []string{"package", "version", "channel", "os", "arch", "notes", "version-code", "security-version", "manifest"}
 			for _, k := range keys {
-				if v := *fields[k]; v != "" {
-					if err := mw.WriteField(strings.ReplaceAll(k, "-", "_"), v); err != nil {
+				if v := fields[k]; v != nil && *v != "" {
+					if err := mw.WriteField(strings.ReplaceAll(k, "-", "_"), *v); err != nil {
 						return err
 					}
 				}
@@ -1286,9 +1310,37 @@ func (c *cli) upload(fields map[string]*string, autoDeploy bool, path string) er
 	if c.json {
 		return c.printJSON(res)
 	}
-	fmt.Fprintf(c.out, "release %s: %s %s (%s, sha256 %s)\n", res.Release.ID, res.Release.Package, res.Release.Version, bytesH(uint64(res.Release.Size)), res.Release.SHA256)
+	signed := ""
+	if res.Release.SignedBy != "" {
+		signed = ", manifest signed by " + res.Release.SignedBy
+	}
+	fmt.Fprintf(c.out, "release %s: %s %s (%s, sha256 %s%s)\n", res.Release.ID, res.Release.Package, res.Release.Version, bytesH(uint64(res.Release.Size)), res.Release.SHA256, signed)
 	if res.Deployment != nil {
 		fmt.Fprintf(c.out, "auto-deploy started: %s (stages %v)\n", res.Deployment.ID, res.Deployment.Strategy.Stages)
+	}
+	return nil
+}
+
+// addManifest puts a signed manifest in the upload: signed here with a
+// delegated key (--signing-key), or read from a file (--manifest, made by
+// armadactl trust sign).
+func addManifest(fields map[string]*string, signingKey, manifestFile, path string) error {
+	switch {
+	case signingKey != "" && manifestFile != "":
+		return errors.New("use --signing-key or --manifest, not both")
+	case signingKey != "":
+		m, err := signManifest(signingKey, fields, path)
+		if err != nil {
+			return err
+		}
+		fields["manifest"] = &m
+	case manifestFile != "":
+		b, err := os.ReadFile(manifestFile)
+		if err != nil {
+			return err
+		}
+		m := strings.TrimSpace(string(b))
+		fields["manifest"] = &m
 	}
 	return nil
 }

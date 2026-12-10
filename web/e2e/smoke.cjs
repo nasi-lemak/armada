@@ -24,6 +24,25 @@ async function api(method, path, body, token = adminToken) {
   return text ? JSON.parse(text) : null;
 }
 
+// Release trust documents, signed the way armadactl does (canonical JSON:
+// sorted keys, no spaces), with Node's own Ed25519: a check that the
+// format isn't tied to Go.
+const crypto = require('crypto');
+function canonical(v) {
+  if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
+  return JSON.stringify(v);
+}
+function trustKey() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  return { privateKey, key: { id: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32), public: raw.toString('base64') } };
+}
+function trustSign(type, doc, ...keys) {
+  const msg = Buffer.from('armada-trust-v1\n' + type + '\n' + canonical(doc));
+  return { signed: doc, signatures: keys.map(k => ({ keyid: k.key.id, sig: crypto.sign(null, msg, k.privateKey).toString('base64') })) };
+}
+
 async function seed() {
   // Two customers' devices, enrolled and checked in through the agent API.
   const ids = {}, keys = {};
@@ -518,6 +537,28 @@ async function visit(page, who, hash, expectHeading) {
   if (!allEvents.some(e => new Date(e.time) < new Date(moved.time))) fail('the transferred device has no earlier history to hide');
   const clientEvents = await client.evaluate(async id => (await (await fetch('/api/v1/events?device_id=' + id)).json()), ids.globex);
   if (!Array.isArray(clientEvents) || clientEvents.some(e => e.type !== 'device.transferred' && new Date(e.time) < new Date(moved.time))) fail(`client sees history from before the transfer: ${JSON.stringify(clientEvents).slice(0, 300)}`);
+
+  // Release signing: a root made outside Go delegates the server key; the
+  // releases page shows it and a new release gets a signed manifest.
+  const root = trustKey();
+  await api('PUT', '/api/v1/trust/root', trustSign('root', { type: 'root', version: 1, keys: [root.key], threshold: 1, created: new Date().toISOString() }, root))
+    .catch(e => fail('release root from Node: ' + e.message));
+  const st = await api('GET', '/api/v1/trust');
+  await api('PUT', '/api/v1/trust/delegations', trustSign('delegations', { type: 'delegations', version: 1,
+    expires: new Date(Date.now() + 90 * 86400e3).toISOString(), keys: [{ name: 'server', key: { id: st.server_key_id, public: st.server_key_public } }] }, root))
+    .catch(e => fail('delegations from Node: ' + e.message));
+  const signedForm = new FormData();
+  signedForm.append('package', 'myapp');
+  signedForm.append('version', '1.2.0');
+  signedForm.append('security_version', '1');
+  signedForm.append('file', new Blob(['smoke myapp 1.2.0']), 'myapp.bin');
+  const signedUp = await fetch(base + '/api/v1/releases', { method: 'POST', headers: { Authorization: 'Bearer ' + adminToken }, body: signedForm });
+  if (signedUp.status !== 201) fail(`signed release upload: ${signedUp.status}`);
+  await visit(admin, 'admin', '#/releases', 'Releases');
+  await admin.waitForSelector('#view .card:has-text("Release root version 1")', { timeout: 5000 }).catch(e => fail('releases page does not show the release root' + why(e)));
+  const relText = await admin.textContent('#view');
+  if (!relText.includes('manifest signed by server') || !relText.includes('security version 1')) fail('releases list does not show the signed manifest');
+  if (!relText.includes(root.key.id) && !relText.includes(st.server_key_id)) fail('release keys table missing');
 
   await browser.close();
   if (failures.length) {

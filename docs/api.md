@@ -94,7 +94,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/config-profiles/{id}/versions`, `GET …/versions/{n}`, `GET …/versions/{n}/diff?against=m`, `POST …/versions/{n}/restore` | [Profile history](configuration.md#history): saved versions, a unified diff between two, restoring one (also brings back a deleted profile) |
 | `GET /api/v1/config/drift` | [Configuration drift](configuration.md#drift): devices whose configuration doesn't match their profiles. Filters: `state` (drifted, failed, pending, removing; repeatable), `group`, `label`, `profile` |
 | `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}` | Enrollment tokens (`"lifecycle": "spare"` enrolls devices as spares) |
-| `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`) |
+| `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`; optional fields `security_version` and `manifest`, a signed manifest that must match the file; releases show `signed_by`) |
 | `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments |
 | `POST /api/v1/deployments/preview` | What a deployment (same body as creating one) would do: each matching device updates, gets it later (offline, maintenance) or is skipped, and why. Creates nothing |
 | `GET /api/v1/freezes` | Rollout freezes (active first) and the [concurrency limits](server.md#rollout-freezes-and-concurrency-limits) with the number of devices updating now |
@@ -122,6 +122,10 @@ armadactl webhooks retry <id>
 | `GET /api/v1/registrations`, `POST /api/v1/registrations/import` (CSV body; `dry_run=1`), `DELETE /api/v1/registrations/{serial}` | Pre-registration and bulk import |
 | `GET /api/v1/devices/{id}/timeline` | A device's timeline. `kinds` (alert, update, action, lifecycle, cert, health, config, maintenance, other), `limit` (up to 200), `cursor` (the previous page's `next`) |
 | `GET /api/v1/signing-key` | Release-signing public key |
+| `GET /api/v1/trust` | Release trust: root, delegated keys, expiry, warnings (no client accounts) |
+| `PUT /api/v1/trust/root` | A signed root (version 1 first, then each next version signed by the old and new root); step-up |
+| `PUT /api/v1/trust/delegations` | Signed delegations with a higher version than the current one; 409 without a root; step-up |
+| `GET /api/v1/agent/trust` | Agent: the root chain and current delegations |
 | `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/ack`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact`, `GET /api/v1/agent/wait`, `GET /api/v1/agent/releases/{id}/chunks` | Agent protocol (`wait` is the push long-poll; `chunks` the delta-update index) |
 | `GET /install.sh`, `GET /install.ps1`, `GET /api/v1/agent/download?os=&arch=&package=` | Public bootstrap (agent binaries and APK only) |
 | `GET/PUT/DELETE /api/v1/apps[/{package}]` | Android apps: signing certificates and licensing |

@@ -303,6 +303,16 @@ type Release struct {
 	// VersionCode is the Android versionCode for APK releases (0 otherwise).
 	VersionCode int64     `json:"version_code,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+	// SecurityVersion only goes up between releases of a package: devices
+	// with a release root refuse one below a security version they have
+	// already accepted (anti-rollback).
+	SecurityVersion int64 `json:"security_version"`
+	// Manifest is the release's signed manifest (a trust.Envelope), when it
+	// has one: signed by a key the release root delegates.
+	Manifest json.RawMessage `json:"manifest,omitempty"`
+	// SignedBy names the delegated key that signed the manifest ("" if
+	// none or no longer delegated).
+	SignedBy string `json:"signed_by,omitempty"`
 }
 
 // SigningPayload is the canonical message the server signs for a release.
@@ -310,6 +320,41 @@ type Release struct {
 // be replayed under a different package or version.
 func SigningPayload(pkg, version, sha256hex string) []byte {
 	return []byte("armada-release-v1\n" + pkg + "\n" + version + "\n" + sha256hex + "\n")
+}
+
+// TrustStatus is the server's release trust set-up (GET /api/v1/trust).
+type TrustStatus struct {
+	// RootVersion is 0 while no release root is set (devices then check the
+	// server's single signing key, as before).
+	RootVersion   int      `json:"root_version"`
+	RootHash      string   `json:"root_hash,omitempty"`
+	RootKeys      []string `json:"root_keys,omitempty"`
+	RootThreshold int      `json:"root_threshold,omitempty"`
+	// FirstRootHash is what to pin in agents' release_root (any root of
+	// the chain works; the first is valid forever).
+	FirstRootHash      string          `json:"first_root_hash,omitempty"`
+	DelegationsVersion int             `json:"delegations_version,omitempty"`
+	DelegationsExpire  *time.Time      `json:"delegations_expire,omitempty"`
+	Delegated          []TrustDelegate `json:"delegated,omitempty"`
+	// ServerKeyID is the server's online signing key; ServerKeyDelegated
+	// says whether the root lets it sign manifests (for which packages).
+	ServerKeyID             string   `json:"server_key_id"`
+	ServerKeyPublic         string   `json:"server_key_public"`
+	ServerKeyDelegated      bool     `json:"server_key_delegated"`
+	ServerKeyPackages       []string `json:"server_key_packages,omitempty"`
+	ReleasesWithoutManifest int      `json:"releases_without_manifest"`
+	Warnings                []string `json:"warnings,omitempty"`
+	// Roots and Delegations are the signed documents themselves, for
+	// tools that make the next version.
+	Roots       []json.RawMessage `json:"roots,omitempty"`
+	Delegations json.RawMessage   `json:"delegations,omitempty"`
+}
+
+// TrustDelegate is one key the root lets sign releases.
+type TrustDelegate struct {
+	Name     string   `json:"name"`
+	KeyID    string   `json:"key_id"`
+	Packages []string `json:"packages,omitempty"`
 }
 
 // Selector picks the devices a deployment targets. All non-empty fields must match.
@@ -1013,6 +1058,9 @@ type UpdateInstruction struct {
 	Signers     []string `json:"signers,omitempty"`
 	// Peripheral is set when the update is for a peripheral behind the gateway.
 	Peripheral *PeripheralTarget `json:"peripheral,omitempty"`
+	// Manifest is the release's signed manifest (trust.Envelope). Agents
+	// with a release root require it; others check Signature.
+	Manifest json.RawMessage `json:"manifest,omitempty"`
 }
 
 // ChunkIndex lists a release artifact's content-defined chunks, in order.

@@ -230,6 +230,50 @@ offline copy.
   the only manual step is getting the client to sign the CSRs. If they're slow, the Certificates
   page shows what's waiting and since when, and the policy keeps reminding them.
 
+## Release signing keys
+
+Set up [release trust](security.md#release-trust) so the server alone can't make devices install
+something. Do the key steps on a machine that isn't the server, ideally one kept offline; the
+commands that sign only send signed documents to the server.
+
+**Once:**
+
+1. Make root keys, for example three, each kept by a different person or on a separate USB stick:
+   `armadactl trust keygen --out root1.key` (and `root2.key`, `root3.key`).
+2. Set the root, needing two of the three to sign:
+   `armadactl trust init --root-key root1.key --root-key root2.key --root-key root3.key --threshold 2`.
+   It prints the root's hash. Put it in the agent config you install with as `release_root`, so new
+   devices don't simply trust the server's first answer.
+3. Say which keys may sign releases:
+   - Dashboard uploads keep working if you delegate the server's key:
+     `armadactl trust delegate --root-key root1.key --root-key root2.key --server`. Limit it to some
+     packages with `--server-packages myapp,config`.
+   - For the strictest setup, delegate only an offline release key (`armadactl trust keygen --out
+     release.key`, then `--key ci=release.key`) and upload with `armadactl releases upload
+     --signing-key release.key`. A build machine can sign with `armadactl trust sign` and hand the
+     manifest to whoever uploads (`--manifest`).
+4. `armadactl trust` (or **Releases** in the dashboard) shows the result. The setup check fails if
+   delegations are missing or expired.
+
+**Every few months:** delegations expire (180 days by default; the setup check warns 14 days
+before). Renew with the same keys: `armadactl trust delegate --root-key root1.key --root-key
+root2.key --renew`. Devices refuse updates once they expire.
+
+**Fixing a security bug:** upload the fixed release with `--security-version` one higher than the
+last. Devices that install it refuse older releases of that package from then on.
+
+**A release key is lost or leaked:** run `trust delegate` again without it. The new list replaces
+the old one, and devices refuse the old list once they have seen the new one.
+
+**A root key is lost or leaked:** rotate while you still have enough root keys:
+`armadactl trust rotate-root --root-key root1.key --root-key root2.key --new-root-key new1.key
+--new-root-key new2.key --new-root-key new3.key --threshold 2`. The delegations are signed again with
+the new root. Devices follow the rotation at their next update. Update `release_root` in the config
+you install new devices with.
+
+**Too many root keys are lost to rotate:** there is no way back from the server. On each device,
+remove `trust.json` from the state directory and set `release_root` to the new root's hash.
+
 ## Access
 
 - **Rotate the generated admin token:** restart once with `-rotate-admin-token`. The old token stops

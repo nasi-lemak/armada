@@ -8,6 +8,7 @@
   "enrollment_token": "et_...",
   "state_dir": "/var/lib/armada",
   "signing_public_key": "",
+  "release_root": "",
   "auto_update": true,
   "maintenance_window": "02:00-05:00",
   "allow_reboot": true,
@@ -33,6 +34,7 @@
 | `enrollment_token` | | Needed only for the first run (flag `--token`, env `ARMADA_ENROLLMENT_TOKEN`) |
 | `state_dir` | `/var/lib/armada` | Device identity, downloads, kept artifacts |
 | `signing_public_key` | key received at enrollment | Pins the release-signing key (get it from `GET /api/v1/signing-key`) |
+| `release_root` | the server's first root | Pins the [release root](security.md#release-trust) (`sha256:…`, printed by `armadactl trust init`). Updates are refused until the server offers it |
 | `ca_cert` | system roots | PEM bundle for a private CA |
 | `auto_update` | `true` | When `false`, the agent only reports that updates are available |
 | `maintenance_window` | any time | Local-time windows such as `02:00-05:00,13:00-14:00`; windows may cross midnight |
@@ -122,6 +124,11 @@ disk, say) is reported as failed, not succeeded.
 - Removing `state.json` makes the device enroll again; the copy is not used then.
 - `armada-agent doctor` reports a damaged state file and whether the copy can restore it.
 - `state_dir/agent/` holds the [supervisor's](#self-update-safety) slots and record.
+- `state_dir/trust.json` holds the [release root](security.md#release-trust) the agent trusts, the
+  newest delegations it has seen and the lowest security version it still accepts per package. It
+  is kept apart from `state.json` so re-enrolling doesn't reset it. If it is damaged, updates are
+  refused (`armada-agent doctor` shows a failed **Release trust** check) until you fix or remove it;
+  removing it makes the agent trust the server's first root again, or the pinned `release_root`.
 - `state_dir/actions/` journals remote actions so each runs once and its result survives a restart
   (see [action delivery](api.md#action-delivery)). Entries are removed a day after their result is
   delivered.

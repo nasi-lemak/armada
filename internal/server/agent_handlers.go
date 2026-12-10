@@ -335,6 +335,9 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 	if app, err := s.store.GetApp(ctx, c.Release.Package); err == nil {
 		signers = app.Signers
 	}
+	if err := s.ensureManifest(ctx, c.Release); err != nil {
+		s.log.Warn("sign release manifest", "release", c.Release.ID, "err", err)
+	}
 	return &api.UpdateInstruction{
 		VersionCode:  c.Release.VersionCode,
 		Signers:      signers,
@@ -345,6 +348,7 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		SHA256:       c.Release.SHA256,
 		Size:         c.Release.Size,
 		Signature:    c.Release.Signature,
+		Manifest:     c.Release.Manifest,
 		ArtifactPath: "/api/v1/agent/releases/" + c.Release.ID + "/artifact",
 	}, nil
 }

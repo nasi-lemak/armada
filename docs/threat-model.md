@@ -41,8 +41,8 @@ Status: ✅ mitigated · ◐ partially · ✗ open.
 | # | Threat | Mitigation today | Status | Gap / backlog |
 |---|---|---|---|---|
 | T1 | Malicious artifact injected in transit or on disk | Agent verifies ed25519 signature over (package, version, sha256) with a pinned public key; size/hash checked after download | ✅ | — |
-| T2 | Compromised server/signing key pushes malware | Second-person rollout approval; unapproved rollouts capped at the first small stage | ◐ | Key lives on the online server. No offline root, delegation, threshold, expiry or rotation with device trust update. **P2-1** (TUF-style roles). |
-| T3 | Downgrade / rollback attack (old vulnerable signed release) | `Decide` never offers older versions unless `allow_downgrade` | ◐ | Not enforced on the device; signature doesn't carry a security version. **P2-1**. |
+| T2 | Compromised server/signing key pushes malware | Second-person rollout approval; unapproved rollouts capped at the first small stage; **release trust (P2-1)**: offline root with threshold, root-signed expiring delegations naming release keys per package, signed manifests checked on the device, chained root rotation | ✅ (Linux/macOS/Windows agent) | Protects only once an owner sets up a root and doesn't delegate the server's key (delegating it keeps dashboard uploads working but lets the server sign again). Trust on first use unless `release_root` is pinned. Android agent and agents older than this release still trust the server's key alone. |
+| T3 | Downgrade / rollback attack (old vulnerable signed release) | `Decide` never offers older versions unless `allow_downgrade`; signed manifests carry a security version and the device keeps a per-package floor in `trust.json`, raised before install (P2-1) | ✅ (with release trust) | Without a root the device doesn't enforce it. Android agent not covered. |
 | T4 | Compromised operator account | Roles, client scopes, 2FA/passkeys/SSO, throttling, approval for rollouts, step-up confirmation (P2-4) for wipe, exec, large bulk operations, tokens, passkeys, users, sites, offboarding | ◐ | A stolen session is limited to everyday operations after `-step-up-window`; a stolen password (without second factor) still steps up. Per-grant permissions (P2-5) limit what each account can do, but only where admins set them: defaults are the role's full set. |
 | T5 | Cross-customer data access | Server-side scope check per request; authorization matrix test over every route (unauthenticated, each role below the route's, client accounts on fleet routes, another customer's IDs in every path slot, lists, no state change); the customer label changes only by an admin's audited transfer (P2-6), which cancels waiting actions and hides earlier history from the new customer | ✅ | Scope is still a label selector: labels other than the customer label (`site=`, `project=`) used as client scopes can be edited by fleet operators. Aggregates (customer reports, fleet charts) don't split a device's numbers at a transfer. The matrix covers path IDs and list responses, not IDs inside request bodies (those are checked per handler). |
 | T6 | Stolen enrollment token | Expiry, use limits, revocation; enrollments logged | ◐ | No per-token IP/serial binding by default (pre-registration by serial exists). |
@@ -63,8 +63,9 @@ Status: ✅ mitigated · ◐ partially · ✗ open.
 
 ## Explicit non-goals and limits
 
-- Artifact signing does not protect against a compromised control plane that holds the signing key
-  (T2). Until P2-1 lands, protect the server host like a code-signing system.
+- Without [release trust](security.md#release-trust) set up, or with the server's key delegated,
+  artifact signing does not protect against a compromised control plane (T2). Then protect the
+  server host like a code-signing system.
 - Exactly-once execution of arbitrary remote commands cannot be guaranteed; Armada aims for
   at-least-once delivery with duplicate suppression on the device, and reports *unknown* outcomes
   instead of retrying non-idempotent actions blindly (P0-3).
