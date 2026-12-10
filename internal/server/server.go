@@ -39,6 +39,12 @@ type Config struct {
 	OfflineAfter time.Duration
 	// PeripheralOfflineAfter is the same for peripherals, which gateways report less often.
 	PeripheralOfflineAfter time.Duration
+	// MaxConcurrentUpdates caps devices updating at once across the fleet;
+	// 0: no limit.
+	MaxConcurrentUpdates int
+	// MaxConcurrentPerLabel caps devices updating at once that share a
+	// label value, e.g. {"site": 2}.
+	MaxConcurrentPerLabel map[string]int
 	// UpdateTimeout fails updates stuck downloading/installing for this long.
 	UpdateTimeout time.Duration
 	// ActionTTL: a remote action not delivered within this long expires
@@ -223,15 +229,18 @@ func DefaultConfig() Config {
 // Server is the Armada control plane.
 type Server struct {
 	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
-	configSince  sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
-	driftNoted   sync.Map // device ID, key and message -> time.Time of the last drift event
-	cfg          Config
-	store        *store.Store
-	signKey      ed25519.PrivateKey
-	pubKey       ed25519.PublicKey
-	log          *slog.Logger
-	now          func() time.Time
-	artifactDir  string
+	// offerMu serialises new update offers while a concurrency limit
+	// applies, so two check-ins can't both take the last slot.
+	offerMu     sync.Mutex
+	configSince sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
+	driftNoted  sync.Map // device ID, key and message -> time.Time of the last drift event
+	cfg         Config
+	store       *store.Store
+	signKey     ed25519.PrivateKey
+	pubKey      ed25519.PublicKey
+	log         *slog.Logger
+	now         func() time.Time
+	artifactDir string
 
 	licenseKey  ed25519.PrivateKey
 	verifier    *attestation.Verifier
@@ -397,6 +406,12 @@ func New(cfg Config) (*Server, error) {
 	}
 	if s.cfg.NotifyRetryBase <= 0 {
 		s.cfg.NotifyRetryBase = def.NotifyRetryBase
+	}
+	s.cfg.MaxConcurrentUpdates = max(s.cfg.MaxConcurrentUpdates, 0)
+	for k, n := range s.cfg.MaxConcurrentPerLabel {
+		if n <= 0 || k == "" {
+			delete(s.cfg.MaxConcurrentPerLabel, k)
+		}
 	}
 	if s.cfg.NotifyRetryMax < s.cfg.NotifyRetryBase {
 		s.cfg.NotifyRetryMax = max(def.NotifyRetryMax, s.cfg.NotifyRetryBase)
@@ -646,6 +661,9 @@ func (s *Server) Handler() http.Handler {
 	operator(fleetOnly, "POST /api/v1/deployments", s.handleCreateDeployment)
 	operator(fleetOnly, "POST /api/v1/deployments/preview", s.handlePreviewDeployment)
 	operator(fleetOnly, "POST /api/v1/deployments/{id}/{op}", s.handleDeploymentOp)
+	viewer(fleetOnly, "GET /api/v1/freezes", s.handleListFreezes)
+	operator(fleetOnly, "POST /api/v1/freezes", s.handleCreateFreeze)
+	operator(fleetOnly, "POST /api/v1/freezes/{id}/lift", s.handleLiftFreeze)
 	viewer(fleetOnly, "GET /api/v1/config/drift", s.handleConfigDrift)
 	viewer(fleetOnly, "GET /api/v1/config-profiles", s.handleListConfigProfiles)
 	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}", s.handleGetConfigProfile)
@@ -825,6 +843,9 @@ func (s *Server) Run(ctx context.Context) {
 			}
 			if err := s.store.PruneNotificationOutbox(ctx, time.Now().Add(-outboxDeliveredRetention), time.Now().Add(-outboxDeadRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune notification outbox failed", "err", err)
+			}
+			if err := s.pruneFreezes(ctx, s.now()); err != nil && ctx.Err() == nil {
+				s.log.Error("prune rollout freezes failed", "err", err)
 			}
 			s.eventChainTick(ctx) // daily, and on start
 			s.keyAgeTick(ctx)

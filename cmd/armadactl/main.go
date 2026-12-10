@@ -120,6 +120,11 @@ Monitoring and alerts:
                                              alert notifications: queued, retrying, delivered or given up on
   notifications show <id>                    one notification and its delivery attempts
   notifications retry <id>                   send a given-up (or retrying) notification again now
+  freezes list                               rollout freezes, and how many devices are updating against the limits
+  freezes create --reason "..." [--label K=V] [--channel C] [--group G] [--device ID] [--for 4h]
+                                             stop rollouts offering new updates (no selector: the whole fleet,
+                                             which also holds stage advances and scheduled starts)
+  freezes lift <id>                          let rollouts carry on
   rules list
   rules create --name N --condition health|device_offline|update_failed|deployment_paused|config|...
                --channel ID [--channel ID]... [--min-severity warning|critical] [--kind storage]...
@@ -319,6 +324,8 @@ func (c *cli) run(args []string) error {
 		return c.rules(verb, rest)
 	case "notifications", "notification", "deliveries":
 		return c.notifications(verb, rest)
+	case "freezes", "freeze":
+		return c.freezes(verb, rest)
 	case "alerts", "alert":
 		if verb == "ack" || verb == "unack" {
 			return c.ackAlert(verb, rest)

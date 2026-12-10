@@ -29,6 +29,7 @@ armadactl deployments advance <id> --override --reason "bench-tested by QA"   (a
 armadactl events [--device ID] [--deployment ID] [--type T,prefix.*] [--actor WHO|system]
                  [--search TEXT] [--since 2026-11-01] [--until 2026-11-30] [--limit N] [--csv]
 armadactl alerts [--firing] | alerts ack <id> [--note N] | alerts unack <id>
+armadactl freezes list | create --reason "..." [--label K=V] [--channel C] [--group G] [--device ID] [--for 4h] | lift <id>
 armadactl notifications list [--status pending|delivered|dead] [--channel ID] | show <id> | retry <id>
                                              alert notification delivery: retrying, given up on, retry now
 armadactl bulk reboot|restart-agent|wake|netcheck|lock|exec|label|unlabel|set-channel|lifecycle <devices> [--yes]

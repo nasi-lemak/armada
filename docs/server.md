@@ -12,6 +12,8 @@
 | `-action-ttl` | `ARMADA_ACTION_TTL` | `168h` (remote actions not delivered by then expire; per action: `expires_in_seconds`) |
 | `-action-result-timeout` | `ARMADA_ACTION_RESULT_TIMEOUT` | `6h` (an action received with no result by then is marked `unknown`) |
 | `-notify-workers` | `ARMADA_NOTIFY_WORKERS` | `8` (alert notification channels sending at once; see [alert delivery](alerts.md#delivery)) |
+| `-max-concurrent-updates` | `ARMADA_MAX_CONCURRENT_UPDATES` | `0` (no limit): devices updating at once across all rollouts; see [freezes and limits](#rollout-freezes-and-concurrency-limits) |
+| `-max-concurrent-updates-per` | `ARMADA_MAX_CONCURRENT_UPDATES_PER` | none; e.g. `site=2,customer=10`: devices sharing a label value updating at once |
 | `-notify-max-attempts`, `-notify-max-age` | `ARMADA_NOTIFY_MAX_ATTEMPTS`, `ARMADA_NOTIFY_MAX_AGE` | `20`, `24h` (an alert notification is given up on after either) |
 | `-default-stages` | `ARMADA_DEFAULT_STAGES` | `5,25,50,100` |
 | `-default-stage-duration` | `ARMADA_DEFAULT_STAGE_DURATION` | `15m` |
@@ -188,6 +190,41 @@ can't take it (wrong platform, unregistered Android app, peripheral firmware for
 characters (`{"override": true, "reason": "..."}`, or `armadactl deployments advance <id>
 --override --reason "..."`). The override is logged as `deployment.override` with who, the
 failed gates and the reason. It never replaces the second-person approval.
+
+## Rollout freezes and concurrency limits
+
+**Freezes** stop rollouts from offering new updates. Installs already under way finish; deployments
+keep their status, so lifting a freeze carries on where they were.
+
+- **Every rollout** (no selector) is the emergency stop: no device is offered a new update, no stage
+  advances (by the engine, or by hand: `advance` returns `409`), and no scheduled rollout starts.
+  Every deployment page shows it.
+- **Some devices** (a selector: labels such as `customer=acme` or `site=sg`, a channel, a group or
+  device IDs) holds just those devices. Unlike a [maintenance window](alerts.md#maintenance), a freeze needs
+  no end time and doesn't hold alerts.
+
+Freeze from the **Deployments** page (**Freeze…**), with `armadactl freezes create --reason "..."
+[--label site=sg] [--for 4h]`, or `POST /api/v1/freezes`. A reason is required and is shown on
+every rollout. A freeze lasts until it is lifted (`armadactl freezes lift <id>`) or until its
+`ends_at`. Operators can freeze and lift; both are logged (`rollouts.frozen`,
+`rollouts.unfrozen`). Lifted and ended freezes are listed for 100 days.
+
+**Concurrency limits** cap how many devices are updating at once:
+
+| Limit | Set with | Counts |
+|---|---|---|
+| Fleet | `-max-concurrent-updates 50` | every running or paused rollout |
+| Per label value | `-max-concurrent-updates-per site=2,customer=10` | devices sharing the value (2 per site); devices without the label aren't limited by it |
+| Per rollout | strategy `max_concurrent` | that rollout's devices |
+
+A device is "updating" from the moment it is offered an update until it reports how it ended
+(succeeded, failed, rolled back), or until the server fails it after `-update-timeout`. An offer the
+device hasn't started within 15 minutes stops holding a slot. A device over a limit simply isn't
+offered the update yet; it gets it on a later check-in, once others finish. Checking the limits
+and recording the offer happen as one step, so devices checking in at the same moment can't
+exceed them. `GET /api/v1/freezes` (and `armadactl freezes list`) shows the limits and how many
+devices are updating now; so do the metrics `armada_updates_in_flight`,
+`armada_rollout_freezes_active` and `armada_rollout_fleet_frozen`.
 
 ## Deployment states
 

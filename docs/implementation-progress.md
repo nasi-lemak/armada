@@ -5,9 +5,32 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-7 freezes and concurrency limits.
+Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
 
 ## Log
+
+### 2026-12-10 — P0-7 freezes and concurrency limits (done)
+
+- **Before:** the only way to hold rollouts was to pause each deployment, or a maintenance window,
+  which needs a selector and an end time and also holds alerts. Nothing limited how many devices
+  updated at once beyond stage percentages.
+- **Design:** `internal/server/freezes.go`. `rollout_freezes` (migration 27, JSON docs like
+  maintenance). Active = not lifted and before `ends_at`. `decideUpdate` drops a new offer for a
+  covered device (progress already recorded is left alone). A fleet-wide freeze also makes
+  `evaluateDeployment` skip advancing (auto-pause on failures still happens), `startScheduled`
+  skip, and manual `advance` return `409`. Limits: in flight = updates of running/paused
+  deployments that are downloading/installing, or pending and offered within 15 min
+  (`offerHold`); `Server.offerMu` makes check-then-record atomic. Lifted/ended freezes pruned
+  after 100 days (never an active one). Metrics, CLI (`armadactl freezes`), dashboard panel on
+  Deployments with a banner on each deployment.
+- **Tests:** `internal/server/freezes_test.go`: validation; fleet freeze keeps an existing offer
+  but makes no new one, shows on the deployment, refuses `advance`; lift (twice) resumes offers;
+  scoped freeze by label; timed freeze ends; events; pruning keeps active freezes; engine holds
+  stage advance and scheduled start until lift; 8 devices checking in concurrently with a fleet
+  limit of 3 and 1 per site get exactly 3 offers, never 2 in a site (without the lock this gets 5
+  or 6, checked); slot freed on success and after an unstarted offer expires; per-rollout
+  `max_concurrent`; negative value refused. Dashboard smoke: freeze, banner on a deployment, lift.
+  CLI checked by hand against a running server.
 
 ### 2026-12-10 — P0-6 deployment state machine (done)
 

@@ -230,6 +230,13 @@ CREATE INDEX IF NOT EXISTS notification_outbox_status ON notification_outbox(sta
 	{Version: 26, Name: "deployment revision", SQL: `
 ALTER TABLE deployments ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
 `},
+	{Version: 27, Name: "rollout freezes", SQL: `
+CREATE TABLE IF NOT EXISTS rollout_freezes (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+`},
 	// Append new migrations here.
 }
 

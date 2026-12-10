@@ -258,6 +258,23 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	e.sample("armada_notification_attempts_total", float64(s.outbox.dead.Load()), "result", "dead")
 	e.gauge("armada_webhook_queue_length", "Event webhook deliveries waiting to be sent.", float64(len(s.hooks.queue)))
 
+	// Rollout freezes and devices updating (what concurrency limits count).
+	if fz, err := s.activeFreezes(ctx, s.now()); err == nil {
+		fleet := 0.0
+		if fz.fleet() != nil {
+			fleet = 1
+		}
+		e.gauge("armada_rollout_freezes_active", "Rollout freezes in force (fleet-wide and scoped).", float64(len(fz)))
+		e.gauge("armada_rollout_fleet_frozen", "1 while every rollout is frozen.", fleet)
+	}
+	if inflight, err := s.store.InFlightUpdates(ctx, s.now().Add(-offerHold)); err == nil {
+		devs := map[string]bool{}
+		for _, u := range inflight {
+			devs[u.DeviceID] = true
+		}
+		e.gauge("armada_updates_in_flight", "Devices offered an update and not finished, as counted by the concurrency limits.", float64(len(devs)))
+	}
+
 	// Engine.
 	e.counter("armada_engine_ticks_total", "Rollout and alert engine passes.", float64(s.metrics.ticks.Load()))
 	e.counter("armada_engine_tick_errors_total", "Engine passes that failed.", float64(s.metrics.tickErrors.Load()))

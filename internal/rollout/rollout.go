@@ -277,6 +277,9 @@ func ValidateStrategy(s *api.Strategy) error {
 	if s.MinCompletionPercent < 0 || s.MinCompletionPercent > 100 || s.MaxUnresolvedPercent < 0 || s.MaxUnresolvedPercent > 100 {
 		return errString("min_completion_percent and max_unresolved_percent must be between 0 and 100")
 	}
+	if s.MaxConcurrent < 0 {
+		return errString("max_concurrent must not be negative")
+	}
 	for _, r := range []*float64{s.MaxRollbackRate, s.MaxOfflineRate} {
 		if r != nil && (*r < 0 || *r > 1) {
 			return errString("max_rollback_rate and max_offline_rate must be between 0 and 1")

@@ -1805,6 +1805,51 @@ func (s *Store) ListMaintenance(ctx context.Context) ([]*api.Maintenance, error)
 	return listDocs[api.Maintenance](ctx, s, "maintenance")
 }
 
+// PutFreeze creates or replaces a rollout freeze.
+func (s *Store) PutFreeze(ctx context.Context, f *api.RolloutFreeze) error {
+	f.Active = false // computed on read
+	return s.putDoc(ctx, "rollout_freezes", f.ID, f.CreatedAt, f)
+}
+
+// GetFreeze loads a rollout freeze.
+func (s *Store) GetFreeze(ctx context.Context, id string) (*api.RolloutFreeze, error) {
+	var f api.RolloutFreeze
+	return &f, s.getDoc(ctx, "rollout_freezes", id, &f)
+}
+
+// ListFreezes returns all rollout freezes, oldest first.
+func (s *Store) ListFreezes(ctx context.Context) ([]*api.RolloutFreeze, error) {
+	return listDocs[api.RolloutFreeze](ctx, s, "rollout_freezes")
+}
+
+// DeleteFreeze removes a rollout freeze.
+func (s *Store) DeleteFreeze(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "rollout_freezes", id)
+}
+
+// InFlightUpdates returns the updates of running and paused deployments
+// that a device is working on: downloading, installing, or offered since
+// pendingSince and not yet started.
+func (s *Store) InFlightUpdates(ctx context.Context, pendingSince time.Time) ([]*api.DeviceUpdate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+deviceUpdateCols+` FROM device_updates
+		WHERE deployment_id IN (SELECT id FROM deployments WHERE status IN (?,?))
+		AND (status IN (?,?) OR (status=? AND updated_at >= ?))`,
+		api.DeploymentRunning, api.DeploymentPaused, api.UpdateDownloading, api.UpdateInstalling, api.UpdatePending, ts(pendingSince))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*api.DeviceUpdate
+	for rows.Next() {
+		u, err := scanDeviceUpdate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // DeleteMaintenance removes a maintenance window.
 func (s *Store) DeleteMaintenance(ctx context.Context, id string) error {
 	return s.deleteDoc(ctx, "maintenance", id)

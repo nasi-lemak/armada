@@ -98,6 +98,8 @@ func run() error {
 	flag.DurationVar(&cfg.PushHold, "push-hold", envDur("ARMADA_PUSH_HOLD", cfg.PushHold), "how long agents' long-poll connections are held open, so actions reach them instantly (0 disables; keep below proxy idle timeouts)")
 	flag.DurationVar(&cfg.SessionTTL, "session-ttl", envDur("ARMADA_SESSION_TTL", cfg.SessionTTL), "sign users out of the dashboard after this long without activity")
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
+	flag.IntVar(&cfg.MaxConcurrentUpdates, "max-concurrent-updates", envInt("ARMADA_MAX_CONCURRENT_UPDATES", 0), "at most this many devices updating at once across all rollouts (0: no limit)")
+	perLabel := flag.String("max-concurrent-updates-per", env("ARMADA_MAX_CONCURRENT_UPDATES_PER", ""), "at most N devices sharing a label value updating at once, e.g. site=2,customer=10")
 	flag.IntVar(&cfg.NotifyWorkers, "notify-workers", envInt("ARMADA_NOTIFY_WORKERS", cfg.NotifyWorkers), "alert notifications sent at once (one per channel at a time)")
 	flag.IntVar(&cfg.NotifyMaxAttempts, "notify-max-attempts", envInt("ARMADA_NOTIFY_MAX_ATTEMPTS", cfg.NotifyMaxAttempts), "give up on an alert notification after this many failed attempts")
 	flag.DurationVar(&cfg.NotifyMaxAge, "notify-max-age", envDur("ARMADA_NOTIFY_MAX_AGE", cfg.NotifyMaxAge), "give up on an alert notification not delivered within this long")
@@ -162,6 +164,11 @@ func run() error {
 	flag.StringVar(&cfg.SMTPRelay.Username, "smtp-username", env("ARMADA_SMTP_USERNAME", ""), "SMTP relay user name")
 	flag.StringVar(&cfg.SMTPRelay.From, "smtp-from", env("ARMADA_SMTP_FROM", ""), "From address for relayed alert email, e.g. alerts@fleet.example.com")
 	flag.Parse()
+	limits, err := parseLabelLimits(*perLabel)
+	if err != nil {
+		return fmt.Errorf("-max-concurrent-updates-per: %w", err)
+	}
+	cfg.MaxConcurrentPerLabel = limits
 	cfg.GroupLabels = nil
 	for _, k := range strings.Split(*groupLabels, ",") {
 		if k = strings.TrimSpace(k); k != "" {
@@ -452,4 +459,21 @@ func restoreOrVerify(restoreFrom, verifyFile, dataDir, identityFile string) erro
 	}
 	fmt.Printf("restored into %s: %s\nStart the server with -data-dir %s. Devices keep their keys and reconnect by themselves.\n", dataDir, info, dataDir)
 	return nil
+}
+
+// parseLabelLimits reads "site=2,customer=10".
+func parseLabelLimits(s string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if k = strings.TrimSpace(k); !ok || k == "" || err != nil || n < 1 {
+			return nil, fmt.Errorf("%q: want label=number, e.g. site=2", part)
+		}
+		out[k] = n
+	}
+	return out, nil
 }

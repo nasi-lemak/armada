@@ -43,9 +43,69 @@ function strategyFields() {
   return f;
 }
 
+// Rollout freezes: the emergency stop for every rollout, or for some
+// devices (a customer, a site), and the concurrency limits in force.
+function freezePanel(onChange) {
+  const box = h('section', { 'aria-label': 'Rollout freezes' });
+  const form = h('form', { class: 'card hidden mb stack' });
+  const scopeIn = h('input', { placeholder: 'empty: every rollout; or site=sg customer=acme', 'aria-label': 'Freeze labels' });
+  const reasonIn = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'incident 42: bad batch', 'aria-label': 'Freeze reason' });
+  const forSel = h('select', { 'aria-label': 'Freeze duration' },
+    [['', 'until lifted'], ['3600', '1 hour'], ['14400', '4 hours'], ['86400', '1 day'], ['604800', '1 week']].map(([v, t]) => h('option', { value: v }, t)));
+  append(form, h('h2', {}, 'Freeze rollouts'),
+    h('p', { class: 'muted' }, 'No new updates are offered to the devices it covers; installs already under way finish. ' +
+      'A freeze of every rollout also stops stages advancing and scheduled rollouts starting.'),
+    h('div', { class: 'form-grid' },
+      h('label', {}, 'Devices (labels)', scopeIn),
+      h('label', {}, 'Reason', reasonIn),
+      h('label', {}, 'For', forSel)),
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn danger', type: 'submit' }, 'Freeze'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => form.classList.add('hidden') }, 'Cancel')));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    let labels;
+    try { labels = parseLabels(scopeIn.value); } catch (err) { toast(err.message, true); return; }
+    const body = { reason: reasonIn.value, selector: { labels } };
+    if (forSel.value) body.ends_at = new Date(Date.now() + Number(forSel.value) * 1000).toISOString();
+    if (!Object.keys(labels).length && !confirm('Freeze every rollout? No device is offered a new update until the freeze is lifted.')) return;
+    if (await guard(() => api('POST', '/api/v1/freezes', body), 'Rollouts frozen')) {
+      form.classList.add('hidden');
+      reasonIn.value = scopeIn.value = '';
+      onChange();
+    }
+  };
+  const scopeText = f => {
+    const parts = [f.selector.channel && 'channel ' + f.selector.channel, f.selector.group && 'group ' + groupName(f.selector.group),
+      ...sortedEntries(f.selector.labels).map(([k, v]) => k + '=' + v),
+      f.selector.device_ids && f.selector.device_ids.length && f.selector.device_ids.length + ' device(s)'].filter(Boolean);
+    return parts.length ? 'Rollouts to ' + parts.join(' ') : 'All rollouts';
+  };
+  const render = l => {
+    const active = (l.freezes || []).filter(f => f.active);
+    const lim = l.limits;
+    const limits = [lim.max_concurrent ? `at most ${lim.max_concurrent} at once` : null,
+      ...sortedEntries(lim.per_label).map(([k, n]) => `${n} per ${k}`)].filter(Boolean);
+    replace(box, form,
+      ...active.map(f => h('div', { class: 'banner', role: 'status' },
+        h('strong', {}, scopeText(f) + ' frozen'), ` by ${f.created_by}: ${f.reason}`,
+        f.ends_at ? h('span', { class: 'muted' }, ` · until ${new Date(f.ends_at).toLocaleString()}`) : null, ' ',
+        h('button', { class: 'btn small need-operator', onclick: async () => {
+          if (confirm(`Lift this freeze? ${scopeText(f)} carry on.`) && await guard(() => api('POST', `/api/v1/freezes/${f.id}/lift`), 'Freeze lifted')) onChange();
+        } }, 'Lift'))),
+      h('p', { class: 'muted' }, `${lim.in_flight} device${lim.in_flight === 1 ? '' : 's'} updating now` +
+        (limits.length ? ` (limit: ${limits.join(', ')})` : '') + '.'));
+  };
+  return {
+    node: box,
+    open: () => { form.classList.remove('hidden'); reasonIn.focus(); },
+    load: async () => render(await api('GET', '/api/v1/freezes')),
+  };
+}
+
 async function viewDeployments(root) {
   const list = h('div', { class: 'card flush' });
   const form = h('div', { class: 'card hidden' });
+  const freezes = freezePanel(() => refresh());
   const relSel = h('select', { required: true, 'aria-label': 'Release' });
   const nameIn = h('input', { placeholder: 'optional', 'aria-label': 'Name' });
   const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Channel' });
@@ -114,9 +174,11 @@ async function viewDeployments(root) {
       replace(relSel, rels.map(r => h('option', { value: r.id }, `${r.package} ${r.version} (${r.channel}${r.os || r.arch ? ', ' + (r.os || 'any') + '/' + (r.arch || 'any') : ''})`)));
       form.classList.remove('hidden');
       relSel.focus();
-    } }, 'New deployment')), h('div', { class: 'mb' }, form), list);
+    } }, 'New deployment'),
+    h('button', { class: 'btn need-operator', onclick: () => freezes.open() }, 'Freeze…')), freezes.node, h('div', { class: 'mb' }, form), list);
 
   async function refresh() {
+    await freezes.load();
     const deps = await api('GET', '/api/v1/deployments');
     replace(list, table(['Deployment', 'Status', 'Stage', 'Progress', 'Created'],
       deps.map(d => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/deployments/' + d.id; } },
@@ -178,6 +240,9 @@ async function viewDeployment(root, id) {
     if (open && last) buttons.push(h('button', { class: 'btn', title: 'Stop offering this release, including to devices enrolled later', onclick: () => confirm('Mark this rollout complete? It stops offering the release to devices that have not updated yet.') && op('complete', 'Marked complete') }, 'Complete'));
     if (open) buttons.push(h('button', { class: 'btn danger', onclick: () => confirm('Abort this rollout? Devices that already updated keep the new version.') && op('abort', 'Aborted') }, 'Abort'));
     replace(head, h('div', { class: 'crumb' }, h('a', { href: '#/deployments' }, 'Deployments'), ' / ', d.id),
+      det.frozen ? h('div', { class: 'banner', role: 'status' }, h('strong', {}, 'All rollouts are frozen'),
+        ` by ${det.frozen.created_by}: ${det.frozen.reason}. No new devices are offered updates and stages don't advance until it is lifted on the `,
+        h('a', { href: '#/deployments' }, 'Deployments'), ' page.') : null,
       pageHead(d.name, h('span', {}, badge(d.status), ' ', d.status_reason || '',
         d.created_by ? h('div', { class: 'muted' }, 'started by ' + d.created_by + (d.approved_by ? ' · approved by ' + d.approved_by : d.needs_approval ? ' · needs approval by someone else to go past the first stage' : '')) : null), ...buttons.map(b => (b.classList.add('need-operator'), b))));
 

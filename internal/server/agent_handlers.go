@@ -279,6 +279,16 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 			dec.Offer = nil
 		}
 	}
+	if dec.Offer != nil && dec.Offer.Progress == nil {
+		// So does a rollout freeze.
+		fz, err := s.activeFreezes(ctx, now)
+		if err != nil {
+			return nil, err
+		}
+		if fz.covering(dev) != nil {
+			dec.Offer = nil
+		}
+	}
 	for _, c := range dec.Confirmed {
 		c.Progress.Status = api.UpdateSucceeded
 		c.Progress.Message = "device reports version " + c.Release.Version
@@ -293,6 +303,19 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 	}
 	c := dec.Offer
 	if c.Progress == nil {
+		if s.limitsOn(c.Deployment) {
+			// Check the limits and record the offer as one step.
+			s.offerMu.Lock()
+			defer s.offerMu.Unlock()
+			reason, err := s.overLimit(ctx, dev, c.Deployment, now)
+			if err != nil {
+				return nil, err
+			}
+			if reason != "" {
+				s.log.Debug("update held by a concurrency limit", "device", dev.ID, "deployment", c.Deployment.ID, "limit", reason)
+				return nil, nil
+			}
+		}
 		u := &api.DeviceUpdate{
 			DeploymentID: c.Deployment.ID,
 			DeviceID:     dev.ID,

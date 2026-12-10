@@ -1113,8 +1113,11 @@ func describeWindows(st api.Strategy) string {
 // startScheduled starts deployments whose start time has come.
 func (s *Server) startScheduled(ctx context.Context, now time.Time) error {
 	deps, err := s.store.ListDeployments(ctx, api.DeploymentScheduled)
-	if err != nil {
+	if err != nil || len(deps) == 0 {
 		return err
+	}
+	if f, err := s.fleetFreeze(ctx, now); err != nil || f != nil {
+		return err // frozen: they start once the freeze is lifted
 	}
 	for _, d := range deps {
 		if d.Strategy.StartAt != nil && d.Strategy.StartAt.After(now) {
@@ -1142,6 +1145,8 @@ type deploymentDetail struct {
 	// Progression is the evidence for advancing the current stage (running
 	// and paused deployments).
 	Progression *api.Progression `json:"progression,omitempty"`
+	// Frozen is the fleet-wide freeze holding every rollout, if any.
+	Frozen *api.RolloutFreeze `json:"frozen,omitempty"`
 }
 
 func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
@@ -1156,6 +1161,14 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	s.markApproval(d)
 	det := deploymentDetail{Deployment: d}
+	if !rollout.DeploymentFinal(d.Status) {
+		f, err := s.fleetFreeze(ctx, s.now())
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		det.Frozen = f
+	}
 	if det.Release, err = s.store.GetRelease(ctx, d.ReleaseID); err != nil {
 		s.internalError(w, err)
 		return
@@ -1283,6 +1296,13 @@ func (s *Server) deploymentOp(ctx context.Context, id, op string, req api.Deploy
 		return nil, nil, &opError{code: http.StatusConflict, msg: err.Error()}
 	case done:
 		return d, nil, nil // already done: repeating an operation is safe
+	}
+	if op == "advance" {
+		if f, err := s.fleetFreeze(ctx, now); err != nil {
+			return internal(err)
+		} else if f != nil {
+			return nil, nil, &opError{code: http.StatusConflict, msg: "rollouts are frozen (" + f.Reason + "); lift the freeze first"}
+		}
 	}
 	if op == "advance" && s.needsApproval(d) {
 		return nil, nil, &opError{code: http.StatusConflict, msg: "this rollout can't go past its first stage until someone other than " + d.CreatedBy + " approves it"}
@@ -1424,6 +1444,10 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		return err
 	}
 	ev := rollout.Evaluate(d, int64(now.Sub(d.StageStartedAt).Seconds()), c)
+	frozen, err := s.fleetFreeze(ctx, now)
+	if err != nil {
+		return err
+	}
 	from := d.Status
 	// save writes the change unless an operator changed the deployment
 	// since it was read; then the next tick decides again.
@@ -1456,6 +1480,8 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		}
 	case ev.Advance && !rollout.WindowOpen(d.Strategy, now):
 		// Soak time is up but the rollout window is closed: advance when it opens.
+	case ev.Advance && frozen != nil:
+		// The fleet is frozen: advance once it is lifted.
 	case ev.Advance && s.needsApproval(d):
 		reason := fmt.Sprintf("waiting for approval to go past %d%% (someone other than %s)", d.CurrentPercent(), d.CreatedBy)
 		if d.StatusReason != reason {

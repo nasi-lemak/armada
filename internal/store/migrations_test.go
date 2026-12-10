@@ -216,6 +216,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"24 durable action delivery 37cee73df06f",
 		"25 notification outbox 8c11e96e801b",
 		"26 deployment revision c4f01075cfad",
+		"27 rollout freezes 671b96570e00",
 	}
 	var got []string
 	for i, m := range migrations {

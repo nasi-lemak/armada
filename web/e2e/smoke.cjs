@@ -437,6 +437,19 @@ async function visit(page, who, hash, expectHeading) {
   }
   for (const p of await a11y.check(admin, 'admin #/deployments preview')) fail('accessibility: ' + p);
   if ((await api('GET', '/api/v1/deployments')).length !== before) fail('preview created a deployment');
+  // Freeze every rollout from the Deployments page, see it on a rollout, lift it.
+  await admin.click('#view button:has-text("Freeze…")');
+  await admin.fill('#view input[aria-label="Freeze reason"]', 'smoke test freeze');
+  await admin.click('#view form button[type="submit"]:has-text("Freeze")');
+  await admin.waitForSelector('#view .banner:has-text("All rollouts frozen")', { timeout: 5000 }).catch(e => fail('no freeze banner' + why(e)));
+  for (const p of await a11y.check(admin, 'admin #/deployments frozen')) fail('accessibility: ' + p);
+  if ((await api('GET', '/api/v1/freezes')).freezes.filter(f => f.active).length !== 1) fail('the freeze was not created');
+  await admin.goto(base + '/#/deployments/' + catchUp.id);
+  await admin.waitForSelector('#view .banner:has-text("All rollouts are frozen")', { timeout: 5000 }).catch(e => fail('deployment page does not show the freeze' + why(e)));
+  await admin.goto(base + '/#/deployments');
+  await admin.click('#view .banner button:has-text("Lift")');
+  await admin.waitForSelector('#view .banner', { state: 'detached', timeout: 5000 }).catch(e => fail('freeze banner stayed after lifting' + why(e)));
+  if ((await api('GET', '/api/v1/freezes')).freezes.some(f => f.active)) fail('the freeze was not lifted');
   await admin.goto(base + '/?customer=acme#/devices');
   await admin.waitForTimeout(1200);
   const pickedRows = await admin.$$eval('#view table tbody tr', rows => rows.map(r => r.textContent));

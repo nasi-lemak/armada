@@ -375,6 +375,56 @@ type Strategy struct {
 	// stage before the last includes, so a small fleet's 5% canary isn't
 	// empty. 0 means the default, 1.
 	MinStageDevices int `json:"min_stage_devices,omitempty"`
+	// MaxConcurrent is how many of this rollout's devices may be updating
+	// (offered and not finished) at once. 0: no limit of its own (the
+	// server's limits still apply).
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+}
+
+// RolloutFreeze stops rollouts from offering new updates. With an empty
+// selector it freezes the whole fleet, which also stops stages advancing
+// and scheduled rollouts starting. Installs already under way finish.
+type RolloutFreeze struct {
+	ID string `json:"id"`
+	// Selector picks the frozen devices (labels such as customer=acme or
+	// site=sg, a channel, a group); empty means every device.
+	Selector  Selector   `json:"selector"`
+	Reason    string     `json:"reason"`
+	CreatedBy string     `json:"created_by,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	EndsAt    *time.Time `json:"ends_at,omitempty"` // lifts itself then; nil: until lifted
+	LiftedBy  string     `json:"lifted_by,omitempty"`
+	LiftedAt  *time.Time `json:"lifted_at,omitempty"`
+	Active    bool       `json:"active"` // computed on read
+}
+
+// FleetWide reports whether the freeze covers every device.
+func (f *RolloutFreeze) FleetWide() bool {
+	return f.Selector.Channel == "" && f.Selector.Group == "" && len(f.Selector.Labels) == 0 && len(f.Selector.DeviceIDs) == 0
+}
+
+// CreateFreezeRequest freezes rollouts.
+type CreateFreezeRequest struct {
+	Selector Selector   `json:"selector"`
+	Reason   string     `json:"reason"`
+	EndsAt   *time.Time `json:"ends_at,omitempty"`
+}
+
+// RolloutLimits are the server's limits on devices updating at once.
+type RolloutLimits struct {
+	// MaxConcurrent across the fleet; 0: none.
+	MaxConcurrent int `json:"max_concurrent"`
+	// PerLabel limits devices sharing a label value, e.g. {"site": 2}: at
+	// most 2 devices of each site at once.
+	PerLabel map[string]int `json:"per_label,omitempty"`
+	// InFlight is how many devices are updating now.
+	InFlight int `json:"in_flight"`
+}
+
+// FreezeList is GET /api/v1/freezes.
+type FreezeList struct {
+	Freezes []*RolloutFreeze `json:"freezes"`
+	Limits  RolloutLimits    `json:"limits"`
 }
 
 // Deployment rolls a release out to a set of devices.
