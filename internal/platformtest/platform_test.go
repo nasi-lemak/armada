@@ -10,8 +10,11 @@
 // throwaway CI machines (.github/workflows/platforms.yml).
 //
 // "direct" runs the agent as a plain process instead, to check the test
-// itself anywhere (Linux and macOS: a self-update replaces the process in
-// place there, which on Windows needs the service).
+// itself anywhere (not Windows, where it needs the service).
+//
+// ARMADA_PLATFORM_LEGACY_REF=<git commit> builds the first agent (1.0.0)
+// from that commit instead, to check that an agent from before the
+// supervisor (P0-5) updates into it without re-enrolling.
 package platformtest
 
 import (
@@ -56,7 +59,13 @@ func TestPlatform(t *testing.T) {
 	}
 	e := &env{t: t, mode: mode, dir: t.TempDir(), logs: &bytes.Buffer{}}
 	server := e.build("armada-server", "")
-	v1 := e.build("armada-agent", "1.0.0")
+	legacy := os.Getenv("ARMADA_PLATFORM_LEGACY_REF")
+	var v1 string
+	if legacy != "" {
+		v1 = e.buildLegacy(legacy, "1.0.0")
+	} else {
+		v1 = e.build("armada-agent", "1.0.0")
+	}
 	v2 := e.build("armada-agent", "1.0.1")
 	e.startServer(server)
 
@@ -97,11 +106,13 @@ func TestPlatform(t *testing.T) {
 	})
 	switch {
 	case pid == "":
-	case runtime.GOOS == "windows":
-		// The agent exits; the service's recovery settings start it again.
+	case legacy != "" && runtime.GOOS == "windows":
+		// Before the supervisor the agent exited and the service's recovery
+		// settings started it again.
 		e.waitFor("the service manager to start the agent again", func() bool { p := e.servicePID(); return p != "" && p != pid })
 	default:
-		// On Linux and macOS it replaces itself in the same process.
+		// The service process is the supervisor (or, before it, the agent
+		// re-executed itself in place): the service manager sees no restart.
 		if p := e.servicePID(); p != pid {
 			t.Errorf("service process changed from %s to %q; the agent should restart in place", pid, p)
 		}
@@ -117,13 +128,43 @@ func TestPlatform(t *testing.T) {
 		pk, _ := d["packages"].(map[string]any)
 		return pk["armada-agent"] == "1.0.1" && d["status"] == "online"
 	})
-	if bin := installedBinary(); e.mode == "install" && bin != "" {
+	if bin := installedBinary(); e.mode == "install" && bin != "" && legacy == "" {
+		// Self-updates run from a slot; the installed binary (the
+		// supervisor) is replaced only by installing again. (A legacy agent
+		// replaced it in place, so it is 1.0.1 after the migration.)
 		out, err := exec.Command(bin, "-version").CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "1.0.1") {
-			t.Errorf("%s -version after the update: %s %v", bin, out, err)
+		if err != nil || !strings.Contains(string(out), "1.0.0") {
+			t.Errorf("%s -version after the update: %s %v (the installed binary should be unchanged)", bin, out, err)
 		}
 	}
 	t.Log("updated to 1.0.1")
+
+	// 4. A release that crashes on start: the supervisor goes back to 1.0.1
+	// and the device reports the rollback.
+	broken := e.build("brokenagent", "1.0.2")
+	rel = e.upload(broken, "1.0.2")
+	var dep struct{ ID string }
+	e.call("POST", "/api/v1/deployments", map[string]any{"name": "agent 1.0.2", "release_id": rel,
+		"selector": map[string]any{"device_ids": []string{e.device}}, "strategy": map[string]any{"stages": []int{100}}}, &dep, 201)
+	e.waitFor("the broken update to be rolled back", func() bool {
+		var det struct {
+			Updates []struct{ Status, Message string }
+		}
+		e.call("GET", "/api/v1/deployments/"+dep.ID, nil, &det, 200)
+		for _, u := range det.Updates {
+			if u.Status == "rolled_back" {
+				t.Logf("rolled back: %s", u.Message)
+				return true
+			}
+		}
+		return false
+	})
+	rolledBack := time.Now()
+	e.waitFor("the agent to keep running 1.0.1", func() bool {
+		d := e.getDevice()
+		pk, _ := d["packages"].(map[string]any)
+		return pk["armada-agent"] == "1.0.1" && e.seenSince(rolledBack)
+	})
 	if e.mode == "install" {
 		e.uninstall()
 	}
@@ -144,10 +185,35 @@ func (e *env) build(cmd, version string) string {
 	if version != "" {
 		ld += " -X github.com/nasi-lemak/armada/internal/agent.Version=" + version
 	}
-	c := exec.Command("go", "build", "-ldflags", ld, "-o", out, "../../cmd/"+cmd)
+	src := "../../cmd/" + cmd
+	if cmd == "brokenagent" {
+		src = "./testdata/brokenagent"
+	}
+	c := exec.Command("go", "build", "-ldflags", ld, "-o", out, src)
 	c.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := c.CombinedOutput(); err != nil {
 		e.t.Fatalf("build %s: %v\n%s", cmd, err, b)
+	}
+	return out
+}
+
+// buildLegacy builds the agent from an older commit.
+func (e *env) buildLegacy(ref, version string) string {
+	src := filepath.Join(e.dir, "legacy-src")
+	if out, err := exec.Command("git", "worktree", "add", "--detach", src, ref).CombinedOutput(); err != nil {
+		e.t.Fatalf("git worktree add %s: %v\n%s", ref, err, out)
+	}
+	e.t.Cleanup(func() { exec.Command("git", "worktree", "remove", "--force", src).Run() })
+	name := "armada-agent-legacy-" + version
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	out := filepath.Join(e.dir, name)
+	c := exec.Command("go", "build", "-ldflags", "-X github.com/nasi-lemak/armada/internal/agent.Version="+version, "-o", out, "./cmd/armada-agent")
+	c.Dir = src
+	c.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if b, err := c.CombinedOutput(); err != nil {
+		e.t.Fatalf("build legacy agent at %s: %v\n%s", ref, err, b)
 	}
 	return out
 }

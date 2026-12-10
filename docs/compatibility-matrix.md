@@ -17,12 +17,12 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 
 | Platform | Build | Unit | Integration | VM (install, service, self-update) | Physical | Notes |
 |---|---|---|---|---|---|---|
-| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest | — | Reference platform. |
+| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest | — | Reference platform. Supervisor + broken-release rollback and migration from a pre-supervisor agent verified with real binaries (platform test, direct mode) in development. |
 | Linux arm64 | ✅ | — | — | — | — | Same code as amd64; no ARM runner yet. |
 | Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
 | Linux 386, riscv64 | ✅ | — | — | — | — | |
-| macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64) | — | Intel not run in CI. |
-| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | |
+| macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64), before the supervisor | — | Intel not run in CI. The supervisor (P0-5) needs a new Platforms run. |
+| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths), before the supervisor | — | The supervisor runs inside the service and stops the agent by closing its input; needs a new Platforms run. |
 | Windows arm64 | ✅ | — | — | — | — | |
 | FreeBSD | ✅ | — | — | — | — | Health subset only. |
 | Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests (5) | — | — | — | Lint passes; no emulator job; no physical device validation recorded. |

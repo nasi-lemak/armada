@@ -48,6 +48,7 @@
 | `allow_remote_settings` | `true` | Whether `agent` profiles may override `maintenance_window` and `auto_update` |
 | `reboot_command` | `["systemctl","reboot"]` | |
 | `command_timeout` | `10m` | Applies to hooks and exec actions |
+| `self_update_health_timeout` | `10m` | How long a self-updated agent has to complete a heartbeat before the [supervisor](#self-update-safety) goes back to the previous one |
 
 ## Checking a device's setup
 
@@ -120,6 +121,7 @@ disk, say) is reported as failed, not succeeded.
   enrollment token).
 - Removing `state.json` makes the device enroll again; the copy is not used then.
 - `armada-agent doctor` reports a damaged state file and whether the copy can restore it.
+- `state_dir/agent/` holds the [supervisor's](#self-update-safety) slots and record.
 - `state_dir/actions/` journals remote actions so each runs once and its result survives a restart
   (see [action delivery](api.md#action-delivery)). Entries are removed a day after their result is
   delivered.
@@ -152,11 +154,48 @@ Without it, the agent reports the last version it installed.
 
 ## Self-update safety
 
-The agent stages the new binary and runs `-version` on it to check that it starts and is
-the expected version. It then swaps the binary (keeping `armada-agent.prev`) and re-execs.
-The new process confirms the update after its first successful heartbeat. If the new
-binary starts three times without completing a heartbeat, the agent restores the previous
-binary and reports `rolled_back`.
+The binary the service manager starts (`/usr/local/bin/armada-agent`, or
+`C:\Program Files\Armada\armada-agent.exe`) is a small **supervisor**: it runs the agent as a
+child process and is itself never replaced by a self-update. The agent runs from one of two slots
+in the state directory, or from the installed binary until the first self-update:
+
+```
+state_dir/agent/slots/a/armada-agent
+state_dir/agent/slots/b/armada-agent
+state_dir/agent/slots.json     which slot is active, any update being tried, how the last one ended
+```
+
+A self-update:
+
+1. writes the new binary into the slot not in use, flushed to disk, and runs `-version` on it to
+   check it starts and is the expected version;
+2. records the pending update in `state.json`, then writes an activation request for the
+   supervisor (both flushed to disk), and exits;
+3. the supervisor counts the boot in `slots.json` **before** starting the new binary, so even a
+   binary that takes the machine down uses up an attempt;
+4. the new agent confirms to the supervisor after its first successful heartbeat, and only then
+   reports `succeeded` and becomes the active slot.
+
+If the new binary exits three times without confirming, or hasn't confirmed within
+`self_update_health_timeout` (default 10 minutes) of its first start, the supervisor stops it and
+goes back to the slot that was running before. That agent reports `rolled_back` with the reason
+("exited 3 times without reporting healthy", "did not report healthy within 10m0s"). This works
+when the new binary crashes immediately, hangs, or can't reach the server.
+
+- **Installing again wins.** If the installed binary changes (a package upgrade, running the
+  installer again), the supervisor runs it instead of the self-updated slot.
+- **`armada-agent -version`** prints the installed (supervisor) binary's version. The running
+  agent's version is what the dashboard shows; `armada-agent doctor` says which slot runs and how
+  the last self-update went.
+- **Restarts** (the `restart-agent` action, a self-update) are done by the supervisor, so the
+  service manager sees one long-running process.
+- **Stopping:** the supervisor closes the agent's input and waits 30 seconds before killing it.
+- **Older agents** (before the supervisor) update themselves the old way, by replacing the
+  installed binary; the new binary then starts as the supervisor. No re-enrollment is needed.
+- **`-no-supervisor`** (or `ARMADA_NO_SUPERVISOR=1`) runs the agent in one process, as before:
+  for containers whose image is replaced instead of self-updated, or debugging. Self-updates then
+  swap the binary in place (keeping `armada-agent.prev`) and roll back after three starts without
+  a heartbeat, which can't help a binary that crashes before it gets that far.
 
 ---
 

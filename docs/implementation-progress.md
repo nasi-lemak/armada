@@ -5,9 +5,47 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-5 agent supervisor (crash-safe self-update), then P0-6 deployment state machine.
+P0-6 deployment state machine, then P0-7 freezes and concurrency limits. Pending: a Platforms
+workflow run (macOS, Windows) for the P0-5 supervisor.
 
 ## Log
+
+### 2026-12-10 — P0-5 crash-safe agent self-update (done on Linux)
+
+- **Design:** the installed `armada-agent` is now a supervisor by default
+  (`internal/agent/supervisor.go`, `cmd/armada-agent/main.go`): it runs the agent as a child from
+  `state_dir/agent/slots/{a,b}` or from itself ("base"), and is never replaced by a self-update.
+  The protocol is three files: `slots.json` (supervisor only), `activate.json` (agent → supervisor,
+  written after the pending record in `state.json`), `confirm.json` (agent → supervisor, per boot
+  ID, written after the first successful heartbeat and before the success report). Exit code 75
+  asks for a restart. The supervisor stops the agent by closing its stdin (portable to Windows),
+  then kills it after 30 s.
+- **Rollback rules:** boots counted durably before each candidate start; 3 unconfirmed exits or no
+  confirmation within `self_update_health_timeout` (10 min) → back to the previous slot with a
+  recorded reason, which the returning agent reports as `rolled_back`. A changed launcher binary
+  (package upgrade, reinstall) takes over. A damaged `slots.json` is set aside and the launcher runs.
+- **Migration:** older agents replace the installed binary in place as before; the new binary
+  starts as the supervisor. Verified by building 1.0.0 from `bdeee37` in the platform test
+  (`ARMADA_PLATFORM_LEGACY_REF`).
+- **Tests:** `internal/agent/supervisor_test.go` runs copies of the test binary as fake agents:
+  healthy promotion (twice, alternating slots), immediate crash ×3 → rollback, hang and
+  ignore-stop → deadline rollback and kill, boot count surviving supervisor restarts, refused
+  activations (missing binary, bad slot name), reinstalled launcher wins, damaged record; agent
+  side: slot staging + pending record + activation before restart, wrong-version binary refused,
+  rollback report carries the supervisor's reason, no success report if the confirmation can't be
+  written. Race detector clean (×4). `internal/platformtest` (direct mode, real binaries, real
+  server, Linux): enroll, restart in place, update to 1.0.1, crashing 1.0.2 rolled back with
+  "exited 3 times without reporting healthy", still 1.0.1 online; same with the legacy 1.0.0.
+- **Found on the way:** the first version deadlocked when the supervisor's log and the agent's
+  output shared a locked writer (as in `main`); unit tests passed a plain buffer and missed it.
+  The platform test caught it. Fixed, and the promotion test now uses the same wiring.
+- **Behaviour changes:** `armada-agent -version` reports the installed binary, not the running
+  slot (the platform test now asserts the installed binary is unchanged after a self-update). On
+  Windows, `restart-agent` no longer restarts the service process. The Platforms workflow gained
+  a `legacy_ref` input and a crashing-release step.
+- **Limits:** not yet run on macOS and Windows (Platforms workflow). A release healthy for the
+  deadline that breaks later isn't rolled back by the supervisor. Two copies of the binary are kept
+  in the state directory.
 
 ### 2026-12-10 — P0-4 durable notification outbox (done)
 

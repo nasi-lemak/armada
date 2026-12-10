@@ -6,9 +6,17 @@ name: Platforms
 # dashboard and updates itself (internal/platformtest).
 #
 # It runs only when started by hand (Actions -> Platforms -> Run workflow),
-# e.g. before a release: macOS and Windows minutes cost more.
+# e.g. before a release: macOS and Windows minutes cost more. Also, a
+# release that crashes on start is rolled out and must be rolled back by the
+# supervisor. With legacy_ref, the first agent is built from that commit,
+# to check an older agent updates into the current one.
 on:
   workflow_dispatch:
+    inputs:
+      legacy_ref:
+        description: Build the first agent from this commit (e.g. the last release) to test upgrading from it
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -23,10 +31,13 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # legacy_ref may be any commit
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install, restart and update the agent
         env:
           ARMADA_PLATFORM_TEST: install
+          ARMADA_PLATFORM_LEGACY_REF: ${{ inputs.legacy_ref }}
         run: go test -count=1 -v -timeout 20m -run TestPlatform ./internal/platformtest

@@ -118,6 +118,10 @@ type Config struct {
 	RebootCommand []string `json:"reboot_command,omitempty"`
 	// CommandTimeout bounds install, health, rollback and exec commands (default 10m).
 	CommandTimeout Duration `json:"command_timeout,omitempty"`
+	// SelfUpdateHealthTimeout is how long a self-updated agent has to
+	// complete a heartbeat before the supervisor goes back to the previous
+	// one (default 10m).
+	SelfUpdateHealthTimeout Duration `json:"self_update_health_timeout,omitempty"`
 
 	// Packages maps package names to install instructions. The agent always
 	// manages its own package ("armada-agent") without configuration.

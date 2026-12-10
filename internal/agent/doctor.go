@@ -79,6 +79,8 @@ func Doctor(ctx context.Context, cfg *Config, configPath string) []DoctorCheck {
 	// State directory: holds the device key.
 	st, stateOK := doctorStateDir(cfg.StateDir, add)
 
+	doctorSelfUpdate(cfg.StateDir, time.Now(), add)
+
 	// Enrollment.
 	enrolled := st.DeviceID != "" && st.DeviceKey != ""
 	switch {
@@ -342,4 +344,33 @@ func loopbackHost(host string) bool {
 // redactURL drops a password from a proxy URL.
 func redactURL(u *url.URL) string {
 	return u.Redacted()
+}
+
+// doctorSelfUpdate reports which agent binary the supervisor runs and how
+// the last self-update went.
+func doctorSelfUpdate(stateDir string, now time.Time, add func(status, title, detail, fix string)) {
+	const title = "Self-update"
+	st, err := ReadSlotState(stateDir)
+	switch {
+	case err != nil:
+		add(DoctorWarn, title, err.Error()+".", "The supervisor sets it aside and runs the installed agent when it next starts.")
+		return
+	case st == nil:
+		add(DoctorInfo, title, "The supervisor hasn't run here yet (or the agent runs with -no-supervisor): self-updates replace the binary in place.", "")
+		return
+	}
+	running := "the installed agent"
+	if st.Active != slotBase {
+		running = fmt.Sprintf("agent %s from slot %s (in %s)", st.ActiveVersion, st.Active, filepath.Join(supervisorDir(stateDir), "slots"))
+	}
+	if st.Pending != nil {
+		add(DoctorInfo, title, fmt.Sprintf("Trying agent %s (boot %d); otherwise running %s.", st.Pending.Version, st.Pending.Boots, running), "")
+		return
+	}
+	if l := st.Last; l != nil && l.Status == "rolled_back" && now.Sub(l.At) < 7*24*time.Hour {
+		add(DoctorWarn, title, fmt.Sprintf("Running %s. The update to %s was rolled back %s: %s.", running, l.Version, l.At.Local().Format(time.DateTime), l.Message),
+			"Check that release on a test device; the agent's log has its output.")
+		return
+	}
+	add(DoctorOK, title, "Running "+running+"; a failed self-update goes back to it.", "")
 }

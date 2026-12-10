@@ -24,7 +24,8 @@ type PendingSelfUpdate struct {
 	ReleaseID    string    `json:"release_id"`
 	Version      string    `json:"version"`
 	FromVersion  string    `json:"from_version"`
-	BackupPath   string    `json:"backup_path"`
+	BackupPath   string    `json:"backup_path,omitempty"` // without a supervisor
+	Slot         string    `json:"slot,omitempty"`        // with one
 	Starts       int       `json:"starts"`
 	StartedAt    time.Time `json:"started_at"`
 }

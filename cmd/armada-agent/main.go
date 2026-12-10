@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/nasi-lemak/armada/internal/agent"
@@ -36,6 +37,7 @@ func run() (err error) {
 		installSvc  = flag.Bool("install-service", false, "Windows: install (or update) the armada-agent service, starting at boot with this -config, and exit")
 		removeSvc   = flag.Bool("uninstall-service", false, "Windows: stop and remove the armada-agent service, and exit")
 		doctor      = flag.Bool("doctor", false, "check this device's setup (config, state directory, enrollment, reaching the server, certificate, clock) and exit; also: armada-agent doctor")
+		noSupervise = flag.Bool("no-supervisor", envBool("ARMADA_NO_SUPERVISOR"), "run the agent in this process, without the supervisor that makes self-updates crash-safe (ARMADA_NO_SUPERVISOR)")
 	)
 	flag.Parse()
 	if flag.NArg() > 0 && flag.Arg(0) == "doctor" {
@@ -56,6 +58,11 @@ func run() (err error) {
 		return installService(abs, *logFile)
 	}
 	service := isService()
+	supervised := os.Getenv(agent.EnvSupervised) == "1"
+	if supervised {
+		// The supervisor writes our output to its log.
+		*logFile = ""
+	}
 	if service && *logFile == "" {
 		*logFile = defaultServiceLog()
 	}
@@ -101,6 +108,9 @@ func run() (err error) {
 	if *doctor {
 		return runDoctor(cfg, *configPath)
 	}
+	if !supervised && !*once && !*noSupervise {
+		return supervise(cfg, out, *jsonLogs, service)
+	}
 	a, err := agent.New(cfg, log)
 	if err != nil {
 		return err
@@ -112,6 +122,14 @@ func run() (err error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if supervised {
+		// The supervisor closes our input to stop us (it may not be able
+		// to signal: Windows).
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 	if *once {
 		if err := a.Enroll(ctx); err != nil {
 			return err
@@ -131,6 +149,40 @@ func run() (err error) {
 		return nil
 	}
 	return a.Run(ctx)
+}
+
+// supervise runs the agent as a child process from its current slot and
+// keeps self-updates safe (internal/agent/supervisor.go).
+func supervise(cfg *agent.Config, out io.Writer, jsonLogs bool, service bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	s := &agent.Supervisor{StateDir: cfg.StateDir, Launcher: exe, Args: os.Args[1:],
+		HealthTimeout: cfg.SelfUpdateHealthTimeout.Duration}
+	s.Output = s.LockedWriter(out)
+	var h slog.Handler = slog.NewTextHandler(s.Output, nil)
+	if jsonLogs {
+		h = slog.NewJSONHandler(s.Output, nil)
+	}
+	s.Log = slog.New(h).With("component", "supervisor")
+	if service {
+		return runService(s.Run)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return s.Run(ctx)
+}
+
+func envBool(key string) bool {
+	switch strings.ToLower(os.Getenv(key)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // maxLogSize is when -log-file is started over (the old one kept as .1).

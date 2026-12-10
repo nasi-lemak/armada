@@ -51,6 +51,11 @@ type Agent struct {
 	// Reboot restarts the device (default: the configured reboot_command). Overridable for tests.
 	Reboot func(ctx context.Context) error
 
+	// sup is set when a supervisor started this agent (see supervisor.go):
+	// self-updates go to a slot and are confirmed to the supervisor.
+	sup           *supervision
+	bootConfirmed bool // guarded by mu
+
 	mu       sync.Mutex
 	busy     bool
 	status   string
@@ -80,6 +85,11 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
 		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
 	a.health.allowCommands = cfg.AllowExec
+	if a.sup = supervisionFromEnv(); a.sup != nil {
+		// The supervisor starts the agent again (from the new slot, after a
+		// self-update) when it exits with ExitRestart.
+		a.Reexec = func(string) error { os.Exit(ExitRestart); return nil }
+	}
 	if cfg.Peripherals != nil {
 		a.gw = newGateway(a, cfg.Peripherals)
 	}
@@ -807,6 +817,9 @@ func safeFileName(s string) string {
 // process confirms the update after its first successful heartbeat; if it
 // keeps failing to start, the previous binary is restored.
 func (a *Agent) selfUpdate(ctx context.Context, u api.UpdateInstruction, downloaded string) error {
+	if a.sup != nil {
+		return a.selfUpdateSlot(ctx, u, downloaded)
+	}
 	exe := a.ExePath
 	if exe == "" {
 		return errors.New("cannot determine agent executable path")
@@ -857,12 +870,64 @@ func (a *Agent) selfUpdate(ctx context.Context, u api.UpdateInstruction, downloa
 	return nil
 }
 
+// selfUpdateSlot installs a new agent binary into the slot not in use and
+// asks the supervisor to try it. The pending record is saved before the
+// request, and the request before the restart, so whatever happens next the
+// agent that runs afterwards knows what was attempted.
+func (a *Agent) selfUpdateSlot(ctx context.Context, u api.UpdateInstruction, downloaded string) error {
+	slot := a.sup.targetSlot(a.cfg.StateDir)
+	exe := slotExe(a.cfg.StateDir, slot, a.sup.exeName())
+	if err := copyExeDurable(downloaded, exe); err != nil {
+		return fmt.Errorf("stage new binary: %w", err)
+	}
+	os.Remove(downloaded)
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	out, code, err := runCommand(cctx, []string{exe, "-version"}, nil)
+	cancel()
+	if err != nil || code != 0 {
+		return fmt.Errorf("new agent binary failed to run: %s", describeRun(out, code, err))
+	}
+	if !strings.Contains(out, u.Version) {
+		return fmt.Errorf("new agent binary reports version %q, expected %q", firstLine(out), u.Version)
+	}
+	now := time.Now().UTC()
+	if err := a.state.update(func(s *State) {
+		s.SelfUpdate = &PendingSelfUpdate{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Version: u.Version,
+			FromVersion: Version, Slot: slot, StartedAt: now}
+	}); err != nil {
+		return err
+	}
+	if err := writeJSONDurable(activationPath(a.cfg.StateDir), activation{Slot: slot, Version: u.Version, FromVersion: Version,
+		DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, RequestedAt: now}); err != nil {
+		a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
+		return fmt.Errorf("request activation: %w", err)
+	}
+	a.log.Info("restarting into new agent", "version", u.Version, "slot", slot)
+	return a.Reexec(exe)
+}
+
 // checkSelfUpdateOnStart runs before the first heartbeat. It detects a
-// crash-looping new binary and restores the previous one.
+// crash-looping new binary and restores the previous one (without a
+// supervisor), or reports what the supervisor did.
 func (a *Agent) checkSelfUpdateOnStart() error {
 	p := a.state.get().SelfUpdate
 	if p == nil {
 		return nil
+	}
+	if a.sup != nil {
+		if p.Version == Version {
+			return nil // the candidate: confirmed after the first heartbeat
+		}
+		msg := fmt.Sprintf("agent is running %s after attempting update to %s", Version, p.Version)
+		if st, err := ReadSlotState(a.cfg.StateDir); err == nil && st != nil && st.Last != nil &&
+			st.Last.Version == p.Version && st.Last.Status == "rolled_back" {
+			msg = st.Last.Message
+		}
+		a.log.Error("agent update did not take", "version", p.Version, "reason", msg)
+		return a.state.update(func(s *State) {
+			s.SelfUpdate = nil
+			s.Outbox = append(s.Outbox, api.UpdateReport{DeploymentID: p.DeploymentID, ReleaseID: p.ReleaseID, Status: api.UpdateRolledBack, Message: msg})
+		})
 	}
 	if p.Version != Version {
 		// We are not the version we tried to install: the swap was undone.
@@ -896,6 +961,23 @@ func (a *Agent) checkSelfUpdateOnStart() error {
 // confirmSelfUpdate marks a pending self-update as successful once the new
 // binary has completed a heartbeat.
 func (a *Agent) confirmSelfUpdate() {
+	if a.sup != nil {
+		a.mu.Lock()
+		done := a.bootConfirmed
+		a.mu.Unlock()
+		if !done {
+			// Tell the supervisor this boot works, before reporting success:
+			// if this write fails, the supervisor rolls back after the
+			// health timeout and the report must not say "succeeded".
+			if err := a.sup.confirm(a.cfg.StateDir, Version); err != nil {
+				a.log.Error("could not confirm this agent to its supervisor; will retry", "err", err)
+				return
+			}
+			a.mu.Lock()
+			a.bootConfirmed = true
+			a.mu.Unlock()
+		}
+	}
 	p := a.state.get().SelfUpdate
 	if p == nil || p.Version != Version {
 		return
