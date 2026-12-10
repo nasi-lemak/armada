@@ -58,6 +58,8 @@ type Agent struct {
 	bootConfirmed bool // guarded by mu
 
 	mu       sync.Mutex
+	epoch    int64 // this run's check-in epoch (0 until the first check-in)
+	seq      int64 // heartbeats sent in this epoch
 	busy     bool
 	status   string
 	interval time.Duration
@@ -170,6 +172,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			if IsStatus(err, 401) {
 				a.log.Error("server does not recognise this device; it may have been deleted. Remove " +
 					filepath.Join(a.cfg.StateDir, "state.json") + " and restart to re-enroll")
+			} else if IsStatus(err, 403) {
+				// For example: the server thinks a copy of this device's
+				// identity is checking in too, and blocks both.
+				a.log.Error("server refuses this device", "err", err)
 			}
 			wait = backoff
 			backoff = min(backoff*2, 5*time.Minute)
@@ -313,6 +319,7 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	req.Connectivity = a.conn.report()
 	req.Backlog = a.backlog.batch(api.MaxBacklogPerHeartbeat)
 	req.SelfHealing = a.health.takeReports()
+	req.Number = a.nextNumber()
 	var resp api.HeartbeatResponse
 	if err := a.client.do(ctx, "POST", "/api/v1/agent/heartbeat", req, &resp); err != nil {
 		a.health.putBack(req.SelfHealing)
@@ -421,6 +428,24 @@ var stateRetryDelay = time.Second
 // saveState is state.update for best-effort records: a failed write is
 // logged and the change dropped (memory stays as on disk), to be redone on
 // a later pass.
+// nextNumber numbers a heartbeat. The epoch is raised and saved before the
+// first heartbeat of each run, so a copy of the state started elsewhere
+// numbers its heartbeats apart from this one's. If it can't be saved, the
+// heartbeat goes unnumbered rather than risk repeating numbers.
+func (a *Agent) nextNumber() *api.CheckInNumber {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.epoch == 0 {
+		var epoch int64
+		if !a.saveState("check-in epoch", func(s *State) { s.Epoch++; epoch = s.Epoch }) {
+			return nil
+		}
+		a.epoch = epoch
+	}
+	a.seq++
+	return &api.CheckInNumber{Epoch: a.epoch, Seq: a.seq}
+}
+
 func (a *Agent) saveState(what string, fn func(*State)) bool {
 	if err := a.state.update(fn); err != nil {
 		a.log.Error("could not save agent state", "change", what, "err", err)

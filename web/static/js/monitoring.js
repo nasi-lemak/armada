@@ -66,7 +66,7 @@ async function viewMonitoring(root) {
   const rCond = h('select', { 'aria-label': 'Condition' }, [['health', 'Health check failing'], ['device_offline', 'Device offline'], ['cert_expiry', 'Certificate expiring'],
     ['flaky_connectivity', 'Device keeps losing its connection'], ['site_outage', 'Many devices at a site offline at once'],
     ...(isAdmin ? [['update_failed', 'Update failed'], ['deployment_paused', 'Rollout paused'], ['server_cert_expiry', "Server's own certificate expiring"], ['site_silent', 'A site server stopped reporting'],
-      ['config', 'Configuration failed or changed on the device']] : [])].map(([v, l]) => h('option', { value: v }, l)));
+      ['config', 'Configuration failed or changed on the device'], ['device_identity', 'Two devices share one identity (copied key)']] : [])].map(([v, l]) => h('option', { value: v }, l)));
   const rSev = h('select', { 'aria-label': 'Minimum severity' }, ['critical', 'warning'].map(v => h('option', { value: v }, v)));
   const rKinds = h('input', { placeholder: 'any, or storage power temperature', 'aria-label': 'Check kinds' });
   const rOffline = h('input', { type: 'number', min: '1', value: '10', 'aria-label': 'Offline minutes' });
@@ -413,7 +413,7 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
       'No self-healing rules yet.'));
     const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring",
-      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent' };
+      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent', device_identity: 'identity in question' };
     const forCell = sc => scopeText(sc) ? labelChips(sc.labels) : h('span', { class: 'muted' }, 'vendor-wide');
     replace(rulesBox, table(['Rule', 'For', 'When', 'Devices', 'Notify', ''],
       rules.map(r => h('tr', {},

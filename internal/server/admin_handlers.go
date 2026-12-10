@@ -176,6 +176,8 @@ type deviceDetail struct {
 	Certificates []*api.DeviceCert `json:"certificates"`
 	// KeyRotation is the state of the device's key rotation, if any.
 	KeyRotation *api.KeyRotation `json:"key_rotation,omitempty"`
+	// Identity says why the device's identity is in question, if it is.
+	Identity *api.IdentityAlert `json:"identity,omitempty"`
 }
 
 func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +203,10 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if det.KeyRotation, err = s.store.KeyRotation(ctx, d.ID); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	if det.Identity, err = s.store.IdentityAlert(ctx, d.ID); err != nil {
 		s.internalError(w, err)
 		return
 	}

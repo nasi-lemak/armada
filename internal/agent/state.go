@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -67,6 +69,10 @@ type State struct {
 	Outbox []api.UpdateReport `json:"outbox,omitempty"`
 	// Config is the configuration applied from server profiles, by key.
 	Config map[string]AppliedConfig `json:"config,omitempty"`
+	// Epoch goes up each time the agent starts checking in; with a counter
+	// it numbers heartbeats so the server can tell when two copies of this
+	// state check in (api.CheckInNumber).
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // AppliedConfig records one applied (or failed) configuration key.
@@ -205,15 +211,16 @@ func (sf *stateFile) read(path string) (loaded, error) {
 	return l, nil
 }
 
-// knownStateFields are State's JSON names.
+// knownStateFields are State's JSON names, read from its struct tags (so
+// a new field, empty or not, is never mistaken for one from a newer agent).
 var knownStateFields = func() []string {
-	b, _ := json.Marshal(State{Schema: 1, Installed: map[string]InstalledPackage{}, SelfUpdate: &PendingSelfUpdate{},
-		PendingReboot: &PendingRebootUpdate{}, Outbox: []api.UpdateReport{{}}, Config: map[string]AppliedConfig{"": {}}})
-	var m map[string]json.RawMessage
-	json.Unmarshal(b, &m)
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
+	t := reflect.TypeFor[State]()
+	out := make([]string, 0, t.NumField())
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			out = append(out, name)
+		}
 	}
 	return out
 }()

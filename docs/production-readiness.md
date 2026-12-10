@@ -20,6 +20,7 @@ unattended fleet. Last updated 2026-12-10.
 | Dashboard sign-in | **Pilot-ready** | HttpOnly cookie sessions with CSRF (P2-3); sensitive operations need a confirmation from the last 10 minutes (P2-4). Use passkeys, an authenticator or SSO with MFA for admins. |
 | Multi-customer isolation | **Pilot-ready** | Enforced server-side per request and tested route by route (authorization matrix, P2-6); the customer label changes only by an admin's audited transfer. Scope client accounts by the customer label (`-customer-label`) rather than other labels. Not yet externally penetration-tested. |
 | Release signing | **Pilot-ready** | Offline root keys, delegated release keys, signed manifests and anti-rollback (P2-1), tested end to end with real agents. Needs an owner key ceremony ([runbook](operations.md#release-signing-keys)); until then, or with the server's key delegated, protect the server host like a signing system. Android agent still uses the server key only. |
+| Device identity | **Pilot-ready (detection)** | Copied agent state is detected from heartbeat numbering and hardware changes (P2-7), alert by default, block with `-device-clone-action block`. Keys are still bearer secrets in a file; hardware-bound keys and mTLS are P2-7b. |
 | PostgreSQL / HA | **Not available** | Backlog P6. |
 | Air-gapped | **Pilot-ready (manual)** | Documented manual import; signed bundles are P5. |
 

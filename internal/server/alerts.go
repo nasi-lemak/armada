@@ -38,7 +38,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		return err
 	}
 	ruleByID := map[string]*api.AlertRule{}
-	needDevices, needDeployments, needCerts, needOutages, needConfig := false, false, false, false, false
+	needDevices, needDeployments, needCerts, needOutages, needConfig, needIdentity := false, false, false, false, false, false
 	var outageWindow time.Duration
 	for _, r := range rules {
 		ruleByID[r.ID] = r
@@ -57,6 +57,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			needDevices, needCerts = true, true
 		case api.ConditionConfig:
 			needDevices, needConfig = true, true
+		case api.ConditionDeviceIdentity:
+			needDevices, needIdentity = true, true
 		case api.ConditionDeploymentPaused:
 			needDeployments = true
 		}
@@ -90,6 +92,12 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			return err
 		}
 		if configStates, err = s.store.AllDeviceConfig(ctx); err != nil {
+			return err
+		}
+	}
+	var identity map[string]*api.IdentityAlert
+	if needIdentity {
+		if identity, err = s.store.IdentityAlerts(ctx); err != nil {
 			return err
 		}
 	}
@@ -135,6 +143,15 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		case api.ConditionSiteSilent:
 			if err := s.siteSilentCandidates(ctx, r, now, want); err != nil {
 				return err
+			}
+		case api.ConditionDeviceIdentity:
+			// Not held by maintenance or a spare's quiet: a copied identity
+			// matters whatever the device is doing.
+			for _, d := range devices {
+				if a := identity[d.ID]; a != nil && ruleCovers(r, d) && d.Lifecycle != api.LifecycleRetired {
+					want[r.ID+"/"+d.ID] = candidate{rule: r, key: r.ID + "/" + d.ID, severity: api.HealthCritical, device: d,
+						summary: fmt.Sprintf("%s: identity in question: %s", d.Name, a.Reason)}
+				}
 			}
 		case api.ConditionDeviceOffline:
 			limit := time.Duration(max(r.OfflineMinutes, 1)) * time.Minute
@@ -1081,7 +1098,8 @@ func (s *Server) validateClientChannel(c *api.NotificationChannel) error {
 
 var (
 	allConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity,
-		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig}
+		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig,
+		api.ConditionDeviceIdentity}
 	// clientConditions are about a client's own devices.
 	clientConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity, api.ConditionSiteOutage}
 )

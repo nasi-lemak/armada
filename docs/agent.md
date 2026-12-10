@@ -124,6 +124,9 @@ disk, say) is reported as failed, not succeeded.
 - Removing `state.json` makes the device enroll again; the copy is not used then.
 - `armada-agent doctor` reports a damaged state file and whether the copy can restore it.
 - `state_dir/agent/` holds the [supervisor's](#self-update-safety) slots and record.
+- `state.json` also holds the check-in epoch, raised at each start, which lets the server notice
+  [two copies](security.md#copied-keys) of the state. Don't put an enrolled agent's state into a
+  disk image: remove `state.json` and `trust.json` first and enroll each machine on first boot.
 - `state_dir/trust.json` holds the [release root](security.md#release-trust) the agent trusts, the
   newest delegations it has seen and the lowest security version it still accepts per package. It
   is kept apart from `state.json` so re-enrolling doesn't reset it. If it is damaged, updates are

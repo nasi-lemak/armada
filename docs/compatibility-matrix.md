@@ -35,6 +35,13 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 | Older Go agents | Ignore manifests; keep checking the server's signature |
 | Android agent | Not implemented |
 
+Pinned install (`ARMADA_AGENT_VERSION` and `ARMADA_AGENT_SHA256` as `armadactl installer` writes
+them): VM tested on ubuntu, macOS and Windows (Platforms run 48660024350), for both `install.sh`
+and `install.ps1`.
+
+Copied-key detection needs agents from this release to number heartbeats; older agents and the
+Android agent send no numbers, so only the machine ID and serial check applies to them.
+
 ## Server
 
 | Mode | Validation | Notes |

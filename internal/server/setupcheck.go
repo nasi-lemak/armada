@@ -30,6 +30,7 @@ var recommendedRules = []struct{ cond, why string }{
 	{api.ConditionDeploymentPaused, "a rollout pauses itself"},
 	{api.ConditionCertExpiry, "a device certificate is about to expire"},
 	{api.ConditionConfig, "managed configuration fails or drifts"},
+	{api.ConditionDeviceIdentity, "two devices share one identity (a copied key)"},
 }
 
 const (

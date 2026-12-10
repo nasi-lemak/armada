@@ -82,6 +82,11 @@ type Config struct {
 	EventRetention time.Duration
 	// DeviceKeyMaxAge, if set, rotates device keys older than this.
 	DeviceKeyMaxAge time.Duration
+	// DeviceCloneAction is what happens when a device's identity comes
+	// into question (two copies checking in, different hardware):
+	// "alert" (the default) raises an alert; "block" also refuses the
+	// device until an admin clears it.
+	DeviceCloneAction string
 	// HistoryResolution is how often a sample of each check/metric is kept (0 disables history).
 	HistoryResolution time.Duration
 	// HistoryRawRetention keeps full-resolution samples; older data is kept as hourly summaries.
@@ -367,6 +372,13 @@ func New(cfg Config) (*Server, error) {
 	if cfg.TOTPIssuer == "" {
 		cfg.TOTPIssuer = "Armada"
 	}
+	switch cfg.DeviceCloneAction {
+	case "":
+		cfg.DeviceCloneAction = CloneAlert
+	case CloneAlert, CloneBlock:
+	default:
+		return nil, fmt.Errorf("device clone action must be alert or block, not %q", cfg.DeviceCloneAction)
+	}
 	if cfg.RolloutApproval != "" && cfg.RolloutApproval != "second-person" {
 		st.Close()
 		return nil, fmt.Errorf("rollout approval must be second-person or off, not %q", cfg.RolloutApproval)
@@ -597,6 +609,7 @@ func (s *Server) Handler() http.Handler {
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
+	admin("POST /api/v1/devices/{id}/identity/clear", s.stepUp("clear a device identity alert", s.handleClearIdentity))
 	admin("POST /api/v1/devices/{id}/transfer", s.stepUp("move a device to another customer", s.handleTransferDevice))
 	// Bulk operations: every device is checked as if changed on its own.
 	operator(scopedOK, "POST /api/v1/bulk", s.handleBulk)
@@ -796,6 +809,15 @@ func (s *Server) deviceAuth(next func(http.ResponseWriter, *http.Request, *api.D
 		} else if err != nil {
 			s.internalError(w, err)
 			return
+		}
+		if s.cfg.DeviceCloneAction == CloneBlock {
+			if a, err := s.store.IdentityAlert(r.Context(), dev.ID); err != nil {
+				s.internalError(w, err)
+				return
+			} else if a != nil {
+				refuseIdentity(w, a.Reason)
+				return
+			}
 		}
 		next(w, r, dev)
 	})

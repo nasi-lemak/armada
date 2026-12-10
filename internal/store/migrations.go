@@ -268,6 +268,17 @@ ALTER TABLE devices ADD COLUMN customer_since INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE releases ADD COLUMN manifest TEXT NOT NULL DEFAULT '';
 ALTER TABLE releases ADD COLUMN security_version INTEGER NOT NULL DEFAULT 0;
 `},
+	{Version: 32, Name: "device identity", SQL: `
+CREATE TABLE IF NOT EXISTS device_identity (
+	device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+	epoch INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	regressions INTEGER NOT NULL DEFAULT 0,
+	regressed_at INTEGER NOT NULL DEFAULT 0,
+	alert TEXT NOT NULL DEFAULT '',
+	alert_at INTEGER NOT NULL DEFAULT 0
+);
+`},
 	// Append new migrations here.
 }
 

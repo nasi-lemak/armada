@@ -5,9 +5,33 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; next P2-7 device identity.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection done (P2-7b mTLS/hardware keys deferred); next P2-8 audit checkpoints.
 
 ## Log
+
+### 2026-12-10 — P2-7 device identity: copied-key detection (done; P2-7b deferred)
+
+- **What changed:** agents number their heartbeats (an epoch saved durably before the first check-in
+  of each run, plus a counter). The server keeps the highest number per device (migration 32) and
+  puts a device's identity in question after two check-ins numbered below it within a day, or when
+  its machine ID or serial changes: event, `device_identity` alert condition, dashboard banner,
+  runbook. `-device-clone-action block` refuses every copy until an admin clears it (step-up,
+  reason, new key by default so only one copy keeps working). `armadactl devices clear-identity`.
+- **Found on the way:** the agent's state file kept an old value for any `omitempty` field that was
+  empty when it listed known fields, mistaking it for one written by a newer agent; the new epoch
+  was silently lost on save. Known fields are now read from the struct tags.
+- **Behaviour decisions:** one out-of-order check-in is tolerated (a retried request, a restored
+  backup); alert is the default, block is opt-in because a false positive takes a device offline.
+  Restoring a machine from an image of an enrolled device looks like a copy; the agent docs say to
+  enroll images on first boot.
+- **Deferred (P2-7b):** mTLS with per-device certificates and TPM/Keychain/CNG-bound keys. Without
+  non-exportable keys a client certificate copies like the bearer key, and no hardware is available
+  here to validate TPM/Secure Enclave paths. Design recorded in the backlog.
+- **Verified:** `go vet ./...`, `go test ./...`, upgrade test, docs test, the server and two-agent
+  end-to-end tests and mutations in the backlog entry, dashboard smoke (banner and clear form).
+- **P2-2 on real VMs:** Platforms run 48660024350 installed through the pinned `install.sh` and
+  `install.ps1` paths (version and SHA-256 pinned) on ubuntu, macOS and Windows; all passed (macOS
+  after a rerun of a job the runner cancelled before any step ran).
 
 ### 2026-12-10 — P2-2 installer trust (done)
 

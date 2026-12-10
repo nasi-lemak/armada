@@ -954,6 +954,31 @@ type EnrollResponse struct {
 }
 
 // HeartbeatRequest is the periodic check-in from an agent.
+// IdentityAlert says why a device's identity is in question: two copies
+// of it seem to be checking in, or it reports different hardware.
+type IdentityAlert struct {
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+}
+
+// CheckInNumber numbers a heartbeat: Epoch goes up at every agent start
+// (stored on disk first), Seq at every heartbeat within it. One copy of a
+// device's identity only ever counts up, so numbers going backwards mean
+// another copy is checking in.
+type CheckInNumber struct {
+	Epoch int64 `json:"epoch"`
+	Seq   int64 `json:"seq"`
+}
+
+// IdentityClearRequest clears a device's identity alert.
+type IdentityClearRequest struct {
+	Reason string `json:"reason"`
+	// RotateKey (default true) gives the device a new key at its next
+	// check-in. Whichever copy checks in first gets it and the other is
+	// locked out, so turn off the copy you don't want first.
+	RotateKey *bool `json:"rotate_key,omitempty"`
+}
+
 type HeartbeatRequest struct {
 	// Capabilities this agent supports (Cap* constants). Older agents send
 	// none and get the behaviour they were built for.
@@ -985,6 +1010,8 @@ type HeartbeatRequest struct {
 	// SelfHealing reports the fixes the agent applied since its last
 	// check-in, and whether they worked.
 	SelfHealing []SelfHealingReport `json:"self_healing,omitempty"`
+	// Number orders this agent's heartbeats (nil from older agents).
+	Number *CheckInNumber `json:"number,omitempty"`
 }
 
 // MaxBacklogPerHeartbeat bounds the readings one heartbeat carries.
@@ -1210,6 +1237,9 @@ const (
 	// ConditionConfig: a device's configuration failed to apply, or was
 	// changed on the device (drift), for ForMinutes (default 10).
 	ConditionConfig = "config"
+	// ConditionDeviceIdentity: a device's identity is in question (two
+	// copies of it check in, or it reports different hardware).
+	ConditionDeviceIdentity = "device_identity"
 )
 
 // AlertRule decides when to notify whom.

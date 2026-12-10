@@ -22,6 +22,7 @@
 | `-history-resolution` | `ARMADA_HISTORY_RESOLUTION` | `5m` (0 disables history) |
 | `-history-raw-retention` | `ARMADA_HISTORY_RAW_RETENTION` | `72h` |
 | `-event-retention` | `ARMADA_EVENT_RETENTION` | `720h` (30 days of activity log; `8760h` for a year) |
+| `-device-clone-action` | `ARMADA_DEVICE_CLONE_ACTION` | `alert` (when a device's key seems to be used by two machines: `alert` raises an alert; `block` also refuses the device until an admin clears it; see [copied keys](security.md#copied-keys)) |
 | `-device-key-max-age` | `ARMADA_DEVICE_KEY_MAX_AGE` | — (give devices a new key when theirs is older than this, e.g. `2160h`; see [device keys](security.md#device-keys)) |
 | `-history-retention` | `ARMADA_HISTORY_RETENTION` | `2160h` (90 days) |
 | `-session-ttl` | `ARMADA_SESSION_TTL` | `12h` (dashboard sign-in, sliding) |

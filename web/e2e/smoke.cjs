@@ -43,9 +43,12 @@ function trustSign(type, doc, ...keys) {
   return { signed: doc, signatures: keys.map(k => ({ keyid: k.key.id, sig: crypto.sign(null, msg, k.privateKey).toString('base64') })) };
 }
 
+// deviceKeys are the seeded devices' keys, for steps that check in as them.
+const deviceKeys = {};
+
 async function seed() {
   // Two customers' devices, enrolled and checked in through the agent API.
-  const ids = {}, keys = {};
+  const ids = {}, keys = deviceKeys;
   for (const customer of ['acme', 'globex', 'stock']) {
     // Stock devices enroll through a spare token.
     const tok = await api('POST', '/api/v1/tokens', customer === 'stock' ? { lifecycle: 'spare', description: 'warehouse' } : { labels: { customer } });
@@ -559,6 +562,20 @@ async function visit(page, who, hash, expectHeading) {
   const relText = await admin.textContent('#view');
   if (!relText.includes('manifest signed by server') || !relText.includes('security version 1')) fail('releases list does not show the signed manifest');
   if (!relText.includes(root.key.id) && !relText.includes(st.server_key_id)) fail('release keys table missing');
+
+  // Device identity: the kiosk's key checks in from other hardware; the
+  // device page warns, and the admin clears it (with a new key).
+  const otherHw = await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + deviceKeys.globex },
+    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-SOMEONE-ELSE' }, packages: { myapp: '1.0.0' } }) });
+  if (otherHw.status !== 200) fail(`heartbeat from other hardware: ${otherHw.status}`);
+  await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
+  await admin.waitForSelector('#view .banner:has-text("Identity in question")', { timeout: 5000 }).catch(e => fail('device page does not warn about the identity' + why(e)));
+  await admin.click('#view button:has-text("Clear the alert…")');
+  await admin.fill('#view input[aria-label="What you found"]', 'mainboard swapped under RMA 4471');
+  await admin.click('#view form button.primary:has-text("Clear alert")');
+  await admin.waitForSelector('#view .banner:has-text("Identity in question")', { state: 'hidden', timeout: 5000 }).catch(e => fail('identity banner still shown after clearing' + why(e)));
+  const cleared = (await api('GET', '/api/v1/events?type=device.identity_cleared'))[0];
+  if (!cleared || !cleared.message.includes('mainboard swapped under RMA 4471') || !cleared.message.includes('new key')) fail(`identity cleared event: ${JSON.stringify(cleared)}`);
 
   await browser.close();
   if (failures.length) {

@@ -181,6 +181,30 @@ Agents older than this feature ignore the new key, and the rotation stays pendin
 updated. If someone may be using a copied key right now, rotation isn't enough on its own (they
 could take the new key at the next check-in): retire the device or delete it and enroll it again.
 
+### Copied keys
+
+The server notices when two machines use one device's key, for example a disk image taken from an
+enrolled machine, or a state directory copied to another:
+
+- **Check-in numbers.** The agent numbers its heartbeats: an epoch it raises and saves before its
+  first check-in after each start, and a counter. One copy only ever counts up. When check-ins
+  arrive numbered below earlier ones twice within a day, another copy is checking in. (Once alone
+  happens innocently: a slow heartbeat overtaken by the next.)
+- **Hardware.** A device that reports a different machine ID or serial than before.
+
+Either puts the device's identity **in question**: an activity log entry
+(`device.identity_suspect`), a banner on the device page, and the `device_identity` alert
+condition. With `-device-clone-action block` the server also refuses every copy until an admin
+clears it. An admin clears it on the device page (or `armadactl devices clear-identity <id>
+--reason …`), with a reason; by default that also gives the device a new key, so the copy that
+doesn't get it is locked out. Turn the unwanted copy off first. See the
+[runbook](../web/runbooks/device_identity.md).
+
+It can't tell which copy is the genuine one, and a copy started while the original is off for good
+is only caught by the hardware check. A state restored from an old backup looks like a copy too.
+Agents older than this release don't number their check-ins; the Android agent doesn't either
+(its hardware attestation covers it).
+
 ## Activity log integrity
 
 The activity log is a hash chain. Each event's hash covers its contents and the hash of the event

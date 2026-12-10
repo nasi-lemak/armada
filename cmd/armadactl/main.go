@@ -58,6 +58,9 @@ Commands:
   devices retire <id> --yes [--note N]       decommission for good: key destroyed, licenses revoked, history kept
   devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
                                              RMA: the replacement takes over name, channel and labels
+  devices clear-identity <id> --reason R [--keep-key]
+                                             admin: clear an "identity in question" alert (a copied device key);
+                                             gives the device a new key unless --keep-key
   devices transfer <id> --customer C|--no-customer --reason R
                                              admin: move a device to another customer (the customer label
                                              changes only this way; waiting actions are cancelled)
@@ -855,6 +858,30 @@ func (c *cli) devices(verb string, args []string) error {
 			return c.printJSON(d)
 		}
 		fmt.Fprintf(c.out, "%s (%s) now replaces %s\n", d.Name, d.ID, pos[0])
+		return nil
+	case "clear-identity":
+		fs := flag.NewFlagSet("devices clear-identity", flag.ContinueOnError)
+		reason := fs.String("reason", "", "")
+		keepKey := fs.Bool("keep-key", false, "")
+		pos, err := parse(fs, args)
+		if err != nil {
+			return err
+		}
+		if err := need(pos, 1, "device id"); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*reason) == "" {
+			return fmt.Errorf("say what you found: --reason <text> (kept in the activity log)")
+		}
+		rotate := !*keepKey
+		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(pos[0])+"/identity/clear", api.IdentityClearRequest{Reason: *reason, RotateKey: &rotate}, nil); err != nil {
+			return err
+		}
+		if rotate {
+			fmt.Fprintf(c.out, "cleared; %s gets a new key at its next check-in (the copy that doesn't get it is locked out)\n", pos[0])
+		} else {
+			fmt.Fprintf(c.out, "cleared; %s keeps its key\n", pos[0])
+		}
 		return nil
 	case "transfer":
 		fs := flag.NewFlagSet("devices transfer", flag.ContinueOnError)

@@ -104,6 +104,14 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	if req.Info.AgentVersion != "" {
 		req.Packages[s.agentPackageFor(req.Info)] = req.Info.AgentVersion
 	}
+	// Before recording it: compare with what the device reported last time.
+	if blocked, err := s.checkIdentity(ctx, dev, &req, now); err != nil {
+		s.internalError(w, err)
+		return
+	} else if blocked != "" {
+		refuseIdentity(w, blocked)
+		return
+	}
 	wasOffline := now.Sub(dev.LastSeenAt) > s.cfg.OfflineAfter
 	if err := s.store.RecordHeartbeat(ctx, dev.ID, req.Info, req.Metrics, req.Packages, truncate(req.Status, 512), now); err != nil {
 		s.internalError(w, err)

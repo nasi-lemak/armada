@@ -497,7 +497,23 @@ async function viewDevice(root, id) {
   const configCard = h('div', { class: 'card flush hidden fleet-only' });
   const certCard = h('div', { class: 'card flush hidden' });
   const hist = historySection(id);
-  append(root, head,
+  // Identity alert: two copies of this device's key seem to be in use.
+  const idBanner = h('div', { class: 'banner hidden', role: 'alert' });
+  const idWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. kiosk re-imaged from this one; copy wiped', 'aria-label': 'What you found' });
+  const idKeep = h('input', { type: 'checkbox', 'aria-label': 'Keep the current key' });
+  const idForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
+    e.preventDefault();
+    const r = await guard(() => api('POST', `/api/v1/devices/${id}/identity/clear`, { reason: idWhy.value.trim(), rotate_key: !idKeep.checked }));
+    if (!r) return;
+    toast(r.rotate_key ? `Cleared; ${dev.name} gets a new key at its next check-in` : 'Cleared');
+    idWhy.value = ''; idForm.classList.add('hidden');
+    refresh();
+  } },
+  h('label', {}, 'What you found (kept in the activity log)', idWhy),
+  h('label', { class: 'check' }, idKeep, ' Keep the current key (only if no copy can still be running)'),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Clear alert'),
+    h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
+  append(root, head, idBanner,
     h('div', { class: 'grid side' },
       h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, logs.el, updates, actionLog),
       h('div', { class: 'stack' }, meta, actions, lifeCard, timeline.el)),
@@ -729,6 +745,15 @@ async function viewDevice(root, id) {
     const det = await api('GET', '/api/v1/devices/' + id);
     dev = det.device;
     const kr = det.key_rotation;
+    const ida = det.identity;
+    idBanner.classList.toggle('hidden', !ida);
+    if (ida && idForm.classList.contains('hidden')) {
+      replace(idBanner, h('strong', {}, 'Identity in question'), ` since ${ago(ida.since)}: ${ida.reason}.`,
+        h('div', { class: 'muted' }, 'Find the other machine using this device\'s key (a cloned disk or a copied state directory) and turn it off or wipe its agent state. Clearing the alert gives this device a new key; the copy that doesn\'t get it is locked out.'),
+        h('div', { class: 'btn-row need-admin' + (can('access') ? '' : ' hidden') },
+          h('button', { class: 'btn', onclick: () => { idForm.classList.remove('hidden'); idWhy.focus(); } }, 'Clear the alert…')),
+        idForm);
+    }
     keyBox.classList.toggle('hidden', !!dev.parent_id); // peripherals have no key
     replace(keyNow, !kr ? 'The key it was given when it enrolled.'
       : kr.pending ? `Rotation requested ${ago(kr.requested_at)}${kr.requested_by ? ' by ' + kr.requested_by : ''}: ` + (kr.issued_at ? 'new key sent, waiting for the device to use it (agents before this version keep their key).' : 'waiting for its next check-in.')

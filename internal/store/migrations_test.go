@@ -221,6 +221,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"29 session step-up e7bd693b9a9e",
 		"30 device customer transfer f6241c56dfa3",
 		"31 release manifests 178cf55469b3",
+		"32 device identity ebc2ebbfa0f5",
 	}
 	var got []string
 	for i, m := range migrations {
