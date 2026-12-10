@@ -210,7 +210,7 @@ const STATUS_TONE = {
   enabled: 'ok', disabled: '',
   running: 'info', paused: 'warn', aborted: 'bad', completed: 'ok',
   succeeded: 'ok', failed: 'bad', rolled_back: 'warn', pending: '', downloading: 'info', installing: 'info',
-  queued: '', sent: 'info', rejected: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', 'attested (unlocked)': 'warn',
+  queued: '', sent: 'info', rejected: 'warn', expired: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', 'attested (unlocked)': 'warn',
   maintenance: 'info', drifted: 'warn', acked: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
   spare: '', repair: 'warn', retired: '', skipped: '', applied: 'ok',
   requested: 'info', csr_ready: 'warn', installing: 'info', installed: 'ok', cancelled: '',
@@ -234,6 +234,9 @@ function maintBadge(mi) {
   return b;
 }
 function healthRank(s) { return { ok: 0, unknown: 1, warning: 2, critical: 3 }[s] ?? 1; }
+
+// An action with no outcome yet.
+const actionPending = s => s === 'queued' || s === 'sent' || s === 'running';
 
 function badge(status) {
   const tone = STATUS_TONE[status] || '';

@@ -38,6 +38,7 @@ type Agent struct {
 	cfg     *Config
 	log     *slog.Logger
 	state   *stateFile
+	actions *actionJournal
 	client  *client
 	windows []Window
 
@@ -75,7 +76,7 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
 	windows, _ := ParseWindows(cfg.MaintenanceWindow)
-	a := &Agent{cfg: cfg, log: log, state: st, windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second,
+	a := &Agent{cfg: cfg, log: log, state: st, actions: newActionJournal(cfg.StateDir), windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second,
 		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
 		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
 	a.health.allowCommands = cfg.AllowExec
@@ -275,18 +276,20 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	// update from the versions in this heartbeat before hearing its outcome
 	// (e.g. an image that booted but failed its health check).
 	a.flushOutbox(ctx)
+	a.flushActionResults(ctx)
 	a.mu.Lock()
 	busy, status := a.busy, a.status
 	a.mu.Unlock()
 	req := api.HeartbeatRequest{
-		Info:     collectInfo(),
-		Metrics:  collectMetrics(a.cfg.StateDir),
-		Packages: a.packageVersions(ctx),
-		Busy:     busy,
-		Status:   status,
-		Health:   a.health.snapshot(),
-		Config:   a.configReport(),
-		Certs:    a.certReports(),
+		Capabilities: []string{api.CapActionAck},
+		Info:         collectInfo(),
+		Metrics:      collectMetrics(a.cfg.StateDir),
+		Packages:     a.packageVersions(ctx),
+		Busy:         busy,
+		Status:       status,
+		Health:       a.health.snapshot(),
+		Config:       a.configReport(),
+		Certs:        a.certReports(),
 	}
 	if a.gw != nil {
 		req.Peripherals = a.gw.reports()
@@ -341,13 +344,7 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	if resp.Update != nil {
 		a.maybeStartUpdate(ctx, *resp.Update)
 	}
-	for _, act := range resp.Actions {
-		a.wg.Add(1)
-		go func() {
-			defer a.wg.Done()
-			a.runAction(ctx, act)
-		}()
-	}
+	a.receiveActions(ctx, resp.Actions)
 	return nil
 }
 
@@ -944,12 +941,11 @@ func copyFile(src, dst string, mode os.FileMode) error {
 
 // ---- actions ----
 
-func (a *Agent) runAction(ctx context.Context, act api.Action) {
+// runAction runs one action and passes its result to finish. Actions that
+// take the device or agent down (reboot, restart) finish first.
+func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.ActionResult)) {
 	result := func(status string, code int, out string) {
-		if err := a.client.do(ctx, "POST", "/api/v1/agent/actions/"+act.ID+"/result",
-			api.ActionResult{Status: status, ExitCode: code, Output: out}, nil); err != nil {
-			a.log.Warn("action result not delivered", "action", act.ID, "err", err)
-		}
+		finish(api.ActionResult{Status: status, ExitCode: code, Output: out})
 	}
 	a.log.Info("running action", "action", act.ID, "type", act.Type)
 	switch act.Type {

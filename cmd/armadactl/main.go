@@ -954,7 +954,7 @@ func (c *cli) devices(verb string, args []string) error {
 				case api.ActionSucceeded:
 					fmt.Fprint(c.out, x.Output)
 					return nil
-				case api.ActionFailed, api.ActionRejected:
+				case api.ActionFailed, api.ActionRejected, api.ActionExpired, api.ActionUnknown:
 					fmt.Fprint(c.out, x.Output)
 					return errors.New("network check: " + x.Status)
 				}

@@ -658,7 +658,7 @@ async function viewDevice(root, id) {
           for (const started = Date.now(); Date.now() - started < 20000;) {
             await new Promise(r => setTimeout(r, 700));
             const a = (await api('GET', `/api/v1/devices/${id}/actions`)).find(x => x.id === act.id);
-            if (a && a.status !== 'queued' && a.status !== 'sent') break;
+            if (a && !actionPending(a.status)) break;
           }
         }
       }
@@ -841,7 +841,7 @@ async function viewDevice(root, id) {
         h('td', { class: 'mono' }, a.type, a.args && a.args.length ? ' ' + a.args.join(' ') : ''),
         h('td', {}, badge(a.status)),
         h('td', { class: 'nowrap' }, ago(a.updated_at)),
-        h('td', {}, a.output ? h('pre', { class: 'out' }, a.output) : h('span', { class: 'muted' }, a.status === 'queued' || a.status === 'sent' ? 'waiting for device' : '—'),
+        h('td', {}, a.output ? h('pre', { class: 'out' }, a.output) : h('span', { class: 'muted' }, actionPending(a.status) ? (a.status === 'running' ? 'running on the device' : 'waiting for device') : '—'),
           a.type === 'screenshot' && a.status === 'succeeded' ? screenshotCell(a) : null))),
       'No actions yet.'));
     await timeline.refresh();
@@ -909,7 +909,7 @@ function logsCard(id, getDevice) {
         await new Promise(r => setTimeout(r, 700));
         const acts = await api('GET', `/api/v1/devices/${id}/actions`);
         const a = acts.find(x => x.id === act.id);
-        if (a && a.status !== 'queued' && a.status !== 'sent') {
+        if (a && !actionPending(a.status)) {
           text = a.output || '';
           replace(out, text);
           out.classList.remove('hidden');

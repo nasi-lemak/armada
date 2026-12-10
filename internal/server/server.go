@@ -41,6 +41,15 @@ type Config struct {
 	PeripheralOfflineAfter time.Duration
 	// UpdateTimeout fails updates stuck downloading/installing for this long.
 	UpdateTimeout time.Duration
+	// ActionTTL: a remote action not delivered within this long expires
+	// (requests may ask for less or more).
+	ActionTTL time.Duration
+	// ActionLease: an action sent to an agent that acknowledges actions is
+	// handed out again if the acknowledgement doesn't arrive within this.
+	ActionLease time.Duration
+	// ActionResultTimeout: an action received (or, for agents that don't
+	// acknowledge, sent) this long ago without a result is marked unknown.
+	ActionResultTimeout time.Duration
 	// EngineInterval is how often rollouts are evaluated.
 	EngineInterval time.Duration
 	// MaxArtifactBytes caps release uploads.
@@ -162,6 +171,9 @@ func DefaultConfig() Config {
 		OfflineAfter:           2 * time.Minute,
 		PeripheralOfflineAfter: 20 * time.Minute,
 		UpdateTimeout:          time.Hour,
+		ActionTTL:              7 * 24 * time.Hour,
+		ActionLease:            2 * time.Minute,
+		ActionResultTimeout:    6 * time.Hour,
 		EngineInterval:         10 * time.Second,
 		MaxArtifactBytes:       2 << 30,
 		EventRetention:         30 * 24 * time.Hour,
@@ -432,6 +444,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.Handle("POST /api/v1/agent/heartbeat", s.deviceAuth(s.handleHeartbeat))
 	mux.Handle("POST /api/v1/agent/updates", s.deviceAuth(s.handleUpdateReport))
+	mux.Handle("POST /api/v1/agent/actions/ack", s.deviceAuth(s.handleActionAck))
 	mux.Handle("GET /api/v1/agent/releases/{id}/artifact", s.deviceAuth(s.handleAgentArtifact))
 	mux.Handle("POST /api/v1/agent/actions/{id}/result", s.deviceAuth(s.handleActionResult))
 	mux.Handle("GET /api/v1/agent/wait", s.deviceAuth(s.handleAgentWait))
@@ -800,6 +813,9 @@ func (s *Server) Tick(ctx context.Context) error {
 	}
 	for _, u := range stale {
 		s.event(ctx, "update.failed", u.DeviceID, u.DeploymentID, fmt.Sprintf("%s %s update %s", u.Package, u.Version, u.Message))
+	}
+	if err := s.sweepActions(ctx, now); err != nil {
+		return err
 	}
 	deps, err := s.store.ListDeployments(ctx, api.DeploymentRunning)
 	if err != nil {

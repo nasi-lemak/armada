@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -142,7 +143,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	}
 	resp.Update = update
 
-	actions, err := s.store.ClaimQueuedActions(ctx, dev.ID, now)
+	actions, err := s.store.ClaimActions(ctx, dev.ID, now, store.ActionDelivery{Acks: slices.Contains(req.Capabilities, api.CapActionAck), Lease: s.cfg.ActionLease})
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -427,18 +428,23 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 		return
 	}
 	switch res.Status {
-	case api.ActionSucceeded, api.ActionFailed, api.ActionRejected:
+	case api.ActionSucceeded, api.ActionFailed, api.ActionRejected, api.ActionUnknown:
 	default:
 		writeError(w, http.StatusBadRequest, "invalid status")
 		return
 	}
 	res.Output = truncateHead(res.Output, 256*1024) // keep the newest output
 	id := r.PathValue("id")
-	if err := s.store.CompleteAction(r.Context(), id, dev.ID, res, s.now()); errors.Is(err, store.ErrNotFound) {
+	changed, err := s.store.CompleteAction(r.Context(), id, dev.ID, res, s.now())
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "action not found")
 		return
 	} else if err != nil {
 		s.internalError(w, err)
+		return
+	}
+	if !changed { // a repeat of a result already recorded
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	a, _ := s.store.GetAction(r.Context(), id)
@@ -449,6 +455,44 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleActionAck: the agent has journaled these actions (sent → running).
+func (s *Server) handleActionAck(w http.ResponseWriter, r *http.Request, dev *api.Device) {
+	var req api.ActionAckRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if len(req.IDs) > 1000 {
+		writeError(w, http.StatusBadRequest, "too many IDs")
+		return
+	}
+	if _, err := s.store.AckActions(r.Context(), dev.ID, req.IDs, s.now()); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sweepActions expires undelivered actions and marks unanswered ones
+// unknown.
+func (s *Server) sweepActions(ctx context.Context, now time.Time) error {
+	changed, err := s.store.SweepActions(ctx, now, store.ActionTimeouts{Legacy: s.cfg.ActionResultTimeout, Running: s.cfg.ActionResultTimeout})
+	if err != nil {
+		return err
+	}
+	for _, a := range changed {
+		d, err := s.store.GetDevice(ctx, a.DeviceID)
+		if err != nil {
+			continue // deleted meanwhile
+		}
+		s.event(ctx, "action."+a.Status, a.DeviceID, "", fmt.Sprintf("%s: action %s %s: %s", d.Name, a.Type, a.Status, a.Output))
+		if a.Type == api.ActionCertCSR || a.Type == api.ActionCertInstall {
+			// The renewal waiting on it fails visibly instead of hanging.
+			s.certActionResult(ctx, d, a, api.ActionResult{Status: a.Status, ExitCode: -1, Output: a.Output})
+		}
+	}
+	return nil
 }
 
 // handleAgentDownload serves the newest agent release for a platform, so new

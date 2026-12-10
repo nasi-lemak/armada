@@ -366,7 +366,7 @@ func (c *cli) deviceLogs(args []string) error {
 			return err
 		}
 		for _, x := range acts {
-			if x.ID != a.ID || x.Status == api.ActionQueued || x.Status == api.ActionSent {
+			if x.ID != a.ID || api.ActionPending(x.Status) {
 				continue
 			}
 			if c.json {

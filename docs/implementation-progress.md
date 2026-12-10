@@ -5,9 +5,28 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-3 durable actions, then P0-4 notification outbox, P0-5 agent supervisor.
+P0-4 notification outbox, then P0-5 agent supervisor.
 
 ## Log
+
+### 2026-12-10 — P0-3 durable remote actions (done)
+
+- **Server:** migration 24 adds `attempts`, `dispatched_at`, `acked_at`, `expires_at`, `acks` to
+  `actions`. `store.ClaimActions` (lease-based redelivery only for agents announcing
+  `action-ack`), `AckActions`, `SweepActions` (expired / unknown, run every engine tick, logs
+  `action.expired` / `action.unknown`, fails a waiting certificate renewal), `CompleteAction`
+  (duplicate results are no-ops; late results replace `unknown`). New flags `-action-ttl`,
+  `-action-result-timeout`; request field `expires_in_seconds`; agents may report `unknown`.
+- **Agent:** `internal/agent/actions.go` journal; capability announced in every check-in; ack
+  endpoint 404 from older servers is ignored.
+- **Surfaces:** dashboard and CLI treat `running` as pending; `expired`/`unknown` shown as
+  outcomes. Docs: [api.md#action-delivery](api.md#action-delivery), server flags, agent state.
+- **Compatibility:** older Go agents and the current Android agent send no capability and keep
+  once-only delivery; their unanswered actions become `unknown` instead of staying `sent` forever.
+- **Tests:** `internal/store/actions_test.go`, `internal/agent/actions_test.go` (a fault-injecting
+  proxy in front of a real server: dropped heartbeat response, blocked ack, blocked/dropped result,
+  restart mid-action, legacy agent), `internal/server/actions_delivery_test.go`.
+- **Not done here:** the Android agent's journal (backlog P3, Android parity).
 
 ### 2026-12-10 — P0-2 transactional agent state (done)
 

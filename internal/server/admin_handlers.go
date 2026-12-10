@@ -450,6 +450,9 @@ var supportActions = map[string]bool{
 // operator role on the device.
 func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionRequest) (int, error) {
 	bad := func(msg string) (int, error) { return http.StatusBadRequest, errors.New(msg) }
+	if req.ExpiresInSeconds < 0 || req.ExpiresInSeconds > 90*24*3600 {
+		return bad("expires_in_seconds must be between 0 (the server's default) and 90 days")
+	}
 	switch req.Type {
 	case api.ActionReboot, api.ActionRestartAgent, api.ActionNetCheck:
 		req.Args = nil
@@ -500,6 +503,14 @@ func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionR
 func (s *Server) queueAction(ctx context.Context, d *api.Device, req api.CreateActionRequest, batch string) (*api.Action, error) {
 	now := s.now()
 	a := &api.Action{ID: newID("act"), DeviceID: d.ID, Type: req.Type, Args: req.Args, Status: api.ActionQueued, CreatedAt: now, UpdatedAt: now, BatchID: batch}
+	ttl := s.cfg.ActionTTL
+	if req.ExpiresInSeconds > 0 {
+		ttl = time.Duration(req.ExpiresInSeconds) * time.Second
+	}
+	if ttl > 0 {
+		exp := now.Add(ttl)
+		a.ExpiresAt = &exp
+	}
 	if err := s.store.CreateAction(ctx, a); err != nil {
 		return nil, err
 	}

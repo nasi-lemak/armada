@@ -198,6 +198,15 @@ CREATE TABLE IF NOT EXISTS config_profile_versions (
 	PRIMARY KEY (profile_id, version)
 );
 `},
+	{Version: 24, Name: "durable action delivery", SQL: `
+ALTER TABLE actions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN dispatched_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN acked_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN acks INTEGER NOT NULL DEFAULT 0;
+UPDATE actions SET dispatched_at = updated_at, attempts = 1 WHERE status = 'sent';
+CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
+`},
 	// Append new migrations here.
 }
 

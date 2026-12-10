@@ -89,6 +89,8 @@ func run() error {
 	flag.DurationVar(&cfg.PushHold, "push-hold", envDur("ARMADA_PUSH_HOLD", cfg.PushHold), "how long agents' long-poll connections are held open, so actions reach them instantly (0 disables; keep below proxy idle timeouts)")
 	flag.DurationVar(&cfg.SessionTTL, "session-ttl", envDur("ARMADA_SESSION_TTL", cfg.SessionTTL), "sign users out of the dashboard after this long without activity")
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
+	flag.DurationVar(&cfg.ActionTTL, "action-ttl", envDur("ARMADA_ACTION_TTL", cfg.ActionTTL), "expire remote actions not delivered to their device within this long")
+	flag.DurationVar(&cfg.ActionResultTimeout, "action-result-timeout", envDur("ARMADA_ACTION_RESULT_TIMEOUT", cfg.ActionResultTimeout), "mark remote actions unknown when a device received them this long ago and sent no result")
 	var stageDur time.Duration
 	flag.DurationVar(&stageDur, "default-stage-duration", envDur("ARMADA_DEFAULT_STAGE_DURATION", time.Duration(cfg.DefaultStrategy.StageDurationSeconds)*time.Second), "default soak time per rollout stage")
 	flag.Float64Var(&cfg.DefaultStrategy.MaxFailureRate, "default-max-failure-rate", cfg.DefaultStrategy.MaxFailureRate, "default failure rate (0-1) that auto-pauses a rollout")

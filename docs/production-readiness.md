@@ -15,7 +15,7 @@ unattended fleet. Last updated 2026-12-10.
 | Android agent | **Experimental** | Builds and unit tests pass; no recorded physical-device validation. |
 | BLE peripherals | **Experimental** | No physical peripheral validation. |
 | Staged rollouts | **Pilot-ready** | Stages advance only on evidence (P0-1): verified successes, nothing unresolved, failure/rollback/offline limits. Set `observe_seconds` (e.g. 600) so a success must survive a while. Still missing: fleet-wide freeze and concurrency limits (P0-7), explicit state machine (P0-6). |
-| Remote actions | **Pilot-ready with caveat** | P0-3: an action whose response was lost stays "sent"; re-issue by hand. |
+| Remote actions | **Pilot-ready** | Leases, acknowledgements, expiry and an agent journal (P0-3): a lost response is redelivered and runs once; outcomes that can't be known are reported `unknown`. The Android agent doesn't acknowledge yet (once-only delivery, as before). |
 | Alert delivery | **Not production-ready** | P0-4: notifications are lost on restart and can be delayed by a broken channel. Use a second alerting path (Prometheus `/metrics`) for critical paging. |
 | Multi-customer isolation | **Pilot-ready** | Enforced server-side per request; label-based (P2-6). Restrict who may edit `client` labels. |
 | Release signing | **Pilot-ready** | Single online key (P2-1). Protect the server host and its backups like a signing system. |

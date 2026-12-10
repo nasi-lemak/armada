@@ -62,7 +62,7 @@ armadactl webhooks list
 | `GET /api/v1/devices` (`?channel=&label=k=v&status=&lifecycle=`) | List devices (retired ones only with `lifecycle=retired` or `all`) |
 | `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events), edit name/channel/labels/inventory, remove |
 | `GET /api/v1/devices/{id}/support-bundle` | A zip for support: the device record, events, alerts, updates, configuration, outages, health history, certificates and recent action output (support role; recorded in the activity log) |
-| `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`; on Android `lock`, `wipe` |
+| `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`; on Android `lock`, `wipe`. Optional `expires_in_seconds`. See [action delivery](#action-delivery) |
 | `GET /api/v1/actions/{id}/attachment` | A screenshot action's image (operators on the device) |
 | `POST /api/v1/devices/{id}/wake` | Ask a device to check in now |
 | `POST /api/v1/bulk` (`operation`, `selector` or `all`, `dry_run`, `expect`) | Bulk operation: preview, then apply with the previewed count |
@@ -96,7 +96,7 @@ armadactl webhooks list
 | `GET /api/v1/registrations`, `POST /api/v1/registrations/import` (CSV body; `dry_run=1`), `DELETE /api/v1/registrations/{serial}` | Pre-registration and bulk import |
 | `GET /api/v1/devices/{id}/timeline` | A device's timeline. `kinds` (alert, update, action, lifecycle, cert, health, config, maintenance, other), `limit` (up to 200), `cursor` (the previous page's `next`) |
 | `GET /api/v1/signing-key` | Release-signing public key |
-| `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact`, `GET /api/v1/agent/wait`, `GET /api/v1/agent/releases/{id}/chunks` | Agent protocol (`wait` is the push long-poll; `chunks` the delta-update index) |
+| `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/ack`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact`, `GET /api/v1/agent/wait`, `GET /api/v1/agent/releases/{id}/chunks` | Agent protocol (`wait` is the push long-poll; `chunks` the delta-update index) |
 | `GET /install.sh`, `GET /install.ps1`, `GET /api/v1/agent/download?os=&arch=&package=` | Public bootstrap (agent binaries and APK only) |
 | `GET/PUT/DELETE /api/v1/apps[/{package}]` | Android apps: signing certificates and licensing |
 | `POST /api/v1/android/provisioning` | Android setup QR code for an enrollment token |
@@ -134,6 +134,25 @@ armadactl webhooks list
 | `GET/POST /api/v1/scim/tokens`, `DELETE …/{id}` | SCIM tokens (admin) |
 | `GET/POST /api/v1/group-mappings`, `PUT/DELETE …/{id}` | Group mappings: group → role and devices (admin) |
 | `/scim/v2/Users`, `/scim/v2/Groups`, `/scim/v2/ServiceProviderConfig`, `…/ResourceTypes`, `…/Schemas` | SCIM 2.0 for your identity provider (SCIM token) |
+
+## Action delivery
+
+An action moves through `queued` → `sent` (in a check-in response) → `running` (the agent confirmed
+it has it) → `succeeded`, `failed` or `rejected`. It can also end as:
+
+- `expired`: the device didn't check in to receive it before it expired (`-action-ttl`, default
+  7 days, or the request's `expires_in_seconds`);
+- `unknown`: the device may have received or run it, but no result came back in time
+  (`-action-result-timeout`), or the agent was interrupted while running it and won't risk running
+  it twice. A result that arrives later still replaces `unknown`.
+
+Agents from this version announce the `action-ack` capability in their check-in and keep a journal
+of actions (`state_dir/actions/`). If a check-in response is lost, the server hands the action out
+again after two minutes; the journal makes sure it runs once. If the agent restarts mid-action,
+`logs`, `netcheck` and `screenshot` run again; anything else (`exec`, `reboot`, certificate
+actions…) is reported `unknown`. Results that can't be delivered are sent again at later
+check-ins. Older agents (and the Android agent today) get each action once, as before; one sent to
+them with no result becomes `unknown` after `-action-result-timeout`.
 
 ---
 

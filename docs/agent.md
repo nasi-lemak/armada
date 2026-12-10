@@ -120,6 +120,9 @@ disk, say) is reported as failed, not succeeded.
   enrollment token).
 - Removing `state.json` makes the device enroll again; the copy is not used then.
 - `armada-agent doctor` reports a damaged state file and whether the copy can restore it.
+- `state_dir/actions/` journals remote actions so each runs once and its result survives a restart
+  (see [action delivery](api.md#action-delivery)). Entries are removed a day after their result is
+  delivered.
 
 ## Package hooks
 

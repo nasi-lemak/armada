@@ -71,7 +71,9 @@ It has three parts, all in Go with no external services:
   page, or have them emailed every week or month.
 - **Remote actions, in seconds.** Reboot, restart the agent, run a command, or ask for a check-in.
   Each agent holds a long-poll connection, so actions reach it within a second or two, even behind
-  NAT, without opening ports. `exec` is off by default and each device opts in.
+  NAT, without opening ports. `exec` is off by default and each device opts in. A dropped
+  connection neither loses an action nor runs it twice; one that can't be delivered expires
+  ([action delivery](docs/api.md#action-delivery)).
 - **Remote logs.** Fetch recent systemd journal lines (any unit) or named log files from a device,
   filtered by time and text, from the dashboard or `armadactl devices logs`. A **support bundle**
   (device → Support bundle, or `armadactl devices bundle`) puts a device's record, events, alerts,

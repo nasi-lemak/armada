@@ -562,6 +562,13 @@ type Action struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// BatchID is set when the action was queued by a bulk operation.
 	BatchID string `json:"batch_id,omitempty"`
+	// Delivery: how many times it was handed to the device, when last,
+	// when the device confirmed it has it (agents that acknowledge), and
+	// when it expires if it hasn't been delivered by then.
+	Attempts     int        `json:"attempts,omitempty"`
+	DispatchedAt *time.Time `json:"dispatched_at,omitempty"`
+	AckedAt      *time.Time `json:"acked_at,omitempty"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 }
 
 // Bulk operations.
@@ -669,19 +676,47 @@ type WakeResponse struct {
 	Connected bool `json:"connected"`
 }
 
-// Action statuses.
+// Action statuses. queued → sent (handed to the device in a check-in
+// response) → running (the agent confirmed it has it) → succeeded, failed
+// or rejected. An action not delivered before it expires is expired; one
+// that may have run but whose outcome never arrived is unknown (a result
+// arriving later still replaces it).
 const (
 	ActionQueued    = "queued"
 	ActionSent      = "sent"
+	ActionRunning   = "running"
 	ActionSucceeded = "succeeded"
 	ActionFailed    = "failed"
 	ActionRejected  = "rejected"
+	ActionExpired   = "expired"
+	ActionUnknown   = "unknown"
 )
+
+// ActionPending reports whether an action has no outcome yet.
+func ActionPending(status string) bool {
+	return status == ActionQueued || status == ActionSent || status == ActionRunning
+}
+
+// Agent capabilities, announced in HeartbeatRequest.Capabilities.
+const (
+	// CapActionAck: the agent acknowledges actions (POST
+	// /api/v1/agent/actions/ack) and journals them, so the server may hand
+	// an unacknowledged action out again and the agent never runs one twice.
+	CapActionAck = "action-ack"
+)
+
+// ActionAckRequest acknowledges receipt of actions.
+type ActionAckRequest struct {
+	IDs []string `json:"ids"`
+}
 
 // CreateActionRequest queues an action for a device.
 type CreateActionRequest struct {
 	Type string   `json:"type"`
 	Args []string `json:"args,omitempty"`
+	// ExpiresInSeconds: give up if the device hasn't received it by then
+	// (default: the server's -action-ttl).
+	ExpiresInSeconds int64 `json:"expires_in_seconds,omitempty"`
 }
 
 // ActionResult is reported by the agent after running an action.
@@ -819,7 +854,10 @@ type EnrollResponse struct {
 
 // HeartbeatRequest is the periodic check-in from an agent.
 type HeartbeatRequest struct {
-	Info     DeviceInfo        `json:"info"`
+	// Capabilities this agent supports (Cap* constants). Older agents send
+	// none and get the behaviour they were built for.
+	Capabilities []string `json:"capabilities,omitempty"`
+	Info         DeviceInfo        `json:"info"`
 	Metrics  Metrics           `json:"metrics"`
 	Packages map[string]string `json:"packages"`
 	// Busy is true while the agent is applying an update; the server will not offer another.
