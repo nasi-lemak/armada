@@ -355,8 +355,8 @@ func (s *Server) handleUpdateReport(w http.ResponseWriter, r *http.Request, dev 
 		s.internalError(w, err)
 		return
 	}
-	if u.Status == api.UpdateSucceeded && rep.Status != api.UpdateSucceeded {
-		// A late progress report must not undo a confirmed success.
+	if !rollout.AcceptUpdateReport(u.Status, rep.Status) {
+		// A late or repeated report must not undo how the update ended.
 		writeJSON(w, http.StatusOK, u)
 		return
 	}

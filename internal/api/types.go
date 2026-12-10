@@ -392,10 +392,13 @@ type Deployment struct {
 	StageStartedAt time.Time `json:"stage_started_at"`
 	// AcknowledgedFailures is the failure count at the last admin resume; only
 	// failures beyond it count towards MaxFailureRate.
-	AcknowledgedFailures int             `json:"acknowledged_failures"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
-	Stats                DeploymentStats `json:"stats"`
+	AcknowledgedFailures int       `json:"acknowledged_failures"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+	// Revision counts changes of state; a change based on an older
+	// revision is refused, so concurrent changes can't undo each other.
+	Revision int64           `json:"revision"`
+	Stats    DeploymentStats `json:"stats"`
 	// CreatedBy and ApprovedBy name who started and who approved the
 	// rollout. With rollout approval on, it can't go past its first
 	// (canary) stage until someone else approves it.

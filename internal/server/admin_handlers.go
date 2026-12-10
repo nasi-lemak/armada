@@ -1121,8 +1121,11 @@ func (s *Server) startScheduled(ctx context.Context, now time.Time) error {
 			continue
 		}
 		d.Status, d.StatusReason, d.StageStartedAt, d.UpdatedAt = api.DeploymentRunning, "", now, now
-		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
-			return err
+		if saved, err := s.engineSave(ctx, d, api.DeploymentScheduled); err != nil || !saved {
+			if err != nil {
+				return err
+			}
+			continue
 		}
 		s.event(ctx, "deployment.started", "", d.ID, fmt.Sprintf("scheduled deployment %q started: %s %s", d.Name, d.Package, d.Version))
 	}
@@ -1189,34 +1192,37 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, det)
 }
 
+// opError is a refused deployment operation.
+type opError struct {
+	code int
+	msg  string
+	body any // written instead of msg when set
+}
+
+// saveDeployment writes a deployment's new state, if the state machine
+// allows going from `from` to it and nobody changed the deployment since
+// it was read (store.ErrStale otherwise).
+func (s *Server) saveDeployment(ctx context.Context, d *api.Deployment, from string) error {
+	if !rollout.CanMove(from, d.Status) {
+		return fmt.Errorf("deployment %s: %s → %s is not allowed", d.ID, from, d.Status)
+	}
+	return s.store.UpdateDeploymentState(ctx, d)
+}
+
+// engineSave is saveDeployment for the rollout engine: a deployment an
+// operator changed meanwhile is left alone (saved is false, err nil).
+func (s *Server) engineSave(ctx context.Context, d *api.Deployment, from string) (saved bool, err error) {
+	err = s.saveDeployment(ctx, d, from)
+	if errors.Is(err, store.ErrStale) {
+		s.log.Info("deployment changed while the engine evaluated it; deciding again next tick", "deployment", d.ID)
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	d, err := s.store.GetDeployment(ctx, r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "deployment not found")
-		return
-	} else if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	now := s.now()
 	op := r.PathValue("op")
-	if d.Status == api.DeploymentAborted || d.Status == api.DeploymentCompleted {
-		writeError(w, http.StatusConflict, "deployment is already "+d.Status)
-		return
-	}
-	if d.Status == api.DeploymentScheduled && op != "abort" && op != "resume" && op != "approve" {
-		writeError(w, http.StatusConflict, "deployment is scheduled; resume starts it now, abort cancels it")
-		return
-	}
-	if d.Status == api.DeploymentAwaitingApproval && op != "abort" && op != "approve" {
-		writeError(w, http.StatusConflict, "deployment is waiting for approval; approve or abort it")
-		return
-	}
-	if op == "advance" && s.needsApproval(d) {
-		writeError(w, http.StatusConflict, "this rollout can't go past its first stage until someone other than "+d.CreatedBy+" approves it")
-		return
-	}
 	var req api.DeploymentOpRequest
 	if r.ContentLength != 0 && r.Body != nil && r.Body != http.NoBody && !readJSON(w, r, &req) {
 		return
@@ -1226,6 +1232,61 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "override only applies to advance")
 		return
 	}
+	// Another operator or the engine may change the deployment while this
+	// runs: then read it again and decide again.
+	for attempt := 0; ; attempt++ {
+		d, after, oe := s.deploymentOp(ctx, r.PathValue("id"), op, req)
+		if oe == nil {
+			if after != nil {
+				after()
+			}
+			s.markApproval(d)
+			writeJSON(w, http.StatusOK, d)
+			return
+		}
+		if oe.code == -1 && attempt < 5 {
+			continue
+		}
+		switch {
+		case oe.code == -1:
+			writeError(w, http.StatusConflict, "the deployment kept changing; try again")
+		case oe.code == http.StatusInternalServerError:
+			s.internalError(w, errors.New(oe.msg))
+		case oe.body != nil:
+			writeJSON(w, oe.code, oe.body)
+		default:
+			writeError(w, oe.code, oe.msg)
+		}
+		return
+	}
+}
+
+// deploymentOp applies an operation to the deployment as it is now. It
+// returns the result and what to log once it is saved; an opError with
+// code -1 means the deployment changed meanwhile.
+func (s *Server) deploymentOp(ctx context.Context, id, op string, req api.DeploymentOpRequest) (*api.Deployment, func(), *opError) {
+	internal := func(err error) (*api.Deployment, func(), *opError) {
+		return nil, nil, &opError{code: http.StatusInternalServerError, msg: err.Error()}
+	}
+	d, err := s.store.GetDeployment(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, &opError{code: http.StatusNotFound, msg: "deployment not found"}
+	} else if err != nil {
+		return internal(err)
+	}
+	now := s.now()
+	done, err := rollout.CheckOp(d.Status, op)
+	switch {
+	case errors.Is(err, rollout.ErrUnknownOp):
+		return nil, nil, &opError{code: http.StatusNotFound, msg: err.Error()}
+	case err != nil:
+		return nil, nil, &opError{code: http.StatusConflict, msg: err.Error()}
+	case done:
+		return d, nil, nil // already done: repeating an operation is safe
+	}
+	if op == "advance" && s.needsApproval(d) {
+		return nil, nil, &opError{code: http.StatusConflict, msg: "this rollout can't go past its first stage until someone other than " + d.CreatedBy + " approves it"}
+	}
 	var overridden []api.GateResult
 	if op == "advance" && d.StageIndex < len(d.Strategy.Stages)-1 {
 		// Advancing by hand skips the soak time, never the evidence: the
@@ -1233,42 +1294,37 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		// gates). An admin can override, with a reason, which is logged.
 		rel, err := s.store.GetRelease(ctx, d.ReleaseID)
 		if err != nil {
-			s.internalError(w, err)
-			return
+			return internal(err)
 		}
 		c, err := s.deploymentCohort(ctx, d, rel, now)
 		if err != nil {
-			s.internalError(w, err)
-			return
+			return internal(err)
 		}
 		if failed := rollout.FailedGates(rollout.Gates(d, c, 0, true)); len(failed) > 0 {
 			switch {
 			case !req.Override:
-				writeJSON(w, http.StatusConflict, gateConflict{
+				return nil, nil, &opError{code: http.StatusConflict, body: gateConflict{
 					Error: "this stage hasn't shown the release works: " + gateSummary(failed) + "; an admin can override with a reason",
 					Gates: failed,
-				})
-				return
+				}}
 			case api.RoleRank(principalFrom(ctx).fleetRole()) < api.RoleRank(api.RoleAdmin):
-				writeError(w, http.StatusForbidden, "only an admin can advance past failed rollout gates")
-				return
+				return nil, nil, &opError{code: http.StatusForbidden, msg: "only an admin can advance past failed rollout gates"}
 			case len(req.Reason) < 10:
-				writeError(w, http.StatusBadRequest, "an override needs a reason (at least 10 characters) for the activity log")
-				return
+				return nil, nil, &opError{code: http.StatusBadRequest, msg: "an override needs a reason (at least 10 characters) for the activity log"}
 			}
 			overridden = failed
 		}
 	}
+	from := d.Status
+	var retried int
 	switch op {
 	case "approve":
 		if !s.needsApproval(d) {
-			writeError(w, http.StatusConflict, "this rollout doesn't need approval")
-			return
+			return nil, nil, &opError{code: http.StatusConflict, msg: "this rollout doesn't need approval"}
 		}
 		approver := principalFrom(ctx).name
 		if approver == d.CreatedBy {
-			writeError(w, http.StatusForbidden, "someone other than the person who started this rollout must approve it")
-			return
+			return nil, nil, &opError{code: http.StatusForbidden, msg: "someone other than the person who started this rollout must approve it"}
 		}
 		d.ApprovedBy, d.ApprovedAt = approver, &now
 		if d.Status == api.DeploymentAwaitingApproval {
@@ -1289,56 +1345,57 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		d.AcknowledgedFailures = d.Stats.Failed + d.Stats.RolledBack
 		d.StageStartedAt = now // restart the soak clock
 	case "retry":
-		n, err := s.store.ResetFailedUpdates(ctx, d.ID)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
 		d.AcknowledgedFailures = 0
-		s.event(ctx, "deployment.retry", "", d.ID, fmt.Sprintf("deployment %q: %d failed device(s) will be retried", d.Name, n))
 	case "abort":
 		d.Status, d.StatusReason = api.DeploymentAborted, "aborted by admin"
 	case "complete":
 		d.Status, d.StatusReason = api.DeploymentCompleted, "marked complete by admin"
 	case "advance":
 		if d.StageIndex >= len(d.Strategy.Stages)-1 {
-			writeError(w, http.StatusConflict, "deployment is already at its final stage")
-			return
+			return nil, nil, &opError{code: http.StatusConflict, msg: "deployment is already at its final stage"}
 		}
 		d.StageIndex++
 		d.StageStartedAt = now
-	default:
-		writeError(w, http.StatusNotFound, "unknown operation; use approve, pause, resume, advance, retry, complete or abort")
-		return
 	}
 	d.UpdatedAt = now
-	if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
-		s.internalError(w, err)
-		return
+	if err := s.saveDeployment(ctx, d, from); errors.Is(err, store.ErrStale) {
+		return nil, nil, &opError{code: -1}
+	} else if err != nil {
+		return internal(err)
+	}
+	if op == "retry" {
+		// After the state is saved, so a refused retry resets nothing.
+		n, err := s.store.ResetFailedUpdates(ctx, d.ID)
+		if err != nil {
+			return internal(err)
+		}
+		retried = n
 	}
 	if op == "abort" || op == "complete" {
 		s.stageCutoffs.Delete(d.ID)
 	}
-	switch op {
-	case "approve":
-		s.event(ctx, "deployment.approved", "", d.ID, fmt.Sprintf("deployment %q (started by %s) approved by %s", d.Name, d.CreatedBy, d.ApprovedBy))
-	case "advance":
-		if overridden != nil {
-			s.event(ctx, "deployment.override", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%% past failed gates (%s); reason: %s",
-				d.Name, d.CurrentPercent(), gateSummary(overridden), req.Reason))
-		} else {
-			s.event(ctx, "deployment.advance", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%% by admin", d.Name, d.CurrentPercent()))
+	saved := *d
+	after := func() {
+		switch op {
+		case "approve":
+			s.event(ctx, "deployment.approved", "", saved.ID, fmt.Sprintf("deployment %q (started by %s) approved by %s", saved.Name, saved.CreatedBy, saved.ApprovedBy))
+		case "advance":
+			if overridden != nil {
+				s.event(ctx, "deployment.override", "", saved.ID, fmt.Sprintf("deployment %q advanced to %d%% past failed gates (%s); reason: %s",
+					saved.Name, saved.CurrentPercent(), gateSummary(overridden), req.Reason))
+			} else {
+				s.event(ctx, "deployment.advance", "", saved.ID, fmt.Sprintf("deployment %q advanced to %d%% by admin", saved.Name, saved.CurrentPercent()))
+			}
+		case "retry":
+			s.event(ctx, "deployment.retry", "", saved.ID, fmt.Sprintf("deployment %q: %d failed device(s) will be retried", saved.Name, retried))
+		default:
+			s.event(ctx, "deployment."+op, "", saved.ID, fmt.Sprintf("deployment %q: %s by admin", saved.Name, op))
 		}
-	case "retry":
-	default:
-		s.event(ctx, "deployment."+op, "", d.ID, fmt.Sprintf("deployment %q: %s by admin", d.Name, op))
 	}
 	if d, err = s.store.GetDeployment(ctx, d.ID); err != nil {
-		s.internalError(w, err)
-		return
+		return internal(err)
 	}
-	s.markApproval(d)
-	writeJSON(w, http.StatusOK, d)
+	return d, after, nil
 }
 
 // gateConflict is the 409 body of an advance refused by its gates.
@@ -1367,10 +1424,14 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		return err
 	}
 	ev := rollout.Evaluate(d, int64(now.Sub(d.StageStartedAt).Seconds()), c)
+	from := d.Status
+	// save writes the change unless an operator changed the deployment
+	// since it was read; then the next tick decides again.
+	save := func() (bool, error) { return s.engineSave(ctx, d, from) }
 	switch {
 	case ev.Pause:
 		d.Status, d.StatusReason, d.UpdatedAt = api.DeploymentPaused, ev.Reason, now
-		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+		if saved, err := save(); !saved {
 			return err
 		}
 		s.log.Warn("deployment auto-paused", "deployment", d.ID, "reason", ev.Reason)
@@ -1381,7 +1442,7 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		if d.StatusReason != reason {
 			was := d.StatusReason
 			d.StatusReason, d.UpdatedAt = reason, now
-			if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+			if saved, err := save(); !saved {
 				return err
 			}
 			if !strings.HasPrefix(was, blockedPrefix) {
@@ -1390,7 +1451,7 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		}
 	case !ev.Advance && strings.HasPrefix(d.StatusReason, blockedPrefix):
 		d.StatusReason, d.UpdatedAt = "", now
-		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+		if saved, err := save(); !saved {
 			return err
 		}
 	case ev.Advance && !rollout.WindowOpen(d.Strategy, now):
@@ -1399,7 +1460,7 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		reason := fmt.Sprintf("waiting for approval to go past %d%% (someone other than %s)", d.CurrentPercent(), d.CreatedBy)
 		if d.StatusReason != reason {
 			d.StatusReason, d.UpdatedAt = reason, now
-			if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+			if saved, err := save(); !saved {
 				return err
 			}
 			s.event(ctx, "deployment.waiting", "", d.ID, fmt.Sprintf("deployment %q finished its canary and is waiting for approval", d.Name))
@@ -1410,7 +1471,7 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		if strings.HasPrefix(d.StatusReason, blockedPrefix) {
 			d.StatusReason = ""
 		}
-		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+		if saved, err := save(); !saved {
 			return err
 		}
 		s.event(ctx, "deployment.advanced", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%%", d.Name, d.CurrentPercent()))

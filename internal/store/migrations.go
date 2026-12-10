@@ -227,6 +227,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS notification_outbox_dedupe ON notification_out
 CREATE INDEX IF NOT EXISTS notification_outbox_channel ON notification_outbox(channel_id, status, id);
 CREATE INDEX IF NOT EXISTS notification_outbox_status ON notification_outbox(status, updated_at);
 `},
+	{Version: 26, Name: "deployment revision", SQL: `
+ALTER TABLE deployments ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+`},
 	// Append new migrations here.
 }
 

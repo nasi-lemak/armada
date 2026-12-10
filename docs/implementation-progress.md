@@ -5,10 +5,34 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-6 deployment state machine, then P0-7 freezes and concurrency limits. Pending: a Platforms
-workflow run (macOS, Windows) for the P0-5 supervisor.
+P0-7 freezes and concurrency limits. Pending: a Platforms workflow run (macOS, Windows) for the
+P0-5 supervisor.
 
 ## Log
+
+### 2026-12-10 — P0-6 deployment state machine (done)
+
+- **Found:** every deployment write was an unconditional `UPDATE`, so an engine tick that read a
+  deployment before an admin aborted it could save `running`/`paused` (or a new stage) over the
+  abort. Device update reports only protected `succeeded`: a late `installing` could overwrite
+  `failed` or `rolled_back`, and repeating `abort` returned `409`.
+- **Design:** `internal/rollout/statemachine.go` holds the transition table (`CanMove`), which
+  operations apply to which status and which are already done (`CheckOp`), and which device
+  reports may change an update (`AcceptUpdateReport`). Migration 26 adds `deployments.revision`;
+  `UpdateDeploymentState` writes only `WHERE revision = ?` and returns `store.ErrStale`
+  otherwise. `saveDeployment` checks the transition, then writes. Operator operations re-read and
+  re-check up to 5 times on a stale write (then `409`); the engine (`startScheduled`,
+  `evaluateDeployment`) drops a stale decision until the next tick. Events are logged only after a
+  successful write. Retry resets failed devices only after the state is saved.
+- **Behaviour change:** repeating a done operation (`abort` twice, `pause` on paused, `resume` on
+  running, `complete` on completed) returns `200` unchanged instead of `409`/re-saving; `resume` on
+  a running deployment no longer restarts the soak clock.
+- **Tests:** `internal/rollout/statemachine_test.go` (full transition matrix, op table, report
+  matrix); `internal/server/statemachine_test.go`: engine decision from before an abort is refused
+  without error or event; store `ErrStale`/`ErrNotFound`; idempotent pause/resume/abort with one
+  event each; 8 goroutines of pause/resume racing 20 engine ticks (exercises the stale-retry path
+  ~35 times a run), abort is final afterwards; late reports after `failed`/`rolled_back`/`succeeded`.
+  Race detector clean.
 
 ### 2026-12-10 — P0-5 crash-safe agent self-update (done on Linux)
 

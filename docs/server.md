@@ -189,6 +189,36 @@ characters (`{"override": true, "reason": "..."}`, or `armadactl deployments adv
 --override --reason "..."`). The override is logged as `deployment.override` with who, the
 failed gates and the reason. It never replaces the second-person approval.
 
+## Deployment states
+
+Every change of a deployment's status, by an operator or by the engine, follows one table
+(`internal/rollout/statemachine.go`):
+
+```
+awaiting_approval ──approve──▶ running | scheduled
+scheduled ──start time, resume──▶ running
+running ⇄ paused            (pause, resume; the engine pauses on failures)
+running | paused ──complete──▶ completed
+anything not final ──abort──▶ aborted
+```
+
+`completed` and `aborted` are final: nothing moves a deployment out of them.
+
+- **Concurrent changes can't undo each other.** A deployment carries a `revision` that every
+  change increments; a write based on an older revision is refused. An operator's request that
+  loses such a race is re-checked against the new state (and refused if it no longer applies); the
+  engine drops its decision and decides again on the next tick. So an engine tick that read a
+  deployment just before an admin aborted it can't save over the abort.
+- **Operations are safe to repeat.** `pause` on a paused deployment, `resume` on a running one,
+  `complete` on a completed one and `abort` on an aborted one return `200` with the deployment
+  unchanged and log nothing, so a client can retry after a lost response. Operations that don't
+  apply return `409` with the reason (`deployment is already aborted`).
+- **Late device reports don't rewrite outcomes.** Progress (`downloading`, `installing`) never
+  replaces a final status; `succeeded` and `rolled_back` are final; `failed` (which the server
+  also sets when an update takes too long) can still become `succeeded` or `rolled_back`, since
+  the device's own outcome is better evidence than the timeout. `retry` resets failed devices to
+  start again.
+
 ---
 
 [← Armada documentation](../README.md#documentation)

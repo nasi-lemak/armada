@@ -76,7 +76,7 @@ armadactl webhooks list
 | `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`) |
 | `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments |
 | `POST /api/v1/deployments/preview` | What a deployment (same body as creating one) would do: each matching device updates, gets it later (offline, maintenance) or is skipped, and why. Creates nothing |
-| `POST /api/v1/deployments/{id}/{approve,pause,resume,advance,retry,complete,abort}` | Control a rollout (`approve`: someone other than its creator; `advance` returns `409` with the unmet [gates](server.md#rollout-progression) unless an admin sends `{"override": true, "reason": "..."}`) |
+| `POST /api/v1/deployments/{id}/{approve,pause,resume,advance,retry,complete,abort}` | Control a rollout (`approve`: someone other than its creator; `advance` returns `409` with the unmet [gates](server.md#rollout-progression) unless an admin sends `{"override": true, "reason": "..."}`). Repeating an operation that is already done returns `200` unchanged; see [deployment states](server.md#deployment-states) |
 | `GET /api/v1/events` | Activity log. Filters: `type` (comma list; `prefix.*`), `actor` (`system` for none), `q`, `since`/`until` (date or RFC 3339; dates use `tz`), `device_id`, `deployment_id`. Paging: `limit` (up to 1000), `before_id`. `format=csv` exports up to 50,000 entries |
 | `GET /api/v1/events/types` | Event types recorded, for filter menus |
 | `GET /api/v1/events/integrity`, `POST` to check now | The activity log's hash chain: intact or where it breaks, and the newest event's hash (admin) |

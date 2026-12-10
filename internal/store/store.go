@@ -828,14 +828,14 @@ func (s *Store) DeleteRelease(ctx context.Context, id string) error {
 
 // ---- deployments ----
 
-const deploymentCols = `id, name, release_id, package, version, selector, strategy, status, status_reason, stage_index, stage_started_at, acknowledged_failures, created_at, updated_at, created_by, approved_by, approved_at`
+const deploymentCols = `id, name, release_id, package, version, selector, strategy, status, status_reason, stage_index, stage_started_at, acknowledged_failures, created_at, updated_at, created_by, approved_by, approved_at, revision`
 
 func scanDeployment(sc scanner) (*api.Deployment, error) {
 	var d api.Deployment
 	var sel, strat string
 	var stageStarted, created, updated, approved int64
 	if err := sc.Scan(&d.ID, &d.Name, &d.ReleaseID, &d.Package, &d.Version, &sel, &strat, &d.Status, &d.StatusReason,
-		&d.StageIndex, &stageStarted, &d.AcknowledgedFailures, &created, &updated, &d.CreatedBy, &d.ApprovedBy, &approved); err != nil {
+		&d.StageIndex, &stageStarted, &d.AcknowledgedFailures, &created, &updated, &d.CreatedBy, &d.ApprovedBy, &approved, &d.Revision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -853,9 +853,9 @@ func scanDeployment(sc scanner) (*api.Deployment, error) {
 
 // CreateDeployment stores a new deployment.
 func (s *Store) CreateDeployment(ctx context.Context, d *api.Deployment) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Name, d.ReleaseID, d.Package, d.Version, mustJSON(d.Selector), mustJSON(d.Strategy), d.Status, d.StatusReason,
-		d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.CreatedAt), ts(d.UpdatedAt), d.CreatedBy, d.ApprovedBy, approvedTS(d))
+		d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.CreatedAt), ts(d.UpdatedAt), d.CreatedBy, d.ApprovedBy, approvedTS(d), d.Revision)
 	return err
 }
 
@@ -970,14 +970,31 @@ func approvedTS(d *api.Deployment) int64 {
 	return ts(*d.ApprovedAt)
 }
 
-// UpdateDeploymentState changes a deployment's status and stage.
+// ErrStale means a record changed since it was read: read it again and
+// decide again.
+var ErrStale = errors.New("changed meanwhile")
+
+// UpdateDeploymentState changes a deployment's status and stage, if it
+// hasn't changed since it was read (d.Revision); otherwise ErrStale. On
+// success d.Revision is the new revision.
 func (s *Store) UpdateDeploymentState(ctx context.Context, d *api.Deployment) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE deployments SET status=?, status_reason=?, stage_index=?, stage_started_at=?, acknowledged_failures=?, updated_at=?, approved_by=?, approved_at=? WHERE id=?`,
-		d.Status, d.StatusReason, d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.UpdatedAt), d.ApprovedBy, approvedTS(d), d.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE deployments SET status=?, status_reason=?, stage_index=?, stage_started_at=?, acknowledged_failures=?,
+		updated_at=?, approved_by=?, approved_at=?, revision=revision+1 WHERE id=? AND revision=?`,
+		d.Status, d.StatusReason, d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.UpdatedAt), d.ApprovedBy, approvedTS(d), d.ID, d.Revision)
 	if err != nil {
 		return err
 	}
-	return expectOne(res)
+	if n, _ := res.RowsAffected(); n == 0 {
+		var one int
+		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM deployments WHERE id=?`, d.ID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		return ErrStale
+	}
+	d.Revision++
+	return nil
 }
 
 // ---- device updates ----
