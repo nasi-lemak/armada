@@ -5,9 +5,29 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection, P2-8 and P2-9 done (P2-7b mTLS/hardware keys deferred); next P2-10 agent privilege separation.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection, P2-8, P2-9 and P2-10 done (P2-7b mTLS/hardware keys and P2-10b root helper deferred); next P3 production verification.
 
 ## Log
+
+### 2026-12-10 — P2-10 agent privilege separation (done; P2-10b deferred)
+
+- **What changed:** a hardened systemd drop-in for the agent (read-only system except the state
+  directory and configured folders, `NoNewPrivileges`, private `/tmp`, system call filter, reduced
+  capabilities; exposure 9.4 → 3.1), installable with `ARMADA_AGENT_PROFILE=hardened` and shipped
+  in the `.deb`. `armada-agent doctor` reads the service's sandbox and names the folders it
+  blocks. A per-feature compatibility table in agent.md. ADR-7 designs the unprivileged agent +
+  root helper split.
+- **Behaviour decisions:** the full profile stays the default: hooks are arbitrary root commands
+  the owner configures, often a package manager, which no fixed sandbox allows. The split into a
+  root helper isn't built because hooks would still be "run this as root"; the sandbox gives the
+  benefit now for devices that don't need a package manager. Doctor reads `systemctl show` because
+  it runs outside the sandbox and its own write checks would pass.
+- **Verified:** Platforms run 48672965286 on a hosted Ubuntu VM with real systemd: install with the
+  hardened profile, enroll, restart, self-update, rollback of a crashing release, and inside the
+  agent's mount namespace the state directory writable, `/usr/local/bin`, `/etc`, `/root` not,
+  `NoNewPrivs: 1`, doctor reporting the sandbox; the full-profile jobs passed in the same run.
+  `systemd-analyze verify`/`security --offline` in the test suite; `go vet ./...`, `go test ./...`.
+- **Not verified:** physical devices; package hooks of real products under the sandbox.
 
 ### 2026-12-10 — P2-9 input and resource audit (done)
 

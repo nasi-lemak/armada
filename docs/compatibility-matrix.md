@@ -17,7 +17,7 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 
 | Platform | Build | Unit | Integration | VM (install, service, self-update) | Physical | Notes |
 |---|---|---|---|---|---|---|
-| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest | — | Reference platform. Supervisor + broken-release rollback and migration from a pre-supervisor agent verified with real binaries (platform test, direct mode) in development. |
+| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest (full and hardened profiles) | — | Reference platform. Hardened systemd profile (P2-10) VM-tested: install, self-update, rollback, sandbox containment (run 48672965286). Supervisor + broken-release rollback and migration from a pre-supervisor agent verified with real binaries (platform test, direct mode) in development. |
 | Linux arm64 | ✅ | — | — | — | — | Same code as amd64; no ARM runner yet. |
 | Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
 | Linux 386, riscv64 | ✅ | — | — | — | — | |

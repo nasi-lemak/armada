@@ -23,6 +23,7 @@ unattended fleet. Last updated 2026-12-10.
 | Audit trail | **Pilot-ready** | Hash-chained log with hourly signed checkpoints (P2-8); copies off the server via a checkpoint folder, `armadactl audit checkpoints --save`, syslog/SIEM forwarding or event webhooks; `armadactl audit verify` checks the log away from the server. Only tamper-evident if a copy is kept where the server's administrators can't change it. |
 | Device identity | **Pilot-ready (detection)** | Copied agent state is detected from heartbeat numbering and hardware changes (P2-7), alert by default, block with `-device-clone-action block`. Keys are still bearer secrets in a file; hardware-bound keys and mTLS are P2-7b. |
 | Input handling | **Pilot-ready** | Every write route bounded and tested with endless and gzip-bomb bodies; unknown IDs never 5xx; no HTTP client in the project follows a redirect off TLS; the root agent refuses links where it writes managed files (P2-9). Rate limits apply to sign-in only. |
+| Agent sandbox (Linux) | **Pilot-ready (opt-in)** | Hardened systemd profile (P2-10) tested on a hosted VM with install, self-update and rollback; suits devices whose hooks don't use a package manager. Default stays unrestricted root. |
 | PostgreSQL / HA | **Not available** | Backlog P6. |
 | Air-gapped | **Pilot-ready (manual)** | Documented manual import; signed bundles are P5. |
 
