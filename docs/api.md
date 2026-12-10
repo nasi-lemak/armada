@@ -155,7 +155,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/devices/{id}/history?range=24h\|7d\|30d\|90d` | A device's check and metric history (raw or hourly) |
 | `GET /api/v1/history/fleet?range=…` | Devices online, health problems and firing alerts over time |
 | `GET /api/v1/history/checks`, `GET /api/v1/history/compare?check=…&label=…` | One check across devices (worst eight) |
-| `GET /api/v1/backup` | Full backup (`.tar.gz`: database snapshot, keys, artifacts) |
+| `GET /api/v1/backup` | Full backup (`.tar.gz`: database snapshot, keys, artifacts; `.tar.gz.age`, encrypted, with `-backup-encrypt-to`) |
 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` | Email and password sign-in; returns a session token, or a two-factor challenge |
 | `POST /api/v1/auth/2fa` | Second step: challenge and authenticator or recovery code |
 | `GET /api/v1/auth/config` | Which sign-in methods are on (public) |

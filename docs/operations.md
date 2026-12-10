@@ -146,9 +146,10 @@ Or take them from cron on another machine:
 set -e
 export ARMADA_SERVER=https://fleet.example.com
 export ARMADA_TOKEN=ut_...            # a personal API token of an admin user
-f=/backups/armada-$(date +%F).tar.gz
+f=/backups/armada-$(date +%F).tar.gz   # .tar.gz.age with -backup-encrypt-to
 armadactl backup -o "$f"
 armada-server -verify-backup "$f"     # restores it in a temporary directory and checks it
+                                      # (add -backup-identity KEYFILE if it's encrypted)
 find /backups -name 'armada-*.tar.gz' -mtime +30 -delete
 ```
 
@@ -158,8 +159,15 @@ find /backups -name 'armada-*.tar.gz' -mtime +30 -delete
 - **What it prints:** devices, releases, users, and a fingerprint of the signing key. That
   fingerprint should stay the same from one night to the next.
 - **When it fails:** it exits non-zero, so cron mails you.
-- **Encryption:** to keep backups encrypted at rest, pipe them through `age` or `gpg`. `armadactl backup
-  -o -` writes to stdout, and `armada-server -verify-backup -` reads from stdin.
+- **Encryption:** with `-backup-encrypt-to`, the server encrypts downloads too, not only automatic
+  backups. `armadactl backup` then writes `….tar.gz.age`; check it with
+  `armada-server -verify-backup FILE -backup-identity KEYFILE`. Keep the identity off the server, so
+  that whoever can take a backup still can't read the keys in it. Without `-backup-encrypt-to`, pipe
+  the download through `age` or `gpg`: `armadactl backup -o -` writes to stdout, and
+  `armada-server -verify-backup -` reads from stdin.
+- **Who can download one:** admins only. From the dashboard, a session must have signed in or
+  confirmed within `-step-up-window` (a backup holds the server's keys). Each download is in the
+  activity log.
 
 ## Restoring
 

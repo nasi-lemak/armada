@@ -163,6 +163,7 @@ func run() error {
 	flag.StringVar(&cfg.OIDC.GroupsClaim, "oidc-groups-claim", env("ARMADA_OIDC_GROUPS_CLAIM", "groups"), "ID token claim with the user's groups")
 	flag.StringVar(&cfg.SCIMDefaultRole, "scim-default-role", env("ARMADA_SCIM_DEFAULT_ROLE", "viewer"), "role of users your directory provisions over SCIM while no group mappings exist (with mappings, access comes only from mapped groups)")
 	oidcGroupRoles := flag.String("oidc-group-roles", env("ARMADA_OIDC_GROUP_ROLES", ""), "map groups to roles, e.g. fleet-admins=admin,fleet-ops=operator,support=viewer; users in none can't sign in")
+	flag.StringVar(&cfg.Profile, "profile", env("ARMADA_PROFILE", "standard"), "standard, or production: refuse to start with settings unsafe for production (plain HTTP, no backups or unencrypted ones, rollout approval off, the admin token on once admin users exist, checkpoints off) and make the setup check stricter (ARMADA_PROFILE)")
 	flag.BoolVar(&cfg.AdminTokenDisabled, "disable-admin-token", envBool("ARMADA_DISABLE_ADMIN_TOKEN", false), "turn the admin token off once admin users exist, so every action is tied to a person (ARMADA_DISABLE_ADMIN_TOKEN)")
 	rotateToken := flag.Bool("rotate-admin-token", false, "replace the generated admin token with a new one at startup (the old one stops working)")
 	trusted := flag.String("trusted-proxies", env("ARMADA_TRUSTED_PROXIES", ""), "comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-* headers are trusted, e.g. 10.0.0.0/8 (ARMADA_TRUSTED_PROXIES)")

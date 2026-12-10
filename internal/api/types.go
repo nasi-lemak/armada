@@ -2775,6 +2775,7 @@ type SetupCheck struct {
 // SetupReport is the result of the setup check.
 type SetupReport struct {
 	CheckedAt time.Time    `json:"checked_at"`
+	Profile   string       `json:"profile,omitempty"` // standard or production
 	OK        int          `json:"ok"`
 	Warn      int          `json:"warn"`
 	Fail      int          `json:"fail"`

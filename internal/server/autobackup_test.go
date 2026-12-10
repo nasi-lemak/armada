@@ -176,3 +176,74 @@ func TestSecureURL(t *testing.T) {
 		}
 	}
 }
+
+// A backup downloaded by hand is encrypted like the automatic ones, and a
+// dashboard session needs a recent sign-in to download one: it holds the
+// server's keys.
+func TestBackupDownloadEncrypted(t *testing.T) {
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newStepUpRig(t, func(c *Config) {
+		c.Backup = BackupConfig{Dir: t.TempDir(), EncryptTo: []age.Recipient{id.Recipient()}}
+	})
+	get := func(token string) *http.Response {
+		req, _ := http.NewRequest("GET", r.ts.URL+"/api/v1/backup", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	resp := get(r.sess)
+	archive, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get(backupEncryptedHeader) != "age" ||
+		!strings.HasSuffix(resp.Header.Get("Content-Disposition"), `.tar.gz.age"`) {
+		t.Fatalf("download: %d %v", resp.StatusCode, resp.Header)
+	}
+	if bytes.Contains(archive, []byte("armada.db")) {
+		t.Fatal("the archive is readable without the identity")
+	}
+	// Without the identity it can't be restored; with it, it can.
+	if _, err := MaybeDecrypt(bytes.NewReader(archive), nil); err == nil || !strings.Contains(err.Error(), "-backup-identity") {
+		t.Fatalf("no identity: %v", err)
+	}
+	plain, err := MaybeDecrypt(bytes.NewReader(archive), []byte(id.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := VerifyBackup(plain, t.TempDir()); err != nil || len(info.SigningKey) == 0 {
+		t.Fatalf("verify: %+v %v", info, err)
+	}
+	if evs := r.events("server.backup"); len(evs) != 1 || !strings.Contains(evs[0].Message, "encrypted for the backup recipients") {
+		t.Fatalf("events: %+v", evs)
+	}
+
+	// A stale session must confirm first; the CLI's token doesn't.
+	r.wait(11 * time.Minute)
+	var su api.StepUpRequired
+	if c := r.do("GET", "/api/v1/backup", nil, &su); c != 403 || !su.StepUpRequired || !strings.Contains(su.Action, "download a backup") {
+		t.Fatalf("stale session: %d %+v", c, su)
+	}
+	if resp := get(admin); resp.StatusCode != 200 {
+		t.Fatalf("admin token: %d", resp.StatusCode)
+	} else {
+		resp.Body.Close()
+	}
+
+	// Without recipients it stays a plain .tar.gz, as before.
+	_, ts := setup(t)
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/backup", nil)
+	req.Header.Set("Authorization", "Bearer "+admin)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get(backupEncryptedHeader) != "" || resp.Header.Get("Content-Type") != "application/gzip" {
+		t.Fatalf("plain download: %d %v", resp.StatusCode, resp.Header)
+	}
+}

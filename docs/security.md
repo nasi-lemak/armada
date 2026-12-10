@@ -10,6 +10,18 @@
 3. Add admin users (ideally with SSO, passkeys or 2FA), then start with `-disable-admin-token`.
 4. Keep `-rollout-approval second-person` (the default), so one stolen operator account can't push
    code to the whole fleet.
+5. Once the **Setup check** page is clear, start with `-profile production`. The server then refuses
+   to start, listing every problem, when:
+   - `-public-url` is missing, plain HTTP or this machine only;
+   - it serves plain HTTP without `-trusted-proxies` (put a TLS proxy in front, or use `-tls-cert`);
+   - `-rollout-approval` is off;
+   - automatic backups are off, or not encrypted (`-backup-encrypt-to`): they hold the server's keys;
+   - activity log checkpoints are off;
+   - the admin token is on although an admin user exists (until the first one, it stays on so you
+     can set up a new server).
+
+   The setup check is stricter too: password-only users, backups only on the same machine, no copy
+   of the activity log off the server and HTTPS warnings fail instead of warning.
 
 How it works:
 
@@ -80,10 +92,11 @@ How it works:
   dashboard asks for a password, authenticator code, passkey or a fresh single sign-on, then
   retries. This covers Android wipes, `exec` commands (instant, bulk and scheduled), bulk operations
   on more than `-step-up-bulk-devices` (25) devices, creating API or provisioning tokens, adding or
-  removing passkeys, adding, changing or deleting users, group mappings, sites and customer
-  offboarding. A stolen session cookie therefore can't turn into a wipe, a fleet-wide command or a
-  new way in. Personal API tokens and the admin token are exempt: they are made for scripts and
-  are only created after a confirmation (personal tokens) or held outside the browser.
+  removing passkeys, adding, changing or deleting users, group mappings, sites, downloading a
+  backup (it holds the server's keys) and customer offboarding. A stolen session cookie therefore
+  can't turn into a wipe, a fleet-wide command, a copy of the server's keys or a new way in.
+  Personal API tokens and the admin token are exempt: they are made for scripts and are only
+  created after a confirmation (personal tokens) or held outside the browser.
 - The dashboard sends a strict Content-Security-Policy and renders all device-supplied
   text as text.
 - **Size limits.** Every request body is read through a limit (one test sends every write route an
@@ -152,6 +165,34 @@ isn't enough to ship code.
 
 See [Operations: release signing keys](operations.md#release-signing-keys) for the key ceremony,
 renewals and rotation.
+
+### Armada's own releases
+
+Each release on GitHub carries, next to the binaries and packages:
+
+- `SHA256SUMS`, covering every file;
+- `armada-<version>.spdx.json`, an SPDX 2.3 software bill of materials: each binary with its
+  sha256, the Go version and every Go module compiled in, with package URLs (purls) a vulnerability
+  scanner can match;
+- a signed build provenance attestation for every file and for the server's Docker image
+  (SLSA provenance, signed with GitHub's Sigstore instance, no long-lived key). It says which
+  workflow, commit and runner built the file.
+
+Check a download before installing it:
+
+```bash
+gh attestation verify armada-server_1.4.0_linux_amd64 --repo nasi-lemak/armada
+```
+
+```bash
+gh attestation verify oci://ghcr.io/nasi-lemak/armada-server:1.4.0 --repo nasi-lemak/armada
+```
+
+The workflows pin every third-party action to a commit, so a moved tag can't change what builds a
+release. Provenance says *where* a file was built, not that the source was reviewed: it guards
+against a file swapped after the build, not against a compromised repository. Release trust
+(above) is what decides what devices install; the provenance is for whoever installs the server
+and the agent packages.
 
 ### Installing devices
 

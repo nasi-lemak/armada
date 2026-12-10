@@ -38,3 +38,6 @@ unattended fleet. Last updated 2026-12-10.
 6. Agents: `allow_exec` only where needed; keep `allow_logs` defaults; per-device maintenance
    windows.
 7. Run the **Setup check** page (`#/setup`) or `armadactl doctor` and clear every failure.
+8. Start with `-profile production`. The server then refuses to start if items 1, 3 or 4 come undone, or
+   if activity log checkpoints are off, and the setup check turns their warnings into failures
+   ([security](security.md)).

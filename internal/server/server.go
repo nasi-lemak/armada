@@ -150,6 +150,9 @@ type Config struct {
 	// TrustedProxies are reverse proxies whose X-Forwarded-For/-Proto/-Host
 	// headers are believed. Headers from anyone else are ignored.
 	TrustedProxies []*net.IPNet
+	// Profile is ProfileStandard (or empty) or ProfileProduction, which
+	// refuses to start with settings unsafe for production.
+	Profile string
 	// RolloutApproval "second-person" stops every rollout after its first
 	// (canary) stage until someone other than its creator approves it.
 	// Empty turns approval off.
@@ -362,6 +365,26 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		st.Close()
 		return nil, err
+	}
+	switch cfg.Profile {
+	case "", ProfileStandard:
+		cfg.Profile = ProfileStandard
+	case ProfileProduction:
+		users, err := st.ListUsers(context.Background())
+		if err != nil {
+			st.Close()
+			return nil, err
+		}
+		if problems := productionProblems(cfg, users); len(problems) > 0 {
+			st.Close()
+			return nil, profileError(problems)
+		}
+		if !cfg.AdminTokenDisabled {
+			cfg.Logger.Warn("production profile: the admin token is on until the first admin user exists; then restart with -disable-admin-token")
+		}
+	default:
+		st.Close()
+		return nil, fmt.Errorf("profile must be standard or production, not %q", cfg.Profile)
 	}
 	if cfg.AdminTokenDisabled {
 		cfg.AdminTokens = nil
@@ -759,7 +782,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(fleetOnly, "GET /api/v1/trust", s.handleTrustStatus)
 	admin("PUT /api/v1/trust/root", s.stepUp("change the release root", s.handlePutTrustRoot))
 	admin("PUT /api/v1/trust/delegations", s.stepUp("change the release signing keys", s.handlePutTrustDelegations))
-	admin("GET /api/v1/backup", s.handleBackup)
+	admin("GET /api/v1/backup", s.stepUp("download a backup (it holds the server's keys)", s.handleBackup))
 	admin("GET /api/v1/backup/status", s.handleBackupStatus)
 	admin("GET /api/v1/setup-check", s.handleSetupCheck)
 	admin("GET /api/v1/sites", s.handleListSites)

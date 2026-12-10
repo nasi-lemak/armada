@@ -96,8 +96,14 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
 		s.checkDisk(),
+		s.checkProfile(),
 	}
-	rep := &api.SetupReport{CheckedAt: s.now().UTC(), Checks: checks}
+	if s.cfg.Profile == ProfileProduction {
+		for i := range checks {
+			checks[i] = productionStrict(checks[i])
+		}
+	}
+	rep := &api.SetupReport{CheckedAt: s.now().UTC(), Profile: s.cfg.Profile, Checks: checks}
 	for _, c := range checks {
 		switch c.Status {
 		case api.SetupOK:
