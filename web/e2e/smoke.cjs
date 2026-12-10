@@ -11,6 +11,8 @@ const base = (process.argv[2] || 'http://localhost:8080').replace(/\/$/, '');
 const adminToken = process.argv[3] || process.env.ARMADA_ADMIN_TOKEN;
 const failures = [];
 const fail = msg => { failures.push(msg); console.error('FAIL', msg); };
+// why turns a rejected wait into a short reason, so a failure in CI says what went wrong.
+const why = e => ': ' + String(e && e.message || e).split('\n')[0];
 
 async function api(method, path, body, token = adminToken) {
   const res = await fetch(base + path, {
@@ -106,7 +108,7 @@ async function visit(page, who, hash, expectHeading) {
     await visit(admin, 'admin', hash, heading);
     if (hash === '#/') {
       // The smoke server has no backups: the setup check says so on the overview.
-      await admin.waitForSelector('#view a[href="#/setup"]', { timeout: 5000 }).catch(() => fail('overview: no setup check notice'));
+      await admin.waitForSelector('#view a[href="#/setup"]', { timeout: 5000 }).catch(e => fail('overview: no setup check notice' + why(e)));
     }
     if (hash === '#/setup') {
       const backups = await admin.textContent('#view tr[data-check="backups"]').catch(() => '');
@@ -141,12 +143,12 @@ async function visit(page, who, hash, expectHeading) {
       admin.once('dialog', d => d.accept());
       await admin.click('#view tbody input[type=checkbox]');
       await admin.click('.bulk-bar button:has-text("Request CSRs")');
-      await admin.waitForSelector('#view :text("making CSR")', { timeout: 5000 }).catch(() => fail('requesting a CSR did not start a renewal'));
+      await admin.waitForSelector('#view :text("making CSR")', { timeout: 5000 }).catch(e => fail('requesting a CSR did not start a renewal' + why(e)));
       // Automatic renewal: set one up from the form and run it.
       await admin.click('#view button:has-text("Set up automatic renewal")');
-      await admin.waitForSelector('#view td:has-text("Renew certificates")', { timeout: 5000 }).catch(() => fail('renewal policy not listed'));
+      await admin.waitForSelector('#view td:has-text("Renew certificates")', { timeout: 5000 }).catch(e => fail('renewal policy not listed' + why(e)));
       await admin.click('#view button:has-text("Check now")');
-      await admin.waitForSelector('#toast:has-text("Checked:")', { timeout: 5000 }).catch(() => fail('running the renewal policy failed'));
+      await admin.waitForSelector('#toast:has-text("Checked:")', { timeout: 5000 }).catch(e => fail('running the renewal policy failed' + why(e)));
     }
     if (hash === '#/enroll') {
       const toks = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
@@ -162,7 +164,7 @@ async function visit(page, who, hash, expectHeading) {
       if (!text.includes('Smoke maintenance')) fail('monitoring page does not list the maintenance');
       admin.once('dialog', d => d.accept('looking into it'));
       await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
-      await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(() => fail('acknowledgement not shown'));
+      await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(e => fail('acknowledgement not shown' + why(e)));
     }
   }
 
@@ -170,7 +172,7 @@ async function visit(page, who, hash, expectHeading) {
   await visit(admin, 'admin', '#/', 'Fleet overview');
   await admin.keyboard.press('Control+k');
   await admin.fill('.palette input', 'globex');
-  await admin.waitForSelector('.palette-item.active:has-text("globex-kiosk")', { timeout: 5000 }).catch(() => fail('search found nothing'));
+  await admin.waitForSelector('.palette-item.active:has-text("globex-kiosk")', { timeout: 5000 }).catch(e => fail('search found nothing' + why(e)));
   await admin.keyboard.press('Enter');
   await admin.waitForTimeout(700);
   if (!(await admin.textContent('#view h1')).includes('globex-kiosk')) fail('search result did not open the device');
@@ -186,14 +188,14 @@ async function visit(page, who, hash, expectHeading) {
   // Asset label: the device page's Print label opens a QR label with its
   // asset tag and serial.
   await admin.click('#view a:has-text("Print label")');
-  await admin.waitForSelector('.asset-label svg path', { timeout: 5000 }).catch(() => fail('asset label did not render'));
+  await admin.waitForSelector('.asset-label svg path', { timeout: 5000 }).catch(e => fail('asset label did not render' + why(e)));
   const labelText = await admin.textContent('.asset-label');
   if (!labelText.includes('ACME-00417') || !labelText.includes('SN-ACME')) fail(`asset label text: ${labelText}`);
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
 
   // Device timeline: enrollment shows as lifecycle, and the kind
   // filter narrows the feed.
-  await admin.waitForSelector('.timeline .tl-item', { timeout: 5000 }).catch(() => fail('device timeline is empty'));
+  await admin.waitForSelector('.timeline .tl-item', { timeout: 5000 }).catch(e => fail('device timeline is empty' + why(e)));
   const tlText = await admin.textContent('.timeline');
   if (!tlText.includes('acme-kiosk enrolled')) fail('timeline does not show the enrollment');
   await admin.selectOption('.timeline select', 'lifecycle');
@@ -221,12 +223,12 @@ async function visit(page, who, hash, expectHeading) {
   if (serial) {
     await admin.fill('textarea[aria-label="CSV"]', `serial,location,labels\n${serial},Lobby,floor=1\nSMOKE-NEW-1,Warehouse,site=sg\n`);
     await admin.click('#view button:has-text("Preview")');
-    await admin.waitForSelector('#view .callout:has-text("Preview")', { timeout: 5000 }).catch(() => fail('import preview did not show'));
+    await admin.waitForSelector('#view .callout:has-text("Preview")', { timeout: 5000 }).catch(e => fail('import preview did not show' + why(e)));
     await admin.click('#view button:has-text("Apply")');
-    await admin.waitForSelector('#view .callout:has-text("Imported")', { timeout: 5000 }).catch(() => fail('import did not apply'));
+    await admin.waitForSelector('#view .callout:has-text("Imported")', { timeout: 5000 }).catch(e => fail('import did not apply' + why(e)));
     const g = (await api('GET', '/api/v1/devices/' + ids.globex)).device;
     if (!g.inventory || g.inventory.location !== 'Lobby' || g.labels.floor !== '1') fail(`import did not update the device: ${JSON.stringify(g.inventory)}`);
-    await admin.waitForSelector('#view td:has-text("SMOKE-NEW-1")', { timeout: 5000 }).catch(() => fail('pre-registered serial not listed'));
+    await admin.waitForSelector('#view td:has-text("SMOKE-NEW-1")', { timeout: 5000 }).catch(e => fail('pre-registered serial not listed' + why(e)));
   } else {
     fail('smoke devices report no serial number');
   }
@@ -259,7 +261,7 @@ async function visit(page, who, hash, expectHeading) {
   // Client puts its own device into maintenance from the device page.
   await visit(client, 'client', '#/devices/' + ids.acme, 'acme-kiosk');
   await client.click('#view button:has-text("Start maintenance")');
-  await client.waitForSelector('#view button:has-text("End maintenance")', { timeout: 5000 }).catch(() => fail('client could not start maintenance'));
+  await client.waitForSelector('#view button:has-text("End maintenance")', { timeout: 5000 }).catch(e => fail('client could not start maintenance' + why(e)));
   await visit(client, 'client', '#/certificates', 'Certificates');
   const clientCerts = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
   if (clientCerts.length !== 1 || !clientCerts[0].includes('acme-kiosk')) fail(`client certificates: ${JSON.stringify(clientCerts)}`);
@@ -278,8 +280,10 @@ async function visit(page, who, hash, expectHeading) {
   const replSel = '#view select[aria-label="Replacement device"]';
   await admin.waitForSelector(`${replSel} option[value="${ids.stock}"]`, { state: 'attached', timeout: 5000 });
   await admin.selectOption(replSel, ids.stock);
-  await admin.click('#view form button.primary:has-text("Replace")');
-  await admin.waitForFunction(id => location.hash === '#/devices/' + id, ids.stock, { timeout: 5000 }).catch(() => fail('replace did not open the replacement'));
+  await Promise.all([
+    admin.waitForURL(u => new URL(u).hash === '#/devices/' + ids.stock, { timeout: 5000 }),
+    admin.click('#view form button.primary:has-text("Replace")'),
+  ]).catch(e => fail('replace did not open the replacement' + why(e)));
   await admin.waitForTimeout(700);
   if (!(await admin.textContent('#view h1')).includes('acme-kiosk')) fail('replacement did not take over the name');
   await visit(client, 'client', '#/devices', 'Devices');
@@ -299,8 +303,12 @@ async function visit(page, who, hash, expectHeading) {
   if (labelled !== fleet.length) fail(`bulk label reached ${labelled} of ${fleet.length} devices`);
   await admin.click('input[aria-label="Select all shown"]');
   await admin.selectOption('select[aria-label="Bulk operation"]', 'restart-agent');
-  await admin.click('.bulk-bar button:has-text("Apply")');
-  await admin.waitForFunction(() => location.hash.startsWith('#/bulk/'), null, { timeout: 5000 }).catch(() => fail('bulk run did not open its progress page'));
+  // Wait on the URL, not a script polled in the page: the confirm dialog
+  // blocks the page while it is open, and a poll caught by it can fail.
+  await Promise.all([
+    admin.waitForURL(u => new URL(u).hash.startsWith('#/bulk/'), { timeout: 5000 }),
+    admin.click('.bulk-bar button:has-text("Apply")'),
+  ]).catch(e => fail('bulk run did not open its progress page' + why(e)));
   await admin.waitForTimeout(800);
   if (!(await admin.textContent('#view h1')).includes('restart-agent')) fail('bulk progress page heading');
   const rows = (await admin.$$('#view table tbody tr')).length;
@@ -313,7 +321,7 @@ async function visit(page, who, hash, expectHeading) {
   await admin.fill('#view input[aria-label="Labels"]', 'customer=acme');
   for (const p of await a11y.check(admin, 'admin #/groups form')) fail('accessibility: ' + p);
   await admin.click('#view form button:has-text("Save")');
-  await admin.waitForSelector('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]', { timeout: 5000 }).catch(() => fail('group not listed'));
+  await admin.waitForSelector('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]', { timeout: 5000 }).catch(e => fail('group not listed' + why(e)));
   const acmeCount = (await api('GET', '/api/v1/devices?label=customer=acme')).length;
   const groupLink = await admin.textContent('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]');
   if (!groupLink.startsWith(acmeCount + ' device')) fail(`group lists "${groupLink}", expected ${acmeCount} devices`);
@@ -333,7 +341,7 @@ async function visit(page, who, hash, expectHeading) {
   if (!driftSummary.includes('0 of 1 device')) fail(`drift summary: ${driftSummary}`);
   // Its history: the version it was created as, with its content shown.
   await admin.click('#view tr:has-text("Kiosk settings") button:has-text("History")');
-  await admin.waitForSelector('section[aria-labelledby="history-h"] pre.diff', { timeout: 5000 }).catch(() => fail('profile history not shown'));
+  await admin.waitForSelector('section[aria-labelledby="history-h"] pre.diff', { timeout: 5000 }).catch(e => fail('profile history not shown' + why(e)));
   const hist = await admin.textContent('section[aria-labelledby="history-h"]');
   if (!hist.includes('created') || !hist.includes('+url = https://shop.example')) fail(`profile history: ${hist.slice(0, 300)}`);
   for (const p of await a11y.check(admin, 'admin #/config history')) fail('accessibility: ' + p);
@@ -354,9 +362,9 @@ async function visit(page, who, hash, expectHeading) {
   await admin.fill('input[aria-label="Device labels"]', 'customer=acme');
   await admin.fill('input[aria-label="Time zone"]', 'Asia/Singapore');
   await admin.click('#view form button:has-text("Save")');
-  await admin.waitForSelector('#view td:has-text("Smoke nightly reboot")', { timeout: 5000 }).catch(() => fail('scheduled action not listed'));
+  await admin.waitForSelector('#view td:has-text("Smoke nightly reboot")', { timeout: 5000 }).catch(e => fail('scheduled action not listed' + why(e)));
   await admin.click('#view tr:has-text("Smoke nightly reboot") button:has-text("Run now")');
-  await admin.waitForSelector('#view tr:has-text("Smoke nightly reboot") a[href^="#/bulk/"]', { timeout: 5000 }).catch(() => fail('run now did not record a run'));
+  await admin.waitForSelector('#view tr:has-text("Smoke nightly reboot") a[href^="#/bulk/"]', { timeout: 5000 }).catch(e => fail('run now did not record a run' + why(e)));
   const sched = (await api('GET', '/api/v1/scheduled-actions')).find(x => x.name === 'Smoke nightly reboot');
   if (!sched || !sched.next_run_at || !sched.last_run || sched.last_run.applied < 1) fail(`scheduled action: ${JSON.stringify(sched)}`);
 
@@ -366,9 +374,9 @@ async function visit(page, who, hash, expectHeading) {
   await admin.fill('input[aria-label="Webhook URL"]', 'https://hooks.example.invalid/armada');
   await admin.fill('input[aria-label="Event types"]', 'device.* alert.*');
   await admin.click('#view button:has-text("Add webhook")');
-  await admin.waitForSelector('#view .secret', { timeout: 5000 }).catch(() => fail('webhook secret not shown'));
+  await admin.waitForSelector('#view .secret', { timeout: 5000 }).catch(e => fail('webhook secret not shown' + why(e)));
   if (!(await admin.textContent('#view .secret')).startsWith('whsec_')) fail('webhook secret format');
-  await admin.waitForSelector('#view td:has-text("Smoke SIEM")', { timeout: 5000 }).catch(() => fail('webhook not listed'));
+  await admin.waitForSelector('#view td:has-text("Smoke SIEM")', { timeout: 5000 }).catch(e => fail('webhook not listed' + why(e)));
 
   // API reference: generated from the server's routes, filterable.
   await visit(admin, 'admin', '#/api', 'API reference');
@@ -381,11 +389,11 @@ async function visit(page, who, hash, expectHeading) {
   // Customer/project picker: choosing acme narrows every page, and stays
   // in the address; the overview shows what needs attention.
   await visit(admin, 'admin', '#/', 'Fleet overview');
-  await admin.waitForSelector('#scopebar select[aria-label="Customer"]', { timeout: 5000 }).catch(() => fail('customer picker missing'));
+  await admin.waitForSelector('#scopebar select[aria-label="Customer"]', { timeout: 5000 }).catch(e => fail('customer picker missing' + why(e)));
   await admin.selectOption('#scopebar select[aria-label="Customer"]', 'acme');
-  await admin.waitForSelector('#view h1:has-text("acme")', { timeout: 5000 }).catch(() => fail('overview did not switch to acme'));
+  await admin.waitForSelector('#view h1:has-text("acme")', { timeout: 5000 }).catch(e => fail('overview did not switch to acme' + why(e)));
   if (!admin.url().includes('customer=acme')) fail('picker choice is not in the address');
-  await admin.waitForSelector('.insight[data-insight="connectivity"]', { timeout: 5000 }).catch(() => fail('needs-attention section missing'));
+  await admin.waitForSelector('.insight[data-insight="connectivity"]', { timeout: 5000 }).catch(e => fail('needs-attention section missing' + why(e)));
   // A newer myapp: acme's devices are behind, and one click rolls it out to them.
   const form = new FormData();
   form.append('package', 'myapp');
@@ -394,9 +402,11 @@ async function visit(page, who, hash, expectHeading) {
   const up = await fetch(base + '/api/v1/releases', { method: 'POST', headers: { Authorization: 'Bearer ' + adminToken }, body: form });
   if (up.status !== 201) fail(`release upload: ${up.status}`);
   await admin.reload();
-  await admin.waitForSelector('.insight[data-insight="software"] button:has-text("Update these")', { timeout: 8000 }).catch(() => fail('no Update these button'));
-  await admin.click('.insight[data-insight="software"] button:has-text("Update these")');
-  await admin.waitForFunction(() => location.hash.startsWith('#/deployments'), null, { timeout: 5000 }).catch(() => fail('Update these did not start a rollout'));
+  await admin.waitForSelector('.insight[data-insight="software"] button:has-text("Update these")', { timeout: 8000 }).catch(e => fail('no Update these button' + why(e)));
+  await Promise.all([
+    admin.waitForURL(u => new URL(u).hash.startsWith('#/deployments'), { timeout: 5000 }),
+    admin.click('.insight[data-insight="software"] button:has-text("Update these")'),
+  ]).catch(e => fail('Update these did not start a rollout' + why(e)));
   const catchUp = (await api('GET', '/api/v1/deployments')).find(d => d.name.startsWith('Catch up myapp 1.1.0'));
   if (!catchUp || !catchUp.selector.device_ids || catchUp.selector.device_ids.length < 1) fail(`catch-up rollout: ${JSON.stringify(catchUp)}`);
   // Rollout preview: globex is in maintenance, so it would get 1.1.0 later; nothing is created.
@@ -409,7 +419,7 @@ async function visit(page, who, hash, expectHeading) {
   await admin.selectOption('#view select[aria-label="Release"]', relOption);
   await admin.fill('#view input[aria-label="Labels"]', 'customer=globex');
   await admin.click('#view button:has-text("Preview")');
-  await admin.waitForSelector('#preview-h', { timeout: 5000 }).catch(() => fail('no rollout preview'));
+  await admin.waitForSelector('#preview-h', { timeout: 5000 }).catch(e => fail('no rollout preview' + why(e)));
   const previewRows = await admin.$$eval('section[aria-labelledby="preview-h"] tbody tr', rows => rows.map(r => r.textContent));
   if (previewRows.length !== 1 || !previewRows[0].includes('globex-kiosk') || !previewRows[0].includes('later') || !previewRows[0].includes('in maintenance')) {
     fail(`rollout preview: ${previewRows.join(' | ')}`);
