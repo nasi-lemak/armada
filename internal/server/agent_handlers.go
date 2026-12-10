@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 	"github.com/nasi-lemak/armada/internal/rollout"
@@ -31,16 +32,32 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "device"
 	}
+	att, hwKey, err := s.verifyEnrollment(r.Context(), &req)
+	if err != nil {
+		s.log.Warn("enrollment rejected", "host", req.Info.Hostname, "err", err)
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	key := newSecret("dk")
 	dev := &api.Device{
-		ID:         newID("dev"),
-		Name:       truncate(name, 128),
-		Info:       req.Info,
-		Packages:   map[string]string{api.AgentPackage: req.Info.AgentVersion},
-		EnrolledAt: now,
-		LastSeenAt: now,
+		ID:          newID("dev"),
+		Name:        truncate(name, 128),
+		Info:        req.Info,
+		Packages:    map[string]string{s.agentPackageFor(req.Info): req.Info.AgentVersion},
+		EnrolledAt:  now,
+		LastSeenAt:  now,
+		Attestation: att,
 	}
-	err := s.store.Enroll(r.Context(), hashSecret(req.Token), dev, hashSecret(key), now)
+	var claimed *api.Registration
+	err = s.store.Enroll(r.Context(), hashSecret(req.Token), dev, hashSecret(key), hwKey, now, store.EnrollOptions{
+		ApplyRegistration: func(reg *api.Registration, d *api.Device, tok *api.EnrollmentToken) bool {
+			if applyRegistration(reg, d, tok) {
+				claimed = reg
+				return true
+			}
+			return false
+		},
+	})
 	if errors.Is(err, store.ErrTokenInvalid) {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -48,7 +65,22 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	s.event(r.Context(), "device.enrolled", dev.ID, "", fmt.Sprintf("%s enrolled (%s/%s, agent %s)", dev.Name, dev.Info.OS, dev.Info.Arch, dev.Info.AgentVersion))
+	agent := "agent"
+	if v := dev.Info.AgentVersion; v != "" {
+		agent += " " + v
+	}
+	msg := fmt.Sprintf("%s enrolled (%s/%s, %s)", dev.Name, dev.Info.OS, dev.Info.Arch, agent)
+	if att != nil {
+		msg += fmt.Sprintf(", hardware key in %s, boot %s", att.SecurityLevel, att.BootState)
+	}
+	if dev.Lifecycle == api.LifecycleSpare {
+		msg += ", as a spare"
+	}
+	if claimed != nil {
+		msg += ", set up from the pre-registration of serial " + claimed.Serial
+	}
+	s.event(r.Context(), "device.enrolled", dev.ID, "", msg)
+	s.metrics.enrolls.Add(1)
 	writeJSON(w, http.StatusOK, api.EnrollResponse{
 		DeviceID:                 dev.ID,
 		DeviceKey:                key,
@@ -64,21 +96,42 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	}
 	ctx := r.Context()
 	now := s.now()
+	s.push.checkedIn(dev.ID)
 	if req.Packages == nil {
 		req.Packages = map[string]string{}
 	}
 	if req.Info.AgentVersion != "" {
-		req.Packages[api.AgentPackage] = req.Info.AgentVersion
+		req.Packages[s.agentPackageFor(req.Info)] = req.Info.AgentVersion
 	}
 	wasOffline := now.Sub(dev.LastSeenAt) > s.cfg.OfflineAfter
 	if err := s.store.RecordHeartbeat(ctx, dev.ID, req.Info, req.Metrics, req.Packages, truncate(req.Status, 512), now); err != nil {
 		s.internalError(w, err)
 		return
 	}
-	if wasOffline {
-		s.event(ctx, "device.online", dev.ID, "", dev.Name+" came back online")
+	if len(req.Backlog) > api.MaxBacklogPerHeartbeat {
+		req.Backlog = req.Backlog[:api.MaxBacklogPerHeartbeat]
+	}
+	s.recordBacklog(ctx, dev, now, req.Backlog)
+	if o := s.outageFrom(dev, &req, now, wasOffline); o != nil {
+		if err := s.store.AddOutage(ctx, o); err != nil {
+			s.log.Error("record outage", "device", dev.ID, "err", err)
+		}
+		if wasOffline {
+			s.event(ctx, "device.online", dev.ID, "", fmt.Sprintf("%s came back online after %s (%s)", dev.Name, roundDuration(now.Sub(o.StartedAt)), outageText(o)))
+		}
 	}
 	dev.Info, dev.Metrics, dev.Packages = req.Info, req.Metrics, req.Packages
+	if req.Health != nil {
+		if err := s.recordHealth(ctx, dev, req.Health); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
+
+	s.recordHistory(ctx, dev, now)
+	if req.Certs != nil {
+		s.syncCerts(ctx, dev, req.Certs, now)
+	}
 
 	resp := api.HeartbeatResponse{HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds())}
 
@@ -95,15 +148,96 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		return
 	}
 	resp.Actions = actions
+	if resp.SelfHealing, err = s.selfHealingFor(ctx, dev); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	s.recordSelfHealing(ctx, dev, req.SelfHealing)
+	if kr, err := s.store.KeyRotation(ctx, dev.ID); err != nil {
+		s.internalError(w, err)
+		return
+	} else if kr != nil && kr.Pending {
+		// Hand out a new key; the old one keeps working until the device
+		// uses the new one. Agents that predate rotation ignore it, and the
+		// rotation stays pending.
+		key := newSecret("dk")
+		if ok, err := s.store.IssueRotatedKey(ctx, dev.ID, hashSecret(key), now); err != nil {
+			s.internalError(w, err)
+			return
+		} else if ok {
+			resp.NewDeviceKey = key
+		}
+	}
+	if resp.Monitors, err = s.monitorsFor(ctx, dev); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	if len(req.Peripherals) > 0 {
+		if resp.PeripheralUpdates, err = s.handlePeripherals(ctx, dev, req.Peripherals); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
+	if req.Config != nil {
+		if resp.Config, err = s.syncConfig(ctx, dev, req.Config, now); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
+	if strings.EqualFold(dev.Info.OS, "android") {
+		resp.ManagedPackages = s.managedPackages(r)
+		resp.Policy = &api.DevicePolicy{DisableDebugging: s.cfg.Android.DisableDebugging, BlockUninstall: true}
+	}
+	s.metrics.heartbeats.Add(1)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// releaseUnfit says why a release can never go to a device ("" if it can),
+// beyond the release's own OS and architecture (rollout.PlatformMatches).
+// androidApps are the registered Android apps (only needed for Android
+// devices).
+func releaseUnfit(rel *api.Release, dev *api.Device, androidApps map[string]bool) string {
+	isAndroid := strings.EqualFold(dev.Info.OS, "android")
+	switch {
+	// Android devices can only verify and install registered apps (the
+	// agent needs their signing certificates); other devices never get
+	// Android releases, even ones uploaded without an OS.
+	case isAndroid && !androidApps[rel.Package]:
+		return rel.Package + " isn't a registered Android app"
+	case !isAndroid && strings.EqualFold(rel.OS, "android"):
+		return "an Android release"
+	// Peripheral firmware (OS "ble") only goes to peripherals, and peripherals only get firmware.
+	case dev.Info.OS == api.PeripheralOS && !strings.EqualFold(rel.OS, api.PeripheralOS):
+		return "a peripheral only takes firmware"
+	case dev.Info.OS != api.PeripheralOS && strings.EqualFold(rel.OS, api.PeripheralOS):
+		return "peripheral firmware"
+	// Firmware is per hardware model: never offer one model's image to another,
+	// even when the device has no version of that package yet.
+	case dev.Info.OS == api.PeripheralOS && rel.Package != dev.Info.Model:
+		return "firmware for " + rel.Package + ", the peripheral is a " + dev.Info.Model
+	}
+	return ""
 }
 
 // decideUpdate evaluates the active deployments for a device, records any
 // progress implied by its reported versions, and returns the update to offer.
 func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (*api.UpdateInstruction, error) {
+	now := s.now()
 	deps, err := s.store.ActiveDeployments(ctx)
 	if err != nil {
 		return nil, err
+	}
+	isAndroid := strings.EqualFold(dev.Info.OS, "android")
+	var androidApps map[string]bool
+	if isAndroid {
+		apps, err := s.store.ListApps(ctx)
+		if err != nil {
+			return nil, err
+		}
+		androidApps = map[string]bool{}
+		for _, a := range apps {
+			androidApps[a.Package] = true
+		}
 	}
 	var cands []*rollout.Candidate
 	for _, d := range deps {
@@ -111,16 +245,32 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		if err != nil {
 			return nil, err
 		}
+		if releaseUnfit(rel, dev, androidApps) != "" {
+			continue
+		}
 		prog, err := s.store.GetDeviceUpdate(ctx, d.ID, dev.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			prog = nil
 		} else if err != nil {
 			return nil, err
 		}
-		cands = append(cands, &rollout.Candidate{Deployment: d, Release: rel, Progress: prog})
+		cands = append(cands, &rollout.Candidate{Deployment: d, Release: rel, Progress: prog, Closed: !rollout.WindowOpen(d.Strategy, now)})
 	}
 	dec := rollout.Decide(dev, cands, busy)
-	now := s.now()
+	if dec.Offer != nil && !dev.GetsUpdates() {
+		dec.Offer = nil // in repair: no updates, not even ones under way
+	}
+	if dec.Offer != nil && dec.Offer.Progress == nil {
+		// A maintenance window holds new offers (an install already under
+		// way, with progress recorded, is left to finish).
+		mn, err := s.activeMaintenance(ctx, now)
+		if err != nil {
+			return nil, err
+		}
+		if i := mn.info(dev); i != nil && i.Update {
+			dec.Offer = nil
+		}
+	}
 	for _, c := range dec.Confirmed {
 		c.Progress.Status = api.UpdateSucceeded
 		c.Progress.Message = "device reports version " + c.Release.Version
@@ -150,7 +300,13 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 			return nil, err
 		}
 	}
+	var signers []string
+	if app, err := s.store.GetApp(ctx, c.Release.Package); err == nil {
+		signers = app.Signers
+	}
 	return &api.UpdateInstruction{
+		VersionCode:  c.Release.VersionCode,
+		Signers:      signers,
 		DeploymentID: c.Deployment.ID,
 		ReleaseID:    c.Release.ID,
 		Package:      c.Release.Package,
@@ -174,6 +330,15 @@ func (s *Server) handleUpdateReport(w http.ResponseWriter, r *http.Request, dev 
 		return
 	}
 	ctx := r.Context()
+	if rep.DeviceID != "" && rep.DeviceID != dev.ID {
+		// A gateway reporting for one of its peripherals.
+		p, err := s.store.GetDevice(ctx, rep.DeviceID)
+		if err != nil || p.ParentID != dev.ID {
+			writeError(w, http.StatusForbidden, "device is not a peripheral of this gateway")
+			return
+		}
+		dev = p
+	}
 	u, err := s.store.GetDeviceUpdate(ctx, rep.DeploymentID, dev.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "no such update for this device")
@@ -205,18 +370,11 @@ func (s *Server) handleUpdateReport(w http.ResponseWriter, r *http.Request, dev 
 
 func (s *Server) handleAgentArtifact(w http.ResponseWriter, r *http.Request, dev *api.Device) {
 	id := r.PathValue("id")
-	// Devices may only download releases they have been offered.
-	ups, err := s.store.ListDeviceUpdates(r.Context(), "", dev.ID)
+	// Devices may only download releases offered to them or their peripherals.
+	allowed, err := s.store.ReleaseOfferedToGateway(r.Context(), id, dev.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return
-	}
-	allowed := false
-	for _, u := range ups {
-		if u.ReleaseID == id {
-			allowed = true
-			break
-		}
 	}
 	if !allowed {
 		writeError(w, http.StatusForbidden, "release not offered to this device")
@@ -267,7 +425,7 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 		writeError(w, http.StatusBadRequest, "invalid status")
 		return
 	}
-	res.Output = truncate(res.Output, 64*1024)
+	res.Output = truncateHead(res.Output, 256*1024) // keep the newest output
 	id := r.PathValue("id")
 	if err := s.store.CompleteAction(r.Context(), id, dev.ID, res, s.now()); errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "action not found")
@@ -279,36 +437,88 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 	a, _ := s.store.GetAction(r.Context(), id)
 	if a != nil {
 		s.event(r.Context(), "action."+res.Status, dev.ID, "", fmt.Sprintf("%s: action %s %s (exit %d)", dev.Name, a.Type, res.Status, res.ExitCode))
+		if a.Type == api.ActionCertCSR || a.Type == api.ActionCertInstall {
+			s.certActionResult(r.Context(), dev, a, res)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleAgentDownload serves the newest armada-agent release for a platform,
-// so new devices can bootstrap with install.sh.
+// handleAgentDownload serves the newest agent release for a platform, so new
+// devices can bootstrap: install.sh for Linux, the provisioning QR for Android.
+// Only agent packages are served without authentication.
 func (s *Server) handleAgentDownload(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	dev := &api.Device{Info: api.DeviceInfo{OS: q.Get("os"), Arch: q.Get("arch")}}
-	channel := q.Get("channel")
-	if channel == "" {
-		channel = "stable"
+	pkg := q.Get("package")
+	if pkg == "" {
+		pkg = api.AgentPackage
 	}
-	rels, err := s.store.ListReleases(r.Context(), api.AgentPackage)
-	if err != nil {
+	if pkg != api.AgentPackage && pkg != s.cfg.Android.AgentPackage {
+		writeError(w, http.StatusNotFound, "only agent packages can be downloaded without authentication")
+		return
+	}
+	best, err := s.newestRelease(r, pkg, q.Get("os"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "no "+pkg+" release for this platform and channel")
+		return
+	} else if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	var best *api.Release
-	for _, rel := range rels {
-		if rel.Channel != channel || !rollout.PlatformMatches(rel, dev) {
-			continue
-		}
-		if best == nil || rollout.Compare(rel.Version, best.Version) > 0 {
-			best = rel
-		}
-	}
-	if best == nil {
-		writeError(w, http.StatusNotFound, "no armada-agent release for this platform and channel")
-		return
-	}
 	s.serveArtifact(w, r, best.ID)
+}
+
+// agentPackageFor is the package name under which a device's agent version is
+// tracked: the Linux agent and the Android agent are different packages, so a
+// rollout of one is never offered to devices running the other.
+func (s *Server) agentPackageFor(info api.DeviceInfo) string {
+	if strings.EqualFold(info.OS, "android") {
+		return s.cfg.Android.AgentPackage
+	}
+	return api.AgentPackage
+}
+
+// outageFrom works out the outage a heartbeat ends, if any: the device was
+// offline, or its agent says it couldn't reach the server for a while.
+// Its uptime tells a network outage (it stayed up) from a restart.
+func (s *Server) outageFrom(dev *api.Device, req *api.HeartbeatRequest, now time.Time, wasOffline bool) *api.Outage {
+	c := req.Connectivity
+	if !wasOffline && (c == nil || c.FailedAttempts == 0) {
+		return nil
+	}
+	start := dev.LastSeenAt
+	if c != nil && c.Since != nil && c.Since.After(start) && c.Since.Before(now) {
+		start = *c.Since // the agent's first failure: closer to when it began
+	}
+	if dev.LastSeenAt.IsZero() || !now.After(start) {
+		return nil
+	}
+	o := &api.Outage{DeviceID: dev.ID, StartedAt: start, EndedAt: now, Cause: api.OutageUnknown}
+	if c != nil {
+		o.Detail, o.FailedAttempts = c.LastError, c.FailedAttempts
+		o.Cause = api.OutageNetwork
+	}
+	if up := req.Metrics.UptimeSeconds; up > 0 {
+		boot := now.Add(-time.Duration(up) * time.Second)
+		if boot.After(start.Add(30 * time.Second)) {
+			o.Cause = api.OutageRestart // it booted during the gap
+		} else {
+			o.Cause = api.OutageNetwork // up all along, but couldn't reach us
+		}
+	}
+	o.Seconds = int64(now.Sub(start).Seconds())
+	return o
+}
+
+func outageText(o *api.Outage) string {
+	switch o.Cause {
+	case api.OutageNetwork:
+		if o.Detail != "" {
+			return "network: " + o.Detail
+		}
+		return "network: the device stayed up but couldn't reach the server"
+	case api.OutageRestart:
+		return "the device restarted or lost power"
+	}
+	return "cause unknown"
 }

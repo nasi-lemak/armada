@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nasi-lemak/armada/internal/rollout"
 )
 
 // Duration is a time.Duration that marshals as a string like "30s".
@@ -57,6 +60,14 @@ type PackageConfig struct {
 	// VersionCommand prints the installed version. If unset, the agent
 	// reports the last version it installed.
 	VersionCommand []string `json:"version_command,omitempty"`
+	// RebootRequired is for updates that take effect on reboot, such as A/B
+	// OS images (RAUC, SWUpdate, Mender). After install_command the agent
+	// reboots; when it starts again it checks version_command reports the new
+	// version, runs health_command, then confirm_command. Booting the old
+	// version (the bootloader fell back) is reported as rolled back.
+	RebootRequired bool `json:"reboot_required,omitempty"`
+	// ConfirmCommand marks a rebooted update good, e.g. ["rauc", "status", "mark-good"].
+	ConfirmCommand []string `json:"confirm_command,omitempty"`
 }
 
 // Config is the agent configuration file (JSON).
@@ -82,7 +93,28 @@ type Config struct {
 	AllowReboot *bool `json:"allow_reboot,omitempty"`
 	// AllowExec permits the "exec" action, which runs arbitrary commands (default false).
 	AllowExec bool `json:"allow_exec,omitempty"`
-	// RebootCommand is run for the reboot action (default ["systemctl", "reboot"]).
+	// AllowScreenshots permits the "screenshot" action (default false):
+	// whoever runs this device agrees to remote screenshots by setting it.
+	AllowScreenshots bool `json:"allow_screenshots,omitempty"`
+	// ScreenshotCommand, if set, captures the screen and writes a PNG to
+	// stdout, e.g. ["sudo","-u","kiosk","env","DISPLAY=:0","import","-window","root","png:-"].
+	// Without it the agent tries grim, import, scrot (Linux), screencapture
+	// (macOS) or PowerShell (Windows).
+	ScreenshotCommand []string `json:"screenshot_command,omitempty"`
+	// AllowLogs permits the "logs" action: reading the systemd journal and
+	// the files listed in LogFiles (default true).
+	AllowLogs *bool `json:"allow_logs,omitempty"`
+	// LogFiles names log files the server may ask for, e.g.
+	// {"app": "/var/log/myapp/app.log"}. Only these files can be read.
+	LogFiles map[string]string `json:"log_files,omitempty"`
+	// DisableDelta always downloads updates in full instead of reusing
+	// chunks of the installed version.
+	DisableDelta bool `json:"disable_delta,omitempty"`
+	// DisablePush turns off the long-poll connection that lets the server
+	// reach this device instantly. Actions then wait for the next heartbeat.
+	DisablePush bool `json:"disable_push,omitempty"`
+	// RebootCommand is run for the reboot action (default ["systemctl",
+	// "reboot"]; macOS ["shutdown", "-r", "now"]; Windows ["shutdown", "/r", "/t", "0"]).
 	RebootCommand []string `json:"reboot_command,omitempty"`
 	// CommandTimeout bounds install, health, rollback and exec commands (default 10m).
 	CommandTimeout Duration `json:"command_timeout,omitempty"`
@@ -90,6 +122,31 @@ type Config struct {
 	// Packages maps package names to install instructions. The agent always
 	// manages its own package ("armada-agent") without configuration.
 	Packages map[string]PackageConfig `json:"packages,omitempty"`
+
+	// Health tunes the built-in hardware checks (storage, temperature, power…).
+	Health HealthConfig `json:"health,omitempty"`
+
+	// Peripherals makes this agent a gateway for nearby devices (BLE sensors…).
+	Peripherals *PeripheralsConfig `json:"peripherals,omitempty"`
+
+	// ManagedConfig names directories the server may write configuration
+	// files into (config profiles of kind "files" target these names).
+	// Nothing outside these directories can be written.
+	ManagedConfig map[string]ManagedConfigTarget `json:"managed_config,omitempty"`
+	// ManagedCerts names certificates the server may renew (with a CSR made
+	// on the device and the signed certificate sent back).
+	ManagedCerts map[string]ManagedCert `json:"managed_certs,omitempty"`
+	// AllowRemoteSettings lets config profiles override maintenance_window
+	// and auto_update (default true).
+	AllowRemoteSettings *bool `json:"allow_remote_settings,omitempty"`
+}
+
+// ManagedConfigTarget is a directory the server manages files in.
+type ManagedConfigTarget struct {
+	Dir string `json:"dir"`
+	// ReloadCommand runs after files change (e.g. systemctl reload myapp).
+	// If it fails, the previous files are restored and it runs again.
+	ReloadCommand []string `json:"reload_command,omitempty"`
 }
 
 // LoadConfig reads a JSON config file. A missing file yields an empty config
@@ -122,7 +179,7 @@ func (c *Config) Validate() error {
 		return errors.New("server_url must start with http:// or https://")
 	}
 	if c.StateDir == "" {
-		c.StateDir = "/var/lib/armada"
+		c.StateDir = DefaultStateDir()
 	}
 	if c.AutoUpdate == nil {
 		t := true
@@ -132,8 +189,29 @@ func (c *Config) Validate() error {
 		t := true
 		c.AllowReboot = &t
 	}
+	if c.AllowLogs == nil {
+		t := true
+		c.AllowLogs = &t
+	}
+	if c.AllowRemoteSettings == nil {
+		t := true
+		c.AllowRemoteSettings = &t
+	}
+	for name, mc := range c.ManagedConfig {
+		if !filepath.IsAbs(mc.Dir) || filepath.Clean(mc.Dir) == "/" {
+			return fmt.Errorf("managed_config %q: dir must be an absolute path other than /", name)
+		}
+	}
+	for name, mc := range c.ManagedCerts {
+		if !safeName(name) {
+			return fmt.Errorf("managed_certs %q: names use letters, digits, - and _", name)
+		}
+		if err := mc.validate(name); err != nil {
+			return err
+		}
+	}
 	if len(c.RebootCommand) == 0 {
-		c.RebootCommand = []string{"systemctl", "reboot"}
+		c.RebootCommand = defaultRebootCommand()
 	}
 	if c.CommandTimeout.Duration <= 0 {
 		c.CommandTimeout.Duration = 10 * time.Minute
@@ -141,9 +219,17 @@ func (c *Config) Validate() error {
 	if _, err := ParseWindows(c.MaintenanceWindow); err != nil {
 		return err
 	}
+	if c.Peripherals != nil {
+		if err := c.Peripherals.Validate(); err != nil {
+			return err
+		}
+	}
 	for name, p := range c.Packages {
 		if len(p.InstallCommand) == 0 {
 			return fmt.Errorf("package %q: install_command is required", name)
+		}
+		if p.RebootRequired && len(p.VersionCommand) == 0 {
+			return fmt.Errorf("package %q: reboot_required needs version_command, to tell which version booted", name)
 		}
 		if p.HealthRetries <= 0 {
 			p.HealthRetries = 3
@@ -158,55 +244,10 @@ func (c *Config) Validate() error {
 
 // Window is a daily local-time interval in minutes since midnight. End may be
 // less than Start for windows that span midnight.
-type Window struct{ Start, End int }
+type Window = rollout.Window
 
 // ParseWindows parses "HH:MM-HH:MM[,HH:MM-HH:MM...]".
-func ParseWindows(s string) ([]Window, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return nil, nil
-	}
-	var out []Window
-	for _, part := range strings.Split(s, ",") {
-		a, b, ok := strings.Cut(strings.TrimSpace(part), "-")
-		if !ok {
-			return nil, fmt.Errorf("maintenance window %q must look like 02:00-05:00", part)
-		}
-		start, err := parseClock(a)
-		if err != nil {
-			return nil, err
-		}
-		end, err := parseClock(b)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Window{start, end})
-	}
-	return out, nil
-}
-
-func parseClock(s string) (int, error) {
-	t, err := time.Parse("15:04", strings.TrimSpace(s))
-	if err != nil {
-		return 0, fmt.Errorf("invalid time %q in maintenance window (use HH:MM)", s)
-	}
-	return t.Hour()*60 + t.Minute(), nil
-}
+func ParseWindows(s string) ([]Window, error) { return rollout.ParseWindows(s) }
 
 // InWindow reports whether t falls in any window. No windows means always.
-func InWindow(ws []Window, t time.Time) bool {
-	if len(ws) == 0 {
-		return true
-	}
-	m := t.Hour()*60 + t.Minute()
-	for _, w := range ws {
-		if w.Start <= w.End {
-			if m >= w.Start && m < w.End {
-				return true
-			}
-		} else if m >= w.Start || m < w.End {
-			return true
-		}
-	}
-	return false
-}
+func InWindow(ws []Window, t time.Time) bool { return rollout.InWindow(ws, t) }

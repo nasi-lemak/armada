@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 	"github.com/nasi-lemak/armada/internal/server"
@@ -43,7 +45,8 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(func() { ts.Close(); srv.Close() })
+	// Drop held long-polls first; ts.Close waits for open requests.
+	t.Cleanup(func() { ts.CloseClientConnections(); ts.Close(); srv.Close() })
 	return &harness{t: t, srv: srv, ts: ts}
 }
 
@@ -74,10 +77,16 @@ func (h *harness) admin(method, path string, in, out any) {
 
 func (h *harness) upload(pkg, version string, content []byte) *api.Release {
 	h.t.Helper()
+	return h.uploadOS(pkg, version, "", content)
+}
+
+func (h *harness) uploadOS(pkg, version, osName string, content []byte) *api.Release {
+	h.t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	mw.WriteField("package", pkg)
 	mw.WriteField("version", version)
+	mw.WriteField("os", osName)
 	fw, _ := mw.CreateFormFile("file", "artifact")
 	fw.Write(content)
 	mw.Close()
@@ -405,5 +414,159 @@ func TestFailedFreshInstallStaysFailed(t *testing.T) {
 	}
 	if !strings.Contains(detail.Updates[0].Message, "no previous version") {
 		t.Fatalf("unexpected message: %q", detail.Updates[0].Message)
+	}
+}
+
+func TestEndToEndHealthMonitoring(t *testing.T) {
+	h := newHarness(t)
+	var healthy atomic.Bool
+	healthy.Store(true)
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !healthy.Load() {
+			w.WriteHeader(500)
+		}
+	}))
+	defer web.Close()
+	// Only devices labelled site=test get this monitor (the harness token sets that label).
+	var mon api.Monitor
+	h.admin("POST", "/api/v1/monitors", api.Monitor{Name: "kiosk-web", Enabled: true,
+		Selector: api.Selector{Labels: map[string]string{"site": "test"}},
+		Check:    api.CheckSpec{Type: "http", Target: web.URL + "/healthz"}}, &mon)
+	h.admin("POST", "/api/v1/monitors", api.Monitor{Name: "elsewhere", Enabled: true,
+		Selector: api.Selector{Labels: map[string]string{"site": "other"}},
+		Check:    api.CheckSpec{Type: "tcp", Target: "127.0.0.1:1"}}, nil)
+
+	a := newTestAgent(t, h, &Config{EnrollmentToken: h.token(), StateDir: t.TempDir(), Health: HealthConfig{Disabled: true}})
+	ctx := context.Background()
+	if err := a.Enroll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cycle := func() {
+		checkIn(t, a)
+		a.health.lastRun = map[string]time.Time{} // make every check due
+		a.RunHealthChecks(ctx)
+		checkIn(t, a)
+	}
+	cycle()
+	var det struct {
+		Device api.Device
+		Events []*api.Event
+	}
+	h.admin("GET", "/api/v1/devices/"+a.DeviceID(), nil, &det)
+	if det.Device.Health != api.HealthOK || len(det.Device.Checks) != 1 || det.Device.Checks[0].Name != "monitor kiosk-web" {
+		t.Fatalf("expected one passing monitor, got %s %+v", det.Device.Health, det.Device.Checks)
+	}
+
+	healthy.Store(false)
+	cycle()
+	h.admin("GET", "/api/v1/devices/"+a.DeviceID(), nil, &det)
+	if det.Device.Health != api.HealthCritical {
+		t.Fatalf("expected critical, got %s %+v", det.Device.Health, det.Device.Checks)
+	}
+	found := false
+	for _, e := range det.Events {
+		if e.Type == "health.critical" && strings.Contains(e.Message, "monitor kiosk-web ok → critical") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no health transition event: %+v", det.Events)
+	}
+	var critical []api.Device
+	h.admin("GET", "/api/v1/devices?health=critical", nil, &critical)
+	if len(critical) != 1 {
+		t.Fatalf("health filter: %d devices", len(critical))
+	}
+
+	// Disabling the monitor removes it from the device on the next check-in.
+	mon.Enabled = false
+	h.admin("PUT", "/api/v1/monitors/"+mon.ID, mon, nil)
+	cycle()
+	det.Device = api.Device{} // decoding doesn't clear fields omitted from the response
+	h.admin("GET", "/api/v1/devices/"+a.DeviceID(), nil, &det)
+	if len(det.Device.Checks) != 0 || det.Device.Health != api.HealthOK {
+		t.Fatalf("disabled monitor still reported: %+v", det.Device.Checks)
+	}
+}
+
+// TestRebootActivatedUpdates simulates A/B OS image updates: install writes
+// the inactive slot, the reboot (faked) may or may not switch to it, and the
+// agent finishes the update when it starts again.
+func TestRebootActivatedUpdates(t *testing.T) {
+	cases := []struct {
+		name      string
+		bootsNew  bool
+		healthy   bool
+		want      string
+		wantMsg   string
+		confirmed bool
+	}{
+		{"boots and is healthy", true, true, api.UpdateSucceeded, "booted and confirmed", true},
+		{"bootloader fell back", false, true, api.UpdateRolledBack, "booted 1.0 instead of 2.0", false},
+		{"unhealthy after reboot", true, false, api.UpdateRolledBack, "health check failed after reboot", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			img := t.TempDir()
+			os.WriteFile(img+"/booted", []byte("1.0"), 0o644)
+			healthy := "true"
+			if !c.healthy {
+				healthy = "false"
+			}
+			sh := func(s string) []string { return []string{"/bin/sh", "-c", s} }
+			cfg := &Config{EnrollmentToken: h.token(), StateDir: t.TempDir(), Health: HealthConfig{Disabled: true},
+				Packages: map[string]PackageConfig{"os": withFastHealth(PackageConfig{
+					InstallCommand:  sh(`echo "$ARMADA_VERSION" > ` + img + `/inactive`),
+					VersionCommand:  []string{"cat", img + "/booted"},
+					HealthCommand:   []string{healthy},
+					HealthRetries:   1,
+					RebootRequired:  true,
+					ConfirmCommand:  sh(`touch ` + img + `/confirmed`),
+					RollbackCommand: sh(`touch ` + img + `/marked-bad`),
+				})}}
+			bootloader := func(ctx context.Context) error {
+				if c.bootsNew {
+					b, _ := os.ReadFile(img + "/inactive")
+					os.WriteFile(img+"/booted", b, 0o644)
+				}
+				return nil
+			}
+			a := newTestAgent(t, h, cfg)
+			a.Reboot = bootloader
+			if err := a.Enroll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			checkIn(t, a)
+			dep := h.deploy(h.upload("os", "2.0", []byte("image 2.0")))
+			checkIn(t, a) // installs and "reboots"
+			if a.state.get().PendingReboot == nil {
+				t.Fatal("pending reboot not recorded")
+			}
+			// The device comes back up: a fresh agent process on the same state.
+			a2 := newTestAgent(t, h, cfg)
+			a2.Reboot = bootloader
+			if err := a2.Enroll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			checkIn(t, a2)
+			var det struct{ Updates []*api.DeviceUpdate }
+			h.admin("GET", "/api/v1/deployments/"+dep.ID, nil, &det)
+			if len(det.Updates) != 1 || det.Updates[0].Status != c.want || !strings.Contains(det.Updates[0].Message, c.wantMsg) {
+				t.Fatalf("got %+v", det.Updates[0])
+			}
+			_, err := os.Stat(img + "/confirmed")
+			if (err == nil) != c.confirmed {
+				t.Fatalf("confirmed=%v, want %v", err == nil, c.confirmed)
+			}
+			if !c.healthy {
+				if _, err := os.Stat(img + "/marked-bad"); err != nil {
+					t.Fatal("rollback command not run")
+				}
+			}
+			if a2.state.get().PendingReboot != nil {
+				t.Fatal("pending reboot not cleared")
+			}
+		})
 	}
 }

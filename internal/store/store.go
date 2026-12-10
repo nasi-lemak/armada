@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
@@ -23,7 +23,11 @@ var ErrConflict = errors.New("already exists")
 
 // Store wraps the SQLite database.
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	migration MigrationInfo
+	devs      deviceCache
+	groups    groupCache
+	eventMu   sync.Mutex // appends to the activity log's hash chain one at a time
 }
 
 const schema = `
@@ -116,6 +120,48 @@ CREATE TABLE IF NOT EXISTS actions (
 );
 CREATE INDEX IF NOT EXISTS actions_device_status ON actions(device_id, status);
 
+CREATE TABLE IF NOT EXISTS apps (
+	package TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	signers TEXT NOT NULL DEFAULT '[]',
+	licensing INTEGER NOT NULL DEFAULT 0,
+	license_ttl_seconds INTEGER NOT NULL DEFAULT 3600,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS monitors (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL UNIQUE,
+	selector TEXT NOT NULL DEFAULT '{}',
+	spec TEXT NOT NULL,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channels (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_rules (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alerts (
+	id TEXT PRIMARY KEY,
+	rule_id TEXT NOT NULL,
+	key TEXT NOT NULL,
+	status TEXT NOT NULL,
+	spec TEXT NOT NULL,
+	started_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alerts_status ON alerts(status, key);
+
 CREATE TABLE IF NOT EXISTS events (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	time INTEGER NOT NULL,
@@ -141,12 +187,22 @@ func Open(path string) (*Store, error) {
 	// SQLite allows one writer at a time; a single connection avoids SQLITE_BUSY
 	// churn and keeps :memory: databases shared.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+	st := &Store{db: db}
+	migPath := path
+	if path == ":memory:" {
+		migPath = ""
 	}
-	return &Store{db: db}, nil
+	if st.migration, err = migrate(context.Background(), db, migPath); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return st, nil
 }
+
+// Migration reports what Open did to the database schema.
+func (s *Store) Migration() MigrationInfo { return s.migration }
+
+// addColumns upgrades databases created by earlier versions in place.
 
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
@@ -178,13 +234,14 @@ type scanner interface{ Scan(dest ...any) error }
 
 // ---- devices ----
 
-const deviceCols = `id, name, channel, labels, info, metrics, packages, agent_status, enrolled_at, last_seen_at`
+const deviceCols = `id, name, channel, labels, info, metrics, packages, agent_status, enrolled_at, last_seen_at, attestation, license_revoked, health, parent_id, lifecycle, lifecycle_info, inventory`
 
 func scanDevice(sc scanner) (*api.Device, error) {
 	var d api.Device
-	var labels, info, metrics, packages string
+	var labels, info, metrics, packages, attestation, health, lifeInfo, inventory string
 	var enrolled, seen int64
-	if err := sc.Scan(&d.ID, &d.Name, &d.Channel, &labels, &info, &metrics, &packages, &d.AgentStatus, &enrolled, &seen); err != nil {
+	var revoked int
+	if err := sc.Scan(&d.ID, &d.Name, &d.Channel, &labels, &info, &metrics, &packages, &d.AgentStatus, &enrolled, &seen, &attestation, &revoked, &health, &d.ParentID, &d.Lifecycle, &lifeInfo, &inventory); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -201,60 +258,198 @@ func scanDevice(sc scanner) (*api.Device, error) {
 		d.Packages = map[string]string{}
 	}
 	d.EnrolledAt, d.LastSeenAt = fromTS(enrolled), fromTS(seen)
+	if attestation != "" {
+		d.Attestation = &api.DeviceAttestation{}
+		_ = json.Unmarshal([]byte(attestation), d.Attestation)
+	}
+	d.LicenseRevoked = revoked != 0
+	_ = json.Unmarshal([]byte(health), &d.Checks)
+	d.Health = api.WorstHealth(d.Checks)
+	if d.Lifecycle == "" {
+		d.Lifecycle = api.LifecycleActive
+	}
+	if lifeInfo != "" {
+		d.LifecycleInfo = &api.LifecycleInfo{}
+		_ = json.Unmarshal([]byte(lifeInfo), d.LifecycleInfo)
+	}
+	if inventory != "" {
+		d.Inventory = &api.Inventory{}
+		_ = json.Unmarshal([]byte(inventory), d.Inventory)
+	}
 	return &d, nil
 }
 
-// CreateDevice inserts a newly enrolled device.
-func (s *Store) CreateDevice(ctx context.Context, d *api.Device, keyHash string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		d.ID, d.Name, d.Channel, mustJSON(d.Labels), mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages),
-		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), keyHash)
-	if isUnique(err) {
-		return ErrConflict
+// SetDeviceHealth stores a device's latest check results.
+func (s *Store) SetDeviceHealth(ctx context.Context, id string, checks []api.CheckResult) error {
+	if checks == nil {
+		checks = []api.CheckResult{}
 	}
-	return err
+	health := mustJSON(checks)
+	return s.writeDevice(id, func() error {
+		_, err := s.db.ExecContext(ctx, `UPDATE devices SET health=? WHERE id=?`, health, id)
+		return err
+	}, func(d *api.Device) { applyHealth(d, health) })
+}
+
+// DeviceHardwareKey returns the device's attested public key (base64 PKIX DER), if any.
+func (s *Store) DeviceHardwareKey(ctx context.Context, id string) (string, error) {
+	var k string
+	err := s.db.QueryRowContext(ctx, `SELECT hw_key FROM devices WHERE id=?`, id).Scan(&k)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return k, err
+}
+
+// SetLicenseRevoked revokes or reinstates a device's app licenses.
+func (s *Store) SetLicenseRevoked(ctx context.Context, id string, revoked bool) error {
+	return s.writeDevice(id, func() error {
+		res, err := s.db.ExecContext(ctx, `UPDATE devices SET license_revoked=? WHERE id=?`, boolInt(revoked), id)
+		if err != nil {
+			return err
+		}
+		return expectOne(res)
+	}, func(d *api.Device) { d.LicenseRevoked = revoked })
 }
 
 // GetDevice loads a device by ID.
 func (s *Store) GetDevice(ctx context.Context, id string) (*api.Device, error) {
-	return scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = ?`, id))
+	return s.withGroups(ctx)(scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = ?`, id)))
+}
+
+// withGroups fills in a loaded device's groups.
+func (s *Store) withGroups(ctx context.Context) func(*api.Device, error) (*api.Device, error) {
+	return func(d *api.Device, err error) (*api.Device, error) {
+		if err == nil {
+			s.setGroups(ctx, d)
+		}
+		return d, err
+	}
 }
 
 // GetDeviceByKeyHash authenticates a device.
 func (s *Store) GetDeviceByKeyHash(ctx context.Context, keyHash string) (*api.Device, error) {
-	return scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE key_hash = ?`, keyHash))
+	return s.withGroups(ctx)(scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE key_hash = ?`, keyHash)))
 }
 
-// ListDevices returns all devices ordered by name.
+// ListDevices returns the fleet's devices ordered by name: every device but
+// retired ones, which are kept only as records.
 func (s *Store) ListDevices(ctx context.Context) ([]*api.Device, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deviceCols+` FROM devices ORDER BY name, id`)
+	return s.listCached(ctx, func(d *api.Device) bool { return d.Lifecycle != api.LifecycleRetired })
+}
+
+// ListAllDevices returns every device, retired ones included.
+func (s *Store) ListAllDevices(ctx context.Context) ([]*api.Device, error) {
+	return s.listCached(ctx, func(*api.Device) bool { return true })
+}
+
+// SetDeviceLifecycle stores devices' identity (name, channel, labels) and
+// lifecycle in one transaction. Retiring a device destroys its key (it can
+// never authenticate again), forgets its hardware key and revokes its
+// licenses.
+func (s *Store) SetDeviceLifecycle(ctx context.Context, devs ...*api.Device) error {
+	defer s.devs.invalidate()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, d := range devs {
+		info := ""
+		if d.LifecycleInfo != nil {
+			info = mustJSON(d.LifecycleInfo)
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE devices SET name=?, channel=?, labels=?, lifecycle=?, lifecycle_info=? WHERE id=?`,
+			d.Name, d.Channel, mustJSON(d.Labels), d.Lifecycle, info, d.ID)
+		if err != nil {
+			return err
+		}
+		if err := expectOne(res); err != nil {
+			return err
+		}
+		if d.Lifecycle == api.LifecycleRetired {
+			d.LicenseRevoked = true
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET key_hash=?, hw_key='', license_revoked=1 WHERE id=?`, "retired:"+d.ID, d.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// ListPeripherals returns the devices a gateway reports (not retired).
+func (s *Store) ListPeripherals(ctx context.Context, gatewayID string) ([]*api.Device, error) {
+	return s.listCached(ctx, func(d *api.Device) bool { return d.ParentID == gatewayID && d.Lifecycle != api.LifecycleRetired })
+}
+
+func (s *Store) listDevices(ctx context.Context, q string, args ...any) ([]*api.Device, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []*api.Device
 	for rows.Next() {
 		d, err := scanDevice(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	// Groups only once the rows are closed: there is one connection, and
+	// loading the groups may need it.
+	for _, d := range out {
+		s.setGroups(ctx, d)
+	}
+	return out, nil
 }
 
 // RecordHeartbeat stores what a device reported.
 func (s *Store) RecordHeartbeat(ctx context.Context, id string, info api.DeviceInfo, m api.Metrics, pkgs map[string]string, status string, now time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE devices SET info=?, metrics=?, packages=?, agent_status=?, last_seen_at=? WHERE id=?`,
-		mustJSON(info), mustJSON(m), mustJSON(pkgs), status, ts(now), id)
-	if err != nil {
-		return err
+	infoJ, metricsJ, pkgsJ, seen := mustJSON(info), mustJSON(m), mustJSON(pkgs), ts(now)
+	return s.writeDevice(id, func() error {
+		res, err := s.db.ExecContext(ctx, `UPDATE devices SET info=?, metrics=?, packages=?, agent_status=?, last_seen_at=? WHERE id=?`,
+			infoJ, metricsJ, pkgsJ, status, seen, id)
+		if err != nil {
+			return err
+		}
+		return expectOne(res)
+	}, func(d *api.Device) { applyHeartbeat(d, infoJ, metricsJ, pkgsJ, status, seen) })
+}
+
+// SetDeviceInventory stores what people record about a device.
+func (s *Store) SetDeviceInventory(ctx context.Context, id string, inv *api.Inventory) error {
+	invJ := inventoryJSON(inv)
+	return s.writeDevice(id, func() error {
+		res, err := s.db.ExecContext(ctx, `UPDATE devices SET inventory=? WHERE id=?`, invJ, id)
+		if err != nil {
+			return err
+		}
+		return expectOne(res)
+	}, func(d *api.Device) {
+		d.Inventory = nil
+		if invJ != "" {
+			d.Inventory = &api.Inventory{}
+			_ = json.Unmarshal([]byte(invJ), d.Inventory)
+		}
+	})
+}
+
+func inventoryJSON(inv *api.Inventory) string {
+	if inv.Empty() {
+		return ""
 	}
-	return expectOne(res)
+	return mustJSON(inv)
 }
 
 // UpdateDeviceMeta changes admin-controlled fields.
 func (s *Store) UpdateDeviceMeta(ctx context.Context, id, name, channel string, labels map[string]string) error {
+	defer s.devs.invalidate() // the name decides the order
 	res, err := s.db.ExecContext(ctx, `UPDATE devices SET name=?, channel=?, labels=? WHERE id=?`, name, channel, mustJSON(labels), id)
 	if err != nil {
 		return err
@@ -264,6 +459,7 @@ func (s *Store) UpdateDeviceMeta(ctx context.Context, id, name, channel string, 
 
 // DeleteDevice removes a device and its history. Its key stops working immediately.
 func (s *Store) DeleteDevice(ctx context.Context, id string) error {
+	defer s.devs.invalidate()
 	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id=?`, id)
 	if err != nil {
 		return err
@@ -284,7 +480,7 @@ func expectOne(res sql.Result) error {
 
 // ---- enrollment tokens ----
 
-const tokenCols = `id, description, channel, labels, max_uses, uses, expires_at, revoked, created_at`
+const tokenCols = `id, description, channel, labels, max_uses, uses, expires_at, revoked, created_at, lifecycle, client_scope`
 
 func scanToken(sc scanner) (*api.EnrollmentToken, error) {
 	var t api.EnrollmentToken
@@ -292,13 +488,17 @@ func scanToken(sc scanner) (*api.EnrollmentToken, error) {
 	var expires sql.NullInt64
 	var revoked int
 	var created int64
-	if err := sc.Scan(&t.ID, &t.Description, &t.Channel, &labels, &t.MaxUses, &t.Uses, &expires, &revoked, &created); err != nil {
+	var clientScope string
+	if err := sc.Scan(&t.ID, &t.Description, &t.Channel, &labels, &t.MaxUses, &t.Uses, &expires, &revoked, &created, &t.Lifecycle, &clientScope); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(labels), &t.Labels)
+	if clientScope != "" {
+		_ = json.Unmarshal([]byte(clientScope), &t.ClientScope)
+	}
 	if expires.Valid {
 		e := fromTS(expires.Int64)
 		t.ExpiresAt = &e
@@ -314,8 +514,15 @@ func (s *Store) CreateToken(ctx context.Context, t *api.EnrollmentToken, tokenHa
 	if t.ExpiresAt != nil {
 		expires = ts(*t.ExpiresAt)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO enrollment_tokens (`+tokenCols+`, token_hash) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.Description, t.Channel, mustJSON(t.Labels), t.MaxUses, t.Uses, expires, boolInt(t.Revoked), ts(t.CreatedAt), tokenHash)
+	if t.Lifecycle == "" {
+		t.Lifecycle = api.LifecycleActive
+	}
+	clientScope := ""
+	if t.ClientScope.Channel != "" || len(t.ClientScope.Labels) > 0 {
+		clientScope = mustJSON(t.ClientScope)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO enrollment_tokens (`+tokenCols+`, token_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.Description, t.Channel, mustJSON(t.Labels), t.MaxUses, t.Uses, expires, boolInt(t.Revoked), ts(t.CreatedAt), t.Lifecycle, clientScope, tokenHash)
 	return err
 }
 
@@ -351,7 +558,120 @@ var ErrTokenInvalid = errors.New("enrollment token is invalid, expired, revoked 
 
 // Enroll atomically consumes an enrollment token and creates the device.
 // The device's channel and labels default to the token's.
-func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, keyHash string, now time.Time) error {
+// hwKey is the base64 PKIX public key of an attested hardware key, or "".
+// PutScheduledAction creates or replaces a scheduled action.
+func (s *Store) PutScheduledAction(ctx context.Context, a *api.ScheduledAction) error {
+	return s.putDoc(ctx, "scheduled_actions", a.ID, a.CreatedAt, a)
+}
+
+// GetScheduledAction loads a scheduled action.
+func (s *Store) GetScheduledAction(ctx context.Context, id string) (*api.ScheduledAction, error) {
+	var a api.ScheduledAction
+	if err := s.getDoc(ctx, "scheduled_actions", id, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// UpdateScheduledAction changes a scheduled action in one transaction, from
+// its current state: a run that took a while doesn't undo an edit, pause
+// or deletion made meanwhile. ErrNotFound if it's gone.
+func (s *Store) UpdateScheduledAction(ctx context.Context, id string, fn func(*api.ScheduledAction)) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var spec string
+	err = tx.QueryRowContext(ctx, `SELECT spec FROM scheduled_actions WHERE id = ?`, id).Scan(&spec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	var a api.ScheduledAction
+	if err := json.Unmarshal([]byte(spec), &a); err != nil {
+		return err
+	}
+	fn(&a)
+	if _, err := tx.ExecContext(ctx, `UPDATE scheduled_actions SET spec = ? WHERE id = ?`, mustJSON(&a), id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PutSelfHealingRule creates or replaces a self-healing rule.
+func (s *Store) PutSelfHealingRule(ctx context.Context, r *api.SelfHealingRule) error {
+	return s.putDoc(ctx, "self_healing", r.ID, r.CreatedAt, r)
+}
+
+// GetSelfHealingRule loads a self-healing rule.
+func (s *Store) GetSelfHealingRule(ctx context.Context, id string) (*api.SelfHealingRule, error) {
+	var r api.SelfHealingRule
+	if err := s.getDoc(ctx, "self_healing", id, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListSelfHealingRules returns every self-healing rule, oldest first.
+func (s *Store) ListSelfHealingRules(ctx context.Context) ([]*api.SelfHealingRule, error) {
+	return listDocs[api.SelfHealingRule](ctx, s, "self_healing")
+}
+
+// DeleteSelfHealingRule removes a self-healing rule.
+func (s *Store) DeleteSelfHealingRule(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "self_healing", id)
+}
+
+// ListScheduledActions returns every scheduled action, oldest first.
+func (s *Store) ListScheduledActions(ctx context.Context) ([]*api.ScheduledAction, error) {
+	return listDocs[api.ScheduledAction](ctx, s, "scheduled_actions")
+}
+
+// DeleteScheduledAction removes a scheduled action.
+func (s *Store) DeleteScheduledAction(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "scheduled_actions", id)
+}
+
+// RegistrationID is how a serial number is stored and looked up.
+func RegistrationID(serial string) string { return strings.ToUpper(strings.TrimSpace(serial)) }
+
+// PutRegistration creates or replaces a pre-registration.
+func (s *Store) PutRegistration(ctx context.Context, r *api.Registration) error {
+	return s.putDoc(ctx, "registrations", RegistrationID(r.Serial), r.CreatedAt, r)
+}
+
+// GetRegistration returns the pre-registration for a serial number.
+func (s *Store) GetRegistration(ctx context.Context, serial string) (*api.Registration, error) {
+	var r api.Registration
+	if err := s.getDoc(ctx, "registrations", RegistrationID(serial), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListRegistrations returns every pre-registration, oldest first.
+func (s *Store) ListRegistrations(ctx context.Context) ([]*api.Registration, error) {
+	return listDocs[api.Registration](ctx, s, "registrations")
+}
+
+// DeleteRegistration removes a pre-registration.
+func (s *Store) DeleteRegistration(ctx context.Context, serial string) error {
+	return s.deleteDoc(ctx, "registrations", RegistrationID(serial))
+}
+
+// EnrollOptions adjusts an enrollment.
+type EnrollOptions struct {
+	// ApplyRegistration, if set, is offered the unclaimed pre-registration
+	// matching the device's serial (after the token's channel and labels
+	// are applied). If it returns true the registration is claimed, in the
+	// same transaction, so each is used once.
+	ApplyRegistration func(*api.Registration, *api.Device, *api.EnrollmentToken) bool
+}
+
+func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, keyHash, hwKey string, now time.Time, opts ...EnrollOptions) error {
+	defer s.devs.invalidate()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -376,9 +696,48 @@ func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, key
 	for k, v := range t.Labels {
 		d.Labels[k] = v
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+	attestation := ""
+	if d.Attestation != nil {
+		attestation = mustJSON(d.Attestation)
+	}
+	// The token decides whether the device goes into service or into stock.
+	d.Lifecycle, d.LifecycleInfo = api.LifecycleActive, nil
+	lifeInfo := ""
+	if t.Lifecycle == api.LifecycleSpare {
+		by := "enrollment token " + t.ID
+		if t.Description != "" {
+			by += " (" + t.Description + ")"
+		}
+		d.Lifecycle = api.LifecycleSpare
+		d.LifecycleInfo = &api.LifecycleInfo{Note: "enrolled as a spare", ChangedAt: now, ChangedBy: by}
+		lifeInfo = mustJSON(d.LifecycleInfo)
+	}
+	for _, o := range opts {
+		if o.ApplyRegistration == nil || RegistrationID(d.Info.Serial) == "" {
+			continue
+		}
+		var spec string
+		err := tx.QueryRowContext(ctx, `SELECT spec FROM registrations WHERE id=?`, RegistrationID(d.Info.Serial)).Scan(&spec)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		var reg api.Registration
+		if err := json.Unmarshal([]byte(spec), &reg); err != nil {
+			return err
+		}
+		if reg.ClaimedBy != "" || !o.ApplyRegistration(&reg, d, t) {
+			continue
+		}
+		reg.ClaimedBy, reg.ClaimedAt = d.ID, &now
+		if _, err := tx.ExecContext(ctx, `UPDATE registrations SET spec=? WHERE id=?`, mustJSON(&reg), RegistrationID(reg.Serial)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Name, d.Channel, mustJSON(d.Labels), mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages),
-		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), keyHash); err != nil {
+		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), attestation, boolInt(d.LicenseRevoked), "[]", d.ParentID, d.Lifecycle, lifeInfo, inventoryJSON(d.Inventory), keyHash, hwKey); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -393,12 +752,12 @@ func boolInt(b bool) int {
 
 // ---- releases ----
 
-const releaseCols = `id, package, version, channel, os, arch, sha256, size, signature, notes, created_at`
+const releaseCols = `id, package, version, channel, os, arch, sha256, size, signature, notes, created_at, version_code`
 
 func scanRelease(sc scanner) (*api.Release, error) {
 	var r api.Release
 	var created int64
-	if err := sc.Scan(&r.ID, &r.Package, &r.Version, &r.Channel, &r.OS, &r.Arch, &r.SHA256, &r.Size, &r.Signature, &r.Notes, &created); err != nil {
+	if err := sc.Scan(&r.ID, &r.Package, &r.Version, &r.Channel, &r.OS, &r.Arch, &r.SHA256, &r.Size, &r.Signature, &r.Notes, &created, &r.VersionCode); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -410,8 +769,8 @@ func scanRelease(sc scanner) (*api.Release, error) {
 
 // CreateRelease stores release metadata.
 func (s *Store) CreateRelease(ctx context.Context, r *api.Release) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO releases (`+releaseCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.Package, r.Version, r.Channel, r.OS, r.Arch, r.SHA256, r.Size, r.Signature, r.Notes, ts(r.CreatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO releases (`+releaseCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Package, r.Version, r.Channel, r.OS, r.Arch, r.SHA256, r.Size, r.Signature, r.Notes, ts(r.CreatedAt), r.VersionCode)
 	if isUnique(err) {
 		return ErrConflict
 	}
@@ -468,14 +827,14 @@ func (s *Store) DeleteRelease(ctx context.Context, id string) error {
 
 // ---- deployments ----
 
-const deploymentCols = `id, name, release_id, package, version, selector, strategy, status, status_reason, stage_index, stage_started_at, acknowledged_failures, created_at, updated_at`
+const deploymentCols = `id, name, release_id, package, version, selector, strategy, status, status_reason, stage_index, stage_started_at, acknowledged_failures, created_at, updated_at, created_by, approved_by, approved_at`
 
 func scanDeployment(sc scanner) (*api.Deployment, error) {
 	var d api.Deployment
 	var sel, strat string
-	var stageStarted, created, updated int64
+	var stageStarted, created, updated, approved int64
 	if err := sc.Scan(&d.ID, &d.Name, &d.ReleaseID, &d.Package, &d.Version, &sel, &strat, &d.Status, &d.StatusReason,
-		&d.StageIndex, &stageStarted, &d.AcknowledgedFailures, &created, &updated); err != nil {
+		&d.StageIndex, &stageStarted, &d.AcknowledgedFailures, &created, &updated, &d.CreatedBy, &d.ApprovedBy, &approved); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -484,14 +843,18 @@ func scanDeployment(sc scanner) (*api.Deployment, error) {
 	_ = json.Unmarshal([]byte(sel), &d.Selector)
 	_ = json.Unmarshal([]byte(strat), &d.Strategy)
 	d.StageStartedAt, d.CreatedAt, d.UpdatedAt = fromTS(stageStarted), fromTS(created), fromTS(updated)
+	if approved > 0 {
+		t := fromTS(approved)
+		d.ApprovedAt = &t
+	}
 	return &d, nil
 }
 
 // CreateDeployment stores a new deployment.
 func (s *Store) CreateDeployment(ctx context.Context, d *api.Deployment) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Name, d.ReleaseID, d.Package, d.Version, mustJSON(d.Selector), mustJSON(d.Strategy), d.Status, d.StatusReason,
-		d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.CreatedAt), ts(d.UpdatedAt))
+		d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.CreatedAt), ts(d.UpdatedAt), d.CreatedBy, d.ApprovedBy, approvedTS(d))
 	return err
 }
 
@@ -599,10 +962,17 @@ func (s *Store) deploymentStats(ctx context.Context, deploymentID string) (map[s
 	return out, rows.Err()
 }
 
+func approvedTS(d *api.Deployment) int64 {
+	if d.ApprovedAt == nil {
+		return 0
+	}
+	return ts(*d.ApprovedAt)
+}
+
 // UpdateDeploymentState changes a deployment's status and stage.
 func (s *Store) UpdateDeploymentState(ctx context.Context, d *api.Deployment) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE deployments SET status=?, status_reason=?, stage_index=?, stage_started_at=?, acknowledged_failures=?, updated_at=? WHERE id=?`,
-		d.Status, d.StatusReason, d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.UpdatedAt), d.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE deployments SET status=?, status_reason=?, stage_index=?, stage_started_at=?, acknowledged_failures=?, updated_at=?, approved_by=?, approved_at=? WHERE id=?`,
+		d.Status, d.StatusReason, d.StageIndex, ts(d.StageStartedAt), d.AcknowledgedFailures, ts(d.UpdatedAt), d.ApprovedBy, approvedTS(d), d.ID)
 	if err != nil {
 		return err
 	}
@@ -709,13 +1079,13 @@ func (s *Store) FailStaleUpdates(ctx context.Context, cutoff, now time.Time) ([]
 
 // ---- actions ----
 
-const actionCols = `id, device_id, type, args, status, exit_code, output, created_at, updated_at`
+const actionCols = `id, device_id, type, args, status, exit_code, output, created_at, updated_at, batch_id`
 
 func scanAction(sc scanner) (*api.Action, error) {
 	var a api.Action
 	var args string
 	var created, updated int64
-	if err := sc.Scan(&a.ID, &a.DeviceID, &a.Type, &args, &a.Status, &a.ExitCode, &a.Output, &created, &updated); err != nil {
+	if err := sc.Scan(&a.ID, &a.DeviceID, &a.Type, &args, &a.Status, &a.ExitCode, &a.Output, &created, &updated, &a.BatchID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -728,8 +1098,65 @@ func scanAction(sc scanner) (*api.Action, error) {
 
 // CreateAction queues an action.
 func (s *Store) CreateAction(ctx context.Context, a *api.Action) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
-		a.ID, a.DeviceID, a.Type, mustJSON(a.Args), a.Status, a.ExitCode, a.Output, ts(a.CreatedAt), ts(a.UpdatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.DeviceID, a.Type, mustJSON(a.Args), a.Status, a.ExitCode, a.Output, ts(a.CreatedAt), ts(a.UpdatedAt), a.BatchID)
+	return err
+}
+
+// BatchActionStatus maps action ID to status for a bulk operation's actions.
+func (s *Store) BatchActionStatus(ctx context.Context, batchID string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, status FROM actions WHERE batch_id=?`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, status string
+		if err := rows.Scan(&id, &status); err != nil {
+			return nil, err
+		}
+		out[id] = status
+	}
+	return out, rows.Err()
+}
+
+// PutBulkOperation records a bulk operation.
+func (s *Store) PutBulkOperation(ctx context.Context, b *api.BulkOperation) error {
+	return s.putDoc(ctx, "bulk_operations", b.ID, b.CreatedAt, b)
+}
+
+// GetBulkOperation loads a bulk operation.
+func (s *Store) GetBulkOperation(ctx context.Context, id string) (*api.BulkOperation, error) {
+	var b api.BulkOperation
+	return &b, s.getDoc(ctx, "bulk_operations", id, &b)
+}
+
+// ListBulkOperations returns the most recent bulk operations, newest first.
+func (s *Store) ListBulkOperations(ctx context.Context, limit int) ([]*api.BulkOperation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT spec FROM bulk_operations ORDER BY created_at DESC, rowid DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*api.BulkOperation
+	for rows.Next() {
+		var spec string
+		if err := rows.Scan(&spec); err != nil {
+			return nil, err
+		}
+		var b api.BulkOperation
+		if err := json.Unmarshal([]byte(spec), &b); err != nil {
+			return nil, err
+		}
+		out = append(out, &b)
+	}
+	return out, rows.Err()
+}
+
+// PruneBulkOperations forgets bulk operations older than before.
+func (s *Store) PruneBulkOperations(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM bulk_operations WHERE created_at < ?`, ts(before))
 	return err
 }
 
@@ -800,28 +1227,201 @@ func (s *Store) CompleteAction(ctx context.Context, id, deviceID string, r api.A
 
 // AddEvent appends to the activity log.
 func (s *Store) AddEvent(ctx context.Context, e api.Event) error {
-	if e.Time.IsZero() {
-		e.Time = time.Now()
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO events (time, type, device_id, deployment_id, message) VALUES (?,?,?,?,?)`,
-		ts(e.Time), e.Type, e.DeviceID, e.DeploymentID, e.Message)
+	return s.RecordEvent(ctx, &e)
+}
+
+// PutSite creates or replaces a site (another server reporting here).
+func (s *Store) PutSite(ctx context.Context, site *api.Site) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sites (id, spec, created_at, token_hash) VALUES (?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET spec=excluded.spec, token_hash=excluded.token_hash`,
+		site.ID, mustJSON(site), ts(site.CreatedAt), site.TokenHash)
 	return err
 }
 
-// ListEvents returns recent events, optionally filtered.
-func (s *Store) ListEvents(ctx context.Context, deviceID, deploymentID string, limit int) ([]*api.Event, error) {
-	q := `SELECT id, time, type, device_id, deployment_id, message FROM events WHERE 1=1`
-	var args []any
-	if deviceID != "" {
-		q += ` AND device_id=?`
-		args = append(args, deviceID)
+// SiteIDByTokenHash finds which site a token belongs to, without loading
+// any site's snapshot.
+func (s *Store) SiteIDByTokenHash(ctx context.Context, tokenHash string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM sites WHERE token_hash = ? AND token_hash <> ''`, tokenHash).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
 	}
-	if deploymentID != "" {
+	return id, err
+}
+
+// UpdateSite changes a site in one transaction: fn sees its current state
+// (so a slow report can't undo a token rotation or bring back a deleted
+// site). With tokenHash set, the site must still have that token.
+func (s *Store) UpdateSite(ctx context.Context, id, tokenHash string, fn func(*api.Site) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var spec, cur string
+	err = tx.QueryRowContext(ctx, `SELECT spec, token_hash FROM sites WHERE id = ?`, id).Scan(&spec, &cur)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && tokenHash != "" && cur != tokenHash) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	var site api.Site
+	if err := json.Unmarshal([]byte(spec), &site); err != nil {
+		return err
+	}
+	if err := fn(&site); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sites SET spec = ?, token_hash = ? WHERE id = ?`, mustJSON(&site), site.TokenHash, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetSite loads a site.
+func (s *Store) GetSite(ctx context.Context, id string) (*api.Site, error) {
+	var site api.Site
+	if err := s.getDoc(ctx, "sites", id, &site); err != nil {
+		return nil, err
+	}
+	return &site, nil
+}
+
+// ListSites returns every site, oldest first.
+func (s *Store) ListSites(ctx context.Context) ([]*api.Site, error) {
+	return listDocs[api.Site](ctx, s, "sites")
+}
+
+// DeleteSite removes a site.
+func (s *Store) DeleteSite(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "sites", id)
+}
+
+// PutEventHook creates or replaces an event webhook.
+func (s *Store) PutEventHook(ctx context.Context, h *api.EventHook) error {
+	return s.putDoc(ctx, "event_hooks", h.ID, h.CreatedAt, h)
+}
+
+// GetEventHook loads an event webhook.
+func (s *Store) GetEventHook(ctx context.Context, id string) (*api.EventHook, error) {
+	var h api.EventHook
+	if err := s.getDoc(ctx, "event_hooks", id, &h); err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// ListEventHooks returns every event webhook, oldest first.
+func (s *Store) ListEventHooks(ctx context.Context) ([]*api.EventHook, error) {
+	return listDocs[api.EventHook](ctx, s, "event_hooks")
+}
+
+// DeleteEventHook removes an event webhook.
+func (s *Store) DeleteEventHook(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "event_hooks", id)
+}
+
+// EventFilter narrows an activity-log query. Empty fields don't filter.
+type EventFilter struct {
+	DeviceID     string
+	DeploymentID string
+	// DeviceIDs, when non-nil, limits results to events about these devices
+	// (a client account's view). An empty non-nil slice matches nothing.
+	DeviceIDs []string
+	// Types are exact event types, or prefixes ending in "*" ("alert.*").
+	// ExcludeTypes, in the same form, drops events.
+	Types, ExcludeTypes []string
+	// Actor is a user's email or token name; "system" matches events with no actor.
+	Actor string
+	// Text matches anywhere in the message (case-insensitive for ASCII).
+	Text         string
+	Since, Until time.Time // [Since, Until)
+	BeforeID     int64     // paging: only events older than this ID
+	ByTime       bool      // order by time, then ID (default: ID), newest first
+}
+
+// likeEscape escapes LIKE wildcards; use with ESCAPE '\'.
+func likeEscape(v string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
+}
+
+// ListEvents returns recent events, optionally filtered by device or rollout.
+func (s *Store) ListEvents(ctx context.Context, deviceID, deploymentID string, limit int) ([]*api.Event, error) {
+	return s.QueryEvents(ctx, EventFilter{DeviceID: deviceID, DeploymentID: deploymentID}, limit)
+}
+
+// QueryEvents returns events matching f, newest first.
+func (s *Store) QueryEvents(ctx context.Context, f EventFilter, limit int) ([]*api.Event, error) {
+	if f.DeviceIDs != nil && len(f.DeviceIDs) == 0 {
+		return nil, nil
+	}
+	q := `SELECT id, time, type, device_id, deployment_id, message, actor, hash FROM events WHERE 1=1`
+	var args []any
+	if f.DeviceID != "" {
+		q += ` AND device_id=?`
+		args = append(args, f.DeviceID)
+	}
+	if f.DeploymentID != "" {
 		q += ` AND deployment_id=?`
-		args = append(args, deploymentID)
+		args = append(args, f.DeploymentID)
+	}
+	if f.DeviceIDs != nil {
+		q += ` AND device_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(f.DeviceIDs)), ",") + `)`
+		for _, id := range f.DeviceIDs {
+			args = append(args, id)
+		}
+	}
+	if len(f.Types) > 0 {
+		var ors []string
+		for _, t := range f.Types {
+			if p, ok := strings.CutSuffix(t, "*"); ok {
+				ors = append(ors, `type LIKE ? ESCAPE '\'`)
+				args = append(args, likeEscape(p)+"%")
+			} else {
+				ors = append(ors, `type=?`)
+				args = append(args, t)
+			}
+		}
+		q += ` AND (` + strings.Join(ors, " OR ") + `)`
+	}
+	for _, t := range f.ExcludeTypes {
+		if p, ok := strings.CutSuffix(t, "*"); ok {
+			q += ` AND type NOT LIKE ? ESCAPE '\'`
+			args = append(args, likeEscape(p)+"%")
+		} else {
+			q += ` AND type<>?`
+			args = append(args, t)
+		}
+	}
+	switch {
+	case f.Actor == "system":
+		q += ` AND actor=''`
+	case f.Actor != "":
+		q += ` AND actor=?`
+		args = append(args, f.Actor)
+	}
+	if f.Text != "" {
+		q += ` AND message LIKE ? ESCAPE '\'`
+		args = append(args, "%"+likeEscape(f.Text)+"%")
+	}
+	if !f.Since.IsZero() {
+		q += ` AND time>=?`
+		args = append(args, ts(f.Since))
+	}
+	if !f.Until.IsZero() {
+		q += ` AND time<?`
+		args = append(args, ts(f.Until))
+	}
+	if f.BeforeID > 0 {
+		q += ` AND id<?`
+		args = append(args, f.BeforeID)
 	}
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id DESC LIMIT ?`, args...)
+	order := ` ORDER BY id DESC LIMIT ?`
+	if f.ByTime {
+		order = ` ORDER BY time DESC, id DESC LIMIT ?`
+	}
+	rows, err := s.db.QueryContext(ctx, q+order, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -830,7 +1430,7 @@ func (s *Store) ListEvents(ctx context.Context, deviceID, deploymentID string, l
 	for rows.Next() {
 		var e api.Event
 		var t int64
-		if err := rows.Scan(&e.ID, &t, &e.Type, &e.DeviceID, &e.DeploymentID, &e.Message); err != nil {
+		if err := rows.Scan(&e.ID, &t, &e.Type, &e.DeviceID, &e.DeploymentID, &e.Message, &e.Actor, &e.Hash); err != nil {
 			return nil, err
 		}
 		e.Time = fromTS(t)
@@ -839,8 +1439,369 @@ func (s *Store) ListEvents(ctx context.Context, deviceID, deploymentID string, l
 	return out, rows.Err()
 }
 
-// PruneEvents keeps the activity log bounded.
-func (s *Store) PruneEvents(ctx context.Context, before time.Time) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE time < ?`, ts(before))
+// EventTypes lists the event types recorded, for filter menus.
+func (s *Store) EventTypes(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT type FROM events ORDER BY type`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ---- apps ----
+
+const appCols = `package, name, signers, licensing, license_ttl_seconds, created_at, updated_at`
+
+func scanApp(sc scanner) (*api.App, error) {
+	var a api.App
+	var signers string
+	var licensing int
+	var created, updated int64
+	if err := sc.Scan(&a.Package, &a.Name, &signers, &licensing, &a.LicenseTTLSeconds, &created, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(signers), &a.Signers)
+	if a.Signers == nil {
+		a.Signers = []string{}
+	}
+	a.Licensing = licensing != 0
+	a.CreatedAt, a.UpdatedAt = fromTS(created), fromTS(updated)
+	return &a, nil
+}
+
+// UpsertApp creates or replaces an app registration.
+func (s *Store) UpsertApp(ctx context.Context, a *api.App) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO apps (`+appCols+`) VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(package) DO UPDATE SET name=excluded.name, signers=excluded.signers, licensing=excluded.licensing,
+		license_ttl_seconds=excluded.license_ttl_seconds, updated_at=excluded.updated_at`,
+		a.Package, a.Name, mustJSON(a.Signers), boolInt(a.Licensing), a.LicenseTTLSeconds, ts(a.CreatedAt), ts(a.UpdatedAt))
 	return err
+}
+
+// GetApp loads an app registration.
+func (s *Store) GetApp(ctx context.Context, pkg string) (*api.App, error) {
+	return scanApp(s.db.QueryRowContext(ctx, `SELECT `+appCols+` FROM apps WHERE package=?`, pkg))
+}
+
+// ListApps returns all registered apps.
+func (s *Store) ListApps(ctx context.Context) ([]*api.App, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+appCols+` FROM apps ORDER BY package`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*api.App
+	for rows.Next() {
+		a, err := scanApp(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// DeleteApp removes an app registration.
+func (s *Store) DeleteApp(ctx context.Context, pkg string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM apps WHERE package=?`, pkg)
+	if err != nil {
+		return err
+	}
+	return expectOne(res)
+}
+
+// ---- monitors ----
+
+const monitorCols = `id, name, selector, spec, enabled, created_at, updated_at`
+
+func scanMonitor(sc scanner) (*api.Monitor, error) {
+	var m api.Monitor
+	var sel, spec string
+	var enabled int
+	var created, updated int64
+	if err := sc.Scan(&m.ID, &m.Name, &sel, &spec, &enabled, &created, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(sel), &m.Selector)
+	_ = json.Unmarshal([]byte(spec), &m.Check)
+	m.Enabled = enabled != 0
+	m.CreatedAt, m.UpdatedAt = fromTS(created), fromTS(updated)
+	return &m, nil
+}
+
+// UpsertMonitor creates or replaces a monitor.
+func (s *Store) UpsertMonitor(ctx context.Context, m *api.Monitor) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO monitors (`+monitorCols+`) VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, selector=excluded.selector, spec=excluded.spec,
+		enabled=excluded.enabled, updated_at=excluded.updated_at`,
+		m.ID, m.Name, mustJSON(m.Selector), mustJSON(m.Check), boolInt(m.Enabled), ts(m.CreatedAt), ts(m.UpdatedAt))
+	if isUnique(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+// GetMonitor loads a monitor.
+func (s *Store) GetMonitor(ctx context.Context, id string) (*api.Monitor, error) {
+	return scanMonitor(s.db.QueryRowContext(ctx, `SELECT `+monitorCols+` FROM monitors WHERE id=?`, id))
+}
+
+// ListMonitors returns all monitors by name.
+func (s *Store) ListMonitors(ctx context.Context) ([]*api.Monitor, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+monitorCols+` FROM monitors ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*api.Monitor
+	for rows.Next() {
+		m, err := scanMonitor(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// DeleteMonitor removes a monitor.
+func (s *Store) DeleteMonitor(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM monitors WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	return expectOne(res)
+}
+
+// ---- notification channels, alert rules and alerts (stored as JSON documents) ----
+
+func (s *Store) putDoc(ctx context.Context, table, id string, created time.Time, v any) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO `+table+` (id, spec, created_at) VALUES (?,?,?)
+		ON CONFLICT(id) DO UPDATE SET spec=excluded.spec`, id, mustJSON(v), ts(created))
+	return err
+}
+
+func (s *Store) getDoc(ctx context.Context, table, id string, v any) error {
+	var spec string
+	err := s.db.QueryRowContext(ctx, `SELECT spec FROM `+table+` WHERE id=?`, id).Scan(&spec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(spec), v)
+}
+
+func listDocs[T any](ctx context.Context, s *Store, table string) ([]*T, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT spec FROM `+table+` ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*T
+	for rows.Next() {
+		var spec string
+		if err := rows.Scan(&spec); err != nil {
+			return nil, err
+		}
+		v := new(T)
+		if err := json.Unmarshal([]byte(spec), v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) deleteDoc(ctx context.Context, table, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	return expectOne(res)
+}
+
+// PutMaintenance creates or replaces a maintenance window.
+func (s *Store) PutMaintenance(ctx context.Context, m *api.Maintenance) error {
+	m.Active, m.State = false, "" // computed on read
+	return s.putDoc(ctx, "maintenance", m.ID, m.CreatedAt, m)
+}
+
+// GetMaintenance loads a maintenance window.
+func (s *Store) GetMaintenance(ctx context.Context, id string) (*api.Maintenance, error) {
+	var m api.Maintenance
+	return &m, s.getDoc(ctx, "maintenance", id, &m)
+}
+
+// ListMaintenance returns all maintenance windows, oldest first.
+func (s *Store) ListMaintenance(ctx context.Context) ([]*api.Maintenance, error) {
+	return listDocs[api.Maintenance](ctx, s, "maintenance")
+}
+
+// DeleteMaintenance removes a maintenance window.
+func (s *Store) DeleteMaintenance(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "maintenance", id)
+}
+
+// GetAlert loads one alert.
+func (s *Store) GetAlert(ctx context.Context, id string) (*api.Alert, error) {
+	var spec string
+	err := s.db.QueryRowContext(ctx, `SELECT spec FROM alerts WHERE id=?`, id).Scan(&spec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	var a api.Alert
+	return &a, json.Unmarshal([]byte(spec), &a)
+}
+
+// PutChannel creates or replaces a notification channel.
+func (s *Store) PutChannel(ctx context.Context, c *api.NotificationChannel) error {
+	return s.putDoc(ctx, "channels", c.ID, c.CreatedAt, c)
+}
+
+// GetChannel loads a notification channel.
+func (s *Store) GetChannel(ctx context.Context, id string) (*api.NotificationChannel, error) {
+	var c api.NotificationChannel
+	return &c, s.getDoc(ctx, "channels", id, &c)
+}
+
+// ListChannels returns all notification channels.
+func (s *Store) ListChannels(ctx context.Context) ([]*api.NotificationChannel, error) {
+	return listDocs[api.NotificationChannel](ctx, s, "channels")
+}
+
+// DeleteChannel removes a notification channel.
+func (s *Store) DeleteChannel(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "channels", id)
+}
+
+// PutAlertRule creates or replaces an alert rule.
+func (s *Store) PutAlertRule(ctx context.Context, r *api.AlertRule) error {
+	return s.putDoc(ctx, "alert_rules", r.ID, r.CreatedAt, r)
+}
+
+// GetAlertRule loads an alert rule.
+func (s *Store) GetAlertRule(ctx context.Context, id string) (*api.AlertRule, error) {
+	var r api.AlertRule
+	return &r, s.getDoc(ctx, "alert_rules", id, &r)
+}
+
+// ListAlertRules returns all alert rules.
+func (s *Store) ListAlertRules(ctx context.Context) ([]*api.AlertRule, error) {
+	return listDocs[api.AlertRule](ctx, s, "alert_rules")
+}
+
+// DeleteAlertRule removes an alert rule.
+func (s *Store) DeleteAlertRule(ctx context.Context, id string) error {
+	return s.deleteDoc(ctx, "alert_rules", id)
+}
+
+// PutAlert creates or updates an alert.
+func (s *Store) PutAlert(ctx context.Context, a *api.Alert) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO alerts (id, rule_id, key, status, spec, started_at) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET status=excluded.status, spec=excluded.spec`,
+		a.ID, a.RuleID, a.Key, a.Status, mustJSON(a), ts(a.StartedAt))
+	return err
+}
+
+// ListAlerts returns firing alerts, or the most recent alerts of any status.
+func (s *Store) ListAlerts(ctx context.Context, firingOnly bool, limit int) ([]*api.Alert, error) {
+	q := `SELECT spec FROM alerts`
+	var args []any
+	if firingOnly {
+		q += ` WHERE status=?`
+		args = append(args, api.AlertFiring)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY started_at DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*api.Alert
+	for rows.Next() {
+		var spec string
+		if err := rows.Scan(&spec); err != nil {
+			return nil, err
+		}
+		var a api.Alert
+		if err := json.Unmarshal([]byte(spec), &a); err != nil {
+			return nil, err
+		}
+		out = append(out, &a)
+	}
+	return out, rows.Err()
+}
+
+// PruneAlerts deletes resolved alerts older than before.
+func (s *Store) PruneAlerts(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM alerts WHERE status<>? AND started_at < ?`, api.AlertFiring, ts(before))
+	return err
+}
+
+// UpsertPeripheral creates or refreshes a peripheral reported by a gateway.
+// New peripherals take the gateway's channel and labels; afterwards those
+// are managed like any device's.
+func (s *Store) UpsertPeripheral(ctx context.Context, d *api.Device) (created bool, err error) {
+	infoJ, metricsJ, pkgsJ, seen, health := mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages), ts(d.LastSeenAt), mustJSON(nonNilChecks(d.Checks))
+	updated := false
+	err = s.writeDevice(d.ID, func() error {
+		res, err := s.db.ExecContext(ctx, `UPDATE devices SET info=?, metrics=?, packages=?, last_seen_at=?, parent_id=?, health=? WHERE id=?`,
+			infoJ, metricsJ, pkgsJ, seen, d.ParentID, health, d.ID)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		updated = n > 0
+		return nil
+	}, func(c *api.Device) {
+		if updated {
+			applyHeartbeat(c, infoJ, metricsJ, pkgsJ, c.AgentStatus, seen)
+			c.ParentID = d.ParentID
+			applyHealth(c, health)
+		}
+	})
+	if err != nil || updated {
+		return false, err
+	}
+	defer s.devs.invalidate()
+	_, err = s.db.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		d.ID, d.Name, d.Channel, mustJSON(d.Labels), mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages),
+		"", ts(d.EnrolledAt), ts(d.LastSeenAt), "", 0, mustJSON(nonNilChecks(d.Checks)), d.ParentID, api.LifecycleActive, "", "",
+		// Peripherals have no credentials; this placeholder can never match a key hash.
+		"peripheral:"+d.ID, "")
+	return err == nil, err
+}
+
+func nonNilChecks(c []api.CheckResult) []api.CheckResult {
+	if c == nil {
+		return []api.CheckResult{}
+	}
+	return c
+}
+
+// ReleaseOfferedToGateway reports whether a release was offered to the
+// gateway itself or to one of its peripherals.
+func (s *Store) ReleaseOfferedToGateway(ctx context.Context, releaseID, gatewayID string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM device_updates u JOIN devices d ON d.id = u.device_id
+		WHERE u.release_id=? AND (d.id=? OR d.parent_id=?)`, releaseID, gatewayID, gatewayID).Scan(&n)
+	return n > 0, err
 }

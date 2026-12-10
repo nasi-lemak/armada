@@ -1,5 +1,8 @@
 services:
   armada:
+    # Builds from this checkout. To run a published release instead, replace
+    # this line with the image, e.g.:
+    #   image: ghcr.io/nasi-lemak/armada-server:1.4
     build: ..
     ports:
       - "8080:8080"

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -31,10 +33,27 @@ func (s *Server) internalError(w http.ResponseWriter, err error) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	return readJSONLimit(w, r, v, maxJSONBody)
+}
+
+func readJSONLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	var body io.Reader = http.MaxBytesReader(w, r.Body, limit)
+	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		// Agents compress their check-ins (see agentGzipHeader). The limit
+		// applies to the compressed and the uncompressed size, so a small
+		// body can't expand into a huge one.
+		gz, err := gzip.NewReader(body)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid gzip body")
+			return false
+		}
+		defer gz.Close()
+		body = &capReader{r: gz, left: limit}
+	}
+	dec := json.NewDecoder(body)
 	if err := dec.Decode(v); err != nil {
 		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
+		if errors.As(err, &mbe) || errors.Is(err, errBodyTooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		} else {
 			writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -42,6 +61,18 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// truncateHead keeps the last n bytes of s (for logs and command output).
+func truncateHead(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return "…" + s
 }
 
 func truncate(s string, n int) string {
@@ -90,11 +121,12 @@ func (r *statusRecorder) WriteHeader(code int) {
 
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-func logRequests(log *slog.Logger, next http.Handler) http.Handler {
+func logRequests(log *slog.Logger, m *metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
+		next.ServeHTTP(rec, r) // the mux sets r.Pattern
+		m.observeHTTP(r, rec.status, time.Since(start))
 		// Heartbeats are high-volume; only log them when they fail.
 		if r.URL.Path == "/api/v1/agent/heartbeat" && rec.status < 400 {
 			return
@@ -123,4 +155,44 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+// agentGzipHeader tells agents this server accepts gzip-compressed request
+// bodies; agents compress only after seeing it, so older servers keep
+// getting plain JSON.
+const agentGzipHeader = "X-Armada-Accept-Encoding"
+
+// offerGzip tells an agent that sent a plain body that it may compress.
+// Agents that already compress, and requests without a body, don't need
+// telling: on a metered link every response byte counts.
+func offerGzip(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 && r.Body != nil && r.Body != http.NoBody && !strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		w.Header().Set(agentGzipHeader, "gzip")
+	}
+}
+
+var errBodyTooLarge = errors.New("request body too large")
+
+// capReader fails once more than left bytes have been read.
+type capReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		// Anything more is over the limit.
+		var one [1]byte
+		n, err := c.r.Read(one[:])
+		if n > 0 {
+			return 0, errBodyTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
 }

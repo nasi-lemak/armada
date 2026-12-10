@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,22 +26,58 @@ import (
 // ---- summary ----
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	devs, err := s.store.ListDevices(ctx)
+	sum, err := s.fleetSummary(r.Context(), principalFrom(r.Context()))
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	sum := api.FleetSummary{PackageVersions: map[string]map[string]int{}, Channels: map[string]int{}}
+	writeJSON(w, http.StatusOK, sum)
+}
+
+// fleetSummary is the overview's headline numbers for what p sees.
+func (s *Server) fleetSummary(ctx context.Context, p *principal) (*api.FleetSummary, error) {
+	devs, err := s.store.ListAllDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sum := &api.FleetSummary{PackageVersions: map[string]map[string]int{}, Channels: map[string]int{}}
+	if !p.scoped() {
+		sum.ServerCert = s.serverCertStatus(ctx)
+	}
+	if p.fleetRole() == api.RoleAdmin {
+		sum.Backup = s.backupStatus(ctx)
+	}
 	for _, d := range devs {
-		s.decorate(d)
-		sum.Devices++
-		if d.Status == api.DeviceOnline {
-			sum.Online++
-		} else {
-			sum.Offline++
+		if !p.inView(d) {
+			continue
 		}
+		s.decorate(d)
+		switch d.Lifecycle {
+		case api.LifecycleRetired:
+			sum.Retired++
+			continue
+		case api.LifecycleSpare:
+			sum.Spare++
+		case api.LifecycleRepair:
+			sum.InRepair++
+		default:
+			if d.Status == api.DeviceOnline {
+				sum.Online++
+			} else {
+				sum.Offline++
+			}
+		}
+		sum.Devices++
 		sum.Channels[d.Channel]++
+		if d.ParentID != "" {
+			sum.Peripherals++
+		}
+		switch d.Health {
+		case api.HealthWarning:
+			sum.HealthWarning++
+		case api.HealthCritical:
+			sum.HealthCritical++
+		}
 		for p, v := range d.Packages {
 			if sum.PackageVersions[p] == nil {
 				sum.PackageVersions[p] = map[string]int{}
@@ -50,17 +87,23 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	deps, err := s.store.ListDeployments(ctx, api.DeploymentRunning, api.DeploymentPaused)
 	if err != nil {
-		s.internalError(w, err)
-		return
+		return nil, err
 	}
 	sum.ActiveDeployments = len(deps)
 	rels, err := s.store.ListReleases(ctx, "")
 	if err != nil {
-		s.internalError(w, err)
-		return
+		return nil, err
 	}
 	sum.Releases = len(rels)
-	writeJSON(w, http.StatusOK, sum)
+	firing, err := s.store.ListAlerts(ctx, true, 10000)
+	if err != nil {
+		return nil, err
+	}
+	sum.FiringAlerts = len(s.visibleAlerts(ctx, p, firing))
+	if p.scoped() {
+		sum.ActiveDeployments, sum.Releases = 0, 0 // fleet-wide; not shown to client accounts
+	}
+	return sum, nil
 }
 
 func (s *Server) handleSigningKey(w http.ResponseWriter, r *http.Request) {
@@ -70,21 +113,37 @@ func (s *Server) handleSigningKey(w http.ResponseWriter, r *http.Request) {
 // ---- devices ----
 
 func (s *Server) decorate(d *api.Device) {
-	if s.now().Sub(d.LastSeenAt) > s.cfg.OfflineAfter {
+	limit := s.cfg.OfflineAfter
+	if d.ParentID != "" {
+		// Gateways scan for peripherals every few minutes, not every heartbeat.
+		limit = max(limit, s.cfg.PeripheralOfflineAfter)
+	}
+	if s.now().Sub(d.LastSeenAt) > limit {
 		d.Status = api.DeviceOffline
 	} else {
 		d.Status = api.DeviceOnline
 	}
+	d.Connected = s.push.connected(d.ID)
 }
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
-	devs, err := s.store.ListDevices(r.Context())
+	q := r.URL.Query()
+	// lifecycle: empty = every device but retired ones; "all"; or one state.
+	life := q.Get("lifecycle")
+	if life != "" && life != "all" && !api.ValidLifecycle(life) {
+		writeError(w, http.StatusBadRequest, "lifecycle must be active, spare, repair, retired or all")
+		return
+	}
+	list := s.store.ListDevices
+	if life == "all" || life == api.LifecycleRetired {
+		list = s.store.ListAllDevices
+	}
+	devs, err := list(r.Context())
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	q := r.URL.Query()
-	sel := api.Selector{Channel: q.Get("channel"), Labels: map[string]string{}}
+	sel := api.Selector{Channel: q.Get("channel"), Labels: map[string]string{}, Group: q.Get("group")}
 	for _, l := range q["label"] {
 		k, v, ok := strings.Cut(l, "=")
 		if !ok {
@@ -92,23 +151,31 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		sel.Labels[k] = v
 	}
-	status := q.Get("status")
+	status, health := q.Get("status"), q.Get("health")
 	out := []*api.Device{}
 	for _, d := range devs {
 		s.decorate(d)
-		if !rollout.Matches(sel, d) || (status != "" && d.Status != status) {
+		if !principalFrom(r.Context()).inView(d) || !rollout.Matches(sel, d) || (status != "" && d.Status != status) || (health != "" && d.Health != health) ||
+			(life != "" && life != "all" && d.Lifecycle != life) {
 			continue
 		}
 		out = append(out, d)
 	}
+	s.annotateDevices(r.Context(), out...)
 	writeJSON(w, http.StatusOK, out)
 }
 
 type deviceDetail struct {
-	Device  *api.Device         `json:"device"`
-	Updates []*api.DeviceUpdate `json:"updates"`
-	Actions []*api.Action       `json:"actions"`
-	Events  []*api.Event        `json:"events"`
+	Device      *api.Device         `json:"device"`
+	Peripherals []*api.Device       `json:"peripherals"`
+	Updates     []*api.DeviceUpdate `json:"updates"`
+	Actions     []*api.Action       `json:"actions"`
+	Events      []*api.Event        `json:"events"`
+	Config      []DeviceConfigView  `json:"config"`
+	// Certificates are the device's managed certificates (its managed_certs).
+	Certificates []*api.DeviceCert `json:"certificates"`
+	// KeyRotation is the state of the device's key rotation, if any.
+	KeyRotation *api.KeyRotation `json:"key_rotation,omitempty"`
 }
 
 func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +185,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.decorate(d)
+	s.annotateDevices(ctx, d)
 	det := deviceDetail{Device: d}
 	var err error
 	if det.Updates, err = s.store.ListDeviceUpdates(ctx, "", d.ID); err != nil {
@@ -132,12 +200,49 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	det.Updates, det.Actions, det.Events = nonNil(det.Updates), nonNil(det.Actions), nonNil(det.Events)
+	if det.KeyRotation, err = s.store.KeyRotation(ctx, d.ID); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	periph, err := s.store.ListPeripherals(ctx, d.ID)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	for _, p := range periph {
+		if principalFrom(ctx).sees(p) {
+			s.decorate(p)
+			det.Peripherals = append(det.Peripherals, p)
+		}
+	}
+	if !principalFrom(ctx).scoped() { // profiles are fleet-wide
+		profiles, err := s.store.ListConfigProfiles(ctx)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		if det.Config, err = s.deviceConfigView(ctx, d, profiles); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
+	if det.Certificates, err = s.store.ListDeviceCerts(ctx, d.ID); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	for _, c := range det.Certificates {
+		c.DeviceName, c.DaysLeft = d.Name, daysLeft(c.Installed, s.now())
+	}
+	det.Updates, det.Actions, det.Events, det.Peripherals, det.Config = nonNil(det.Updates), nonNil(det.Actions), nonNil(det.Events), nonNil(det.Peripherals), nonNil(det.Config)
+	det.Certificates = nonNil(det.Certificates)
 	writeJSON(w, http.StatusOK, det)
 }
 
 func (s *Server) loadDevice(w http.ResponseWriter, r *http.Request) (*api.Device, bool) {
 	d, err := s.store.GetDevice(r.Context(), r.PathValue("id"))
+	if err == nil && !principalFrom(r.Context()).sees(d) {
+		err = store.ErrNotFound // out of scope looks the same as missing
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "device not found")
 		return nil, false
@@ -154,6 +259,20 @@ type patchDeviceRequest struct {
 	Labels       map[string]string `json:"labels"`        // replaces all labels when non-nil
 	SetLabels    map[string]string `json:"set_labels"`    // merged into labels
 	RemoveLabels []string          `json:"remove_labels"` // deleted from labels
+	// LicenseRevoked revokes (true) or reinstates (false) the device's app licenses.
+	LicenseRevoked *bool `json:"license_revoked"`
+	// Inventory replaces what's recorded about the device (asset tag, location, contact, notes).
+	Inventory *api.Inventory `json:"inventory"`
+}
+
+// cleanInventory trims inventory fields and checks their lengths.
+func cleanInventory(inv *api.Inventory) error {
+	inv.AssetTag, inv.Location, inv.Contact, inv.Notes = strings.TrimSpace(inv.AssetTag), strings.TrimSpace(inv.Location),
+		strings.TrimSpace(inv.Contact), strings.TrimSpace(inv.Notes)
+	if len(inv.AssetTag) > 64 || len(inv.Location) > 200 || len(inv.Contact) > 200 || len(inv.Notes) > 4000 {
+		return errors.New("asset tag is limited to 64 characters, location and contact to 200, notes to 4000")
+	}
+	return nil
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$`)
@@ -175,39 +294,92 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !needDeviceRole(w, r, d, api.RoleOperator) {
+		return
+	}
 	var req patchDeviceRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Name != nil {
-		d.Name = truncate(strings.TrimSpace(*req.Name), 128)
+	// Licensing is the vendor's anti-redistribution control: only fleet-wide
+	// operators can lift a revocation (or impose one).
+	if req.LicenseRevoked != nil && *req.LicenseRevoked != d.LicenseRevoked && api.RoleRank(principalFrom(r.Context()).fleetRole()) < api.RoleRank(api.RoleOperator) {
+		writeError(w, http.StatusForbidden, "only fleet-wide accounts can change app licensing")
+		return
 	}
-	if req.Channel != nil {
-		if !channelRe.MatchString(*req.Channel) {
-			writeError(w, http.StatusBadRequest, "invalid channel")
+	if code, err := applyPatch(principalFrom(r.Context()), d, req); err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	if req.Inventory != nil {
+		inv := *req.Inventory
+		if err := cleanInventory(&inv); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		d.Channel = *req.Channel
-	}
-	if req.Labels != nil {
-		d.Labels = req.Labels
-	}
-	for k, v := range req.SetLabels {
-		d.Labels[k] = v
-	}
-	for _, k := range req.RemoveLabels {
-		delete(d.Labels, k)
-	}
-	if err := validLabels(d.Labels); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		if err := s.store.SetDeviceInventory(r.Context(), d.ID, &inv); err != nil {
+			s.internalError(w, err)
+			return
+		}
+		d.Inventory = &inv
+		if inv.Empty() {
+			d.Inventory = nil
+		}
 	}
 	if err := s.store.UpdateDeviceMeta(r.Context(), d.ID, d.Name, d.Channel, d.Labels); err != nil {
 		s.internalError(w, err)
 		return
 	}
+	if req.LicenseRevoked != nil && *req.LicenseRevoked != d.LicenseRevoked {
+		if err := s.store.SetLicenseRevoked(r.Context(), d.ID, *req.LicenseRevoked); err != nil {
+			s.internalError(w, err)
+			return
+		}
+		d.LicenseRevoked = *req.LicenseRevoked
+		verb := "reinstated"
+		if d.LicenseRevoked {
+			verb = "revoked; apps stop working when their current license expires"
+		}
+		s.event(r.Context(), "device.license", d.ID, "", fmt.Sprintf("%s: licenses %s", d.Name, verb))
+	}
 	s.decorate(d)
 	writeJSON(w, http.StatusOK, d)
+}
+
+// applyPatch changes a device's name, channel and labels in memory and
+// checks the caller may make the change: in particular, that it doesn't
+// move the device out of the devices they manage.
+func applyPatch(p *principal, d *api.Device, req patchDeviceRequest) (int, error) {
+	if req.Name != nil {
+		d.Name = truncate(strings.TrimSpace(*req.Name), 128)
+	}
+	if req.Channel != nil {
+		if !channelRe.MatchString(*req.Channel) {
+			return http.StatusBadRequest, errors.New("invalid channel")
+		}
+		d.Channel = *req.Channel
+	}
+	labels := map[string]string{}
+	if req.Labels == nil {
+		req.Labels = d.Labels
+	}
+	for k, v := range req.Labels {
+		labels[k] = v
+	}
+	for k, v := range req.SetLabels {
+		labels[k] = v
+	}
+	for _, k := range req.RemoveLabels {
+		delete(labels, k)
+	}
+	if err := validLabels(labels); err != nil {
+		return http.StatusBadRequest, err
+	}
+	d.Labels = labels
+	if api.RoleRank(p.roleFor(d)) < api.RoleRank(api.RoleOperator) {
+		return http.StatusForbidden, errors.New("this change would move the device out of the devices you can manage")
+	}
+	return 0, nil
 }
 
 func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
@@ -226,7 +398,11 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 // ---- actions ----
 
 func (s *Server) handleListActions(w http.ResponseWriter, r *http.Request) {
-	acts, err := s.store.ListActions(r.Context(), r.PathValue("id"), 100)
+	d, ok := s.loadDevice(w, r)
+	if !ok {
+		return
+	}
+	acts, err := s.store.ListActions(r.Context(), d.ID, 100)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -239,40 +415,173 @@ func (s *Server) handleListActions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.loadDevice(w, r)
-	if !ok {
+	if !ok || !needDeviceRole(w, r, d, api.RoleSupport) || !notRetired(w, d) {
 		return
 	}
 	var req api.CreateActionRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
-	switch req.Type {
-	case api.ActionReboot, api.ActionRestartAgent:
-		req.Args = nil
-	case api.ActionExec:
-		if len(req.Args) == 0 {
-			writeError(w, http.StatusBadRequest, "exec requires args (the command and its arguments)")
-			return
-		}
-	default:
-		writeError(w, http.StatusBadRequest, "unknown action type; use reboot, restart-agent or exec")
+	if api.RoleRank(principalFrom(r.Context()).roleFor(d)) < api.RoleRank(api.RoleOperator) && !supportActions[req.Type] {
+		writeError(w, http.StatusForbidden, "the support role can check in, reboot, restart the agent, run a network check, read logs and take screenshots; "+req.Type+" needs operator")
 		return
 	}
-	now := s.now()
-	a := &api.Action{ID: newID("act"), DeviceID: d.ID, Type: req.Type, Args: req.Args, Status: api.ActionQueued, CreatedAt: now, UpdatedAt: now}
-	if err := s.store.CreateAction(r.Context(), a); err != nil {
+	if code, err := s.checkAction(principalFrom(r.Context()), d, &req); err != nil {
+		writeError(w, code, err.Error())
+		return
+	}
+	a, err := s.queueAction(r.Context(), d, req, "")
+	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	s.event(r.Context(), "action.queued", d.ID, "", fmt.Sprintf("%s queued for %s", describeAction(a), d.Name))
+	s.push.wake(d.ID) // a connected agent runs it within a second or two
 	writeJSON(w, http.StatusCreated, a)
 }
 
+// supportActions are what the support role may send: safe and reversible.
+var supportActions = map[string]bool{
+	api.ActionReboot: true, api.ActionRestartAgent: true, api.ActionNetCheck: true,
+	api.ActionLogs: true, api.ActionScreenshot: true,
+}
+
+// checkAction validates an action for a device (normalizing its args) and
+// checks the caller may send it. The caller has already checked the
+// operator role on the device.
+func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionRequest) (int, error) {
+	bad := func(msg string) (int, error) { return http.StatusBadRequest, errors.New(msg) }
+	switch req.Type {
+	case api.ActionReboot, api.ActionRestartAgent, api.ActionNetCheck:
+		req.Args = nil
+	case api.ActionScreenshot:
+		if !s.cfg.Screenshots {
+			return http.StatusForbidden, errors.New("screenshots are turned off on this server (start it with -screenshots)")
+		}
+		if strings.EqualFold(d.Info.OS, "android") {
+			return bad("Android only allows screen capture after someone accepts a prompt on the device, so remote screenshots aren't available there")
+		}
+		req.Args = nil
+	case api.ActionExec:
+		if len(req.Args) == 0 {
+			return bad("exec requires args (the command and its arguments)")
+		}
+	case api.ActionLogs:
+		if err := validLogArgs(req.Args); err != nil {
+			return bad(err.Error())
+		}
+	case api.ActionLock, api.ActionWipe:
+		if !strings.EqualFold(d.Info.OS, "android") {
+			return bad(req.Type + " is only available on Android devices")
+		}
+		if req.Type == api.ActionLock {
+			req.Args = nil
+		} else if len(req.Args) != 1 || req.Args[0] != "confirm="+d.ID {
+			return bad("wipe erases the device: confirm with args [\"confirm=" + d.ID + "\"]")
+		}
+	default:
+		return bad("unknown action type; use reboot, restart-agent, netcheck, screenshot, exec, logs, lock or wipe")
+	}
+	if d.ParentID != "" {
+		return bad("peripherals run no agent; send actions to their gateway")
+	}
+	if d.Lifecycle == api.LifecycleRetired {
+		return http.StatusConflict, errors.New("this device is retired")
+	}
+	// Running commands as root and factory-resetting devices you supplied
+	// are vendor powers: per-client operators can reboot, restart, lock
+	// and read logs, but not these.
+	if (req.Type == api.ActionExec || req.Type == api.ActionWipe) && api.RoleRank(p.fleetRole()) < api.RoleRank(api.RoleOperator) {
+		return http.StatusForbidden, errors.New(req.Type + " needs the operator role on the whole fleet")
+	}
+	return 0, nil
+}
+
+// queueAction stores a checked action for a device and logs it. The caller wakes the device.
+func (s *Server) queueAction(ctx context.Context, d *api.Device, req api.CreateActionRequest, batch string) (*api.Action, error) {
+	now := s.now()
+	a := &api.Action{ID: newID("act"), DeviceID: d.ID, Type: req.Type, Args: req.Args, Status: api.ActionQueued, CreatedAt: now, UpdatedAt: now, BatchID: batch}
+	if err := s.store.CreateAction(ctx, a); err != nil {
+		return nil, err
+	}
+	s.event(ctx, "action.queued", d.ID, "", fmt.Sprintf("%s queued for %s", describeAction(a), d.Name))
+	return a, nil
+}
+
 func describeAction(a *api.Action) string {
-	if a.Type == api.ActionExec {
+	switch a.Type {
+	case api.ActionExec:
 		return "exec `" + truncate(strings.Join(a.Args, " "), 80) + "`"
+	case api.ActionLogs:
+		return "logs (" + truncate(strings.Join(a.Args, " "), 80) + ")"
+	case api.ActionWipe:
+		return "factory reset (wipe)"
+	case api.ActionNetCheck:
+		return "network check"
+	case api.ActionScreenshot:
+		return "screenshot"
+	case api.ActionCertCSR, api.ActionCertInstall:
+		var ref struct {
+			Target string `json:"target"`
+		}
+		if len(a.Args) == 1 {
+			json.Unmarshal([]byte(a.Args[0]), &ref)
+		}
+		if a.Type == api.ActionCertCSR {
+			return "new key and CSR for " + ref.Target
+		}
+		return "install " + ref.Target + " certificate"
 	}
 	return a.Type
+}
+
+var (
+	logUnitRe = regexp.MustCompile(`^[A-Za-z0-9@._:\\-]{1,128}$`)
+	logNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+// validLogArgs checks a logs action: a source, then key=value options.
+func validLogArgs(args []string) error {
+	if len(args) == 0 || (args[0] != "journal" && args[0] != "file") {
+		return errors.New(`logs needs a source: "journal" (systemd journal) or "file" (a log file named in the agent's log_files)`)
+	}
+	seen := map[string]string{}
+	for _, a := range args[1:] {
+		k, v, ok := strings.Cut(a, "=")
+		if !ok {
+			return fmt.Errorf("logs option %q must be key=value", a)
+		}
+		seen[k] = v
+		switch k {
+		case "unit":
+			if !logUnitRe.MatchString(v) {
+				return errors.New("invalid unit name")
+			}
+		case "name":
+			if !logNameRe.MatchString(v) {
+				return errors.New("invalid log file name")
+			}
+		case "lines":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 5000 {
+				return errors.New("lines must be 1-5000")
+			}
+		case "since":
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 || d > 31*24*time.Hour {
+				return errors.New("since must be a duration such as 30m, 6h or 72h (up to 31 days)")
+			}
+		case "grep":
+			if len(v) > 200 {
+				return errors.New("grep pattern too long")
+			}
+		default:
+			return fmt.Errorf("unknown logs option %q (use unit, name, lines, since, grep)", k)
+		}
+	}
+	if args[0] == "file" && seen["name"] == "" {
+		return errors.New("file logs need name=<log file name from the agent's log_files>")
+	}
+	return nil
 }
 
 // ---- enrollment tokens ----
@@ -306,6 +615,67 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	if req.Labels == nil {
 		req.Labels = map[string]string{}
 	}
+	switch req.Lifecycle {
+	case "", api.LifecycleActive:
+		req.Lifecycle = api.LifecycleActive
+	case api.LifecycleSpare:
+		// Spares are the vendor's stock: only fleet-wide operators can put
+		// them into service, so only they enroll them.
+		if api.RoleRank(principalFrom(r.Context()).fleetRole()) < api.RoleRank(api.RoleOperator) {
+			writeError(w, http.StatusForbidden, "spare tokens need the operator role on the whole fleet")
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "lifecycle must be active or spare")
+		return
+	}
+	// Without a fleet-wide operator grant, people can only enroll devices
+	// where they are operators. With several such grants (e.g. two
+	// customers), the labels must pick one.
+	var clientScope api.Selector // set when a client account makes the token
+	if p := principalFrom(r.Context()); api.RoleRank(p.fleetRole()) < api.RoleRank(api.RoleOperator) {
+		var cands []api.Selector
+		for _, g := range p.grants {
+			if !scopeEmpty(g.Scope) && api.RoleRank(g.Role) >= api.RoleRank(api.RoleOperator) {
+				cands = append(cands, g.Scope)
+			}
+		}
+		if len(cands) == 0 {
+			writeError(w, http.StatusForbidden, "enrolling devices needs the operator role on some devices")
+			return
+		}
+		sc := cands[0]
+		if len(cands) > 1 {
+			found := false
+			for _, cand := range cands {
+				ok := true
+				for k, v := range cand.Labels {
+					ok = ok && req.Labels[k] == v
+				}
+				if ok && len(cand.Labels) > 0 {
+					sc, found = cand, true
+					break
+				}
+			}
+			if !found {
+				var opts []string
+				for _, cand := range cands {
+					opts = append(opts, selText(cand))
+				}
+				writeError(w, http.StatusBadRequest, "say which devices this token is for: add the labels of one of "+strings.Join(opts, "; "))
+				return
+			}
+		}
+		for k, v := range sc.Labels {
+			if v != "*" {
+				req.Labels[k] = v
+			}
+		}
+		if sc.Channel != "" {
+			req.Channel = sc.Channel
+		}
+		clientScope = sc
+	}
 	if err := validLabels(req.Labels); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -322,7 +692,9 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		Labels:      req.Labels,
 		MaxUses:     req.MaxUses,
 		CreatedAt:   now,
+		Lifecycle:   req.Lifecycle,
 		Token:       newSecret("et"),
+		ClientScope: clientScope,
 	}
 	if req.TTLSeconds > 0 {
 		exp := now.Add(time.Duration(req.TTLSeconds) * time.Second)
@@ -349,7 +721,7 @@ func (s *Server) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 // ---- releases ----
 
 var (
-	packageRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	packageRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	versionRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 	platRe    = regexp.MustCompile(`^[a-z0-9_]{0,32}$`)
 )
@@ -471,6 +843,15 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 			rel.Notes = truncate(v, 8192)
 		case "auto_deploy":
 			autoDeploy, _ = strconv.ParseBool(v)
+		case "version_code":
+			if v != "" {
+				n, err := strconv.ParseInt(v, 10, 64)
+				if err != nil || n <= 0 {
+					writeError(w, http.StatusBadRequest, "version_code must be a positive integer")
+					return
+				}
+				rel.VersionCode = n
+			}
 		}
 	}
 	switch {
@@ -478,7 +859,7 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing file part")
 		return
 	case !packageRe.MatchString(rel.Package):
-		writeError(w, http.StatusBadRequest, "invalid or missing package name (lowercase letters, digits, . _ -)")
+		writeError(w, http.StatusBadRequest, "invalid or missing package name (letters, digits, . _ -)")
 		return
 	case !versionRe.MatchString(rel.Version):
 		writeError(w, http.StatusBadRequest, "invalid or missing version")
@@ -506,6 +887,15 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.event(ctx, "release.created", "", "", fmt.Sprintf("release %s %s uploaded to %s (%s)", rel.Package, rel.Version, rel.Channel, humanBytes(rel.Size)))
+	if rel.Size >= 1<<20 { // precompute the delta-update index off the request path
+		s.bg.Add(1)
+		go func(rel api.Release) {
+			defer s.bg.Done()
+			if _, err := s.chunkIndex(&rel); err != nil {
+				s.log.Warn("chunk index", "release", rel.ID, "err", err)
+			}
+		}(*rel)
+	}
 	res := uploadResult{Release: rel}
 	if autoDeploy {
 		d, err := s.createDeployment(ctx, api.CreateDeploymentRequest{
@@ -537,6 +927,7 @@ func (s *Server) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	os.Remove(s.artifactPath(id))
+	os.Remove(s.chunkPath(id))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -552,8 +943,29 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	if p := principalFrom(r.Context()); p.viewing() {
+		// The picker: rollouts that target at least one device in view.
+		devs, err := s.store.ListDevices(r.Context())
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		kept := deps[:0]
+		for _, d := range deps {
+			for _, dev := range devs {
+				if p.inView(dev) && rollout.Matches(d.Selector, dev) {
+					kept = append(kept, d)
+					break
+				}
+			}
+		}
+		deps = kept
+	}
 	if deps == nil {
 		deps = []*api.Deployment{}
+	}
+	for _, d := range deps {
+		s.markApproval(d)
 	}
 	writeJSON(w, http.StatusOK, deps)
 }
@@ -561,6 +973,9 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateDeploymentRequest
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if !s.groupExists(w, r, req.Selector) {
 		return
 	}
 	d, err := s.createDeployment(r.Context(), req)
@@ -580,29 +995,61 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 
 type validationError struct{ error }
 
-func (s *Server) createDeployment(ctx context.Context, req api.CreateDeploymentRequest) (*api.Deployment, error) {
-	rel, err := s.store.GetRelease(ctx, req.ReleaseID)
-	if err != nil {
-		return nil, err
-	}
+// deploymentPlan checks a deployment request and returns its release and
+// strategy (the server default when the request has none).
+func (s *Server) deploymentPlan(ctx context.Context, req api.CreateDeploymentRequest) (*api.Release, api.Strategy, error) {
 	strat := s.cfg.DefaultStrategy
 	strat.Stages = append([]int(nil), strat.Stages...)
+	rel, err := s.store.GetRelease(ctx, req.ReleaseID)
+	if err != nil {
+		return nil, strat, err
+	}
 	if req.Strategy != nil {
 		strat = *req.Strategy
 	}
 	if err := rollout.ValidateStrategy(&strat); err != nil {
-		return nil, validationError{err}
+		return nil, strat, validationError{err}
 	}
 	if err := validLabels(req.Selector.Labels); err != nil {
-		return nil, validationError{err}
+		return nil, strat, validationError{err}
 	}
 	if req.Selector.Channel != "" && !channelRe.MatchString(req.Selector.Channel) {
-		return nil, validationError{errors.New("invalid channel")}
+		return nil, strat, validationError{errors.New("invalid channel")}
+	}
+	return rel, strat, nil
+}
+
+func (s *Server) createDeployment(ctx context.Context, req api.CreateDeploymentRequest) (*api.Deployment, error) {
+	rel, strat, err := s.deploymentPlan(ctx, req)
+	if err != nil {
+		return nil, err
 	}
 	now := s.now()
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = fmt.Sprintf("%s %s", rel.Package, rel.Version)
+	}
+	status := api.DeploymentRunning
+	createdBy := ""
+	if p := principalFrom(ctx); p != nil {
+		createdBy = p.name
+	}
+	if s.cfg.RolloutApproval != "" && strat.Stages[0] > s.cfg.UnapprovedMaxPercent {
+		// The canary would already be too big: wait for approval before
+		// offering anything.
+		status = api.DeploymentAwaitingApproval
+	}
+	if strat.StartAt != nil {
+		if strat.StartAt.After(now.AddDate(1, 0, 0)) {
+			return nil, validationError{errors.New("start_at is more than a year away")}
+		}
+		if strat.StartAt.After(now) {
+			if status != api.DeploymentAwaitingApproval {
+				status = api.DeploymentScheduled
+			}
+		} else {
+			strat.StartAt = nil
+		}
 	}
 	d := &api.Deployment{
 		ID:             newID("dep"),
@@ -612,7 +1059,8 @@ func (s *Server) createDeployment(ctx context.Context, req api.CreateDeploymentR
 		Version:        rel.Version,
 		Selector:       req.Selector,
 		Strategy:       strat,
-		Status:         api.DeploymentRunning,
+		Status:         status,
+		CreatedBy:      createdBy,
 		StageStartedAt: now,
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -620,8 +1068,54 @@ func (s *Server) createDeployment(ctx context.Context, req api.CreateDeploymentR
 	if err := s.store.CreateDeployment(ctx, d); err != nil {
 		return nil, err
 	}
-	s.event(ctx, "deployment.created", "", d.ID, fmt.Sprintf("deployment %q started: %s %s, stages %v", d.Name, d.Package, d.Version, strat.Stages))
+	s.markApproval(d)
+	if status == api.DeploymentAwaitingApproval {
+		s.event(ctx, "deployment.created", "", d.ID, fmt.Sprintf("deployment %q created by %s: %s %s, waiting for approval by someone else (first stage %d%% is above the %d%% allowed before approval)",
+			d.Name, createdBy, d.Package, d.Version, strat.Stages[0], s.cfg.UnapprovedMaxPercent))
+	} else if status == api.DeploymentScheduled {
+		s.event(ctx, "deployment.scheduled", "", d.ID, fmt.Sprintf("deployment %q scheduled for %s: %s %s, stages %v%s",
+			d.Name, strat.StartAt.UTC().Format("2006-01-02 15:04 UTC"), d.Package, d.Version, strat.Stages, describeWindows(strat)))
+	} else {
+		s.event(ctx, "deployment.created", "", d.ID, fmt.Sprintf("deployment %q started: %s %s, stages %v%s", d.Name, d.Package, d.Version, strat.Stages, describeWindows(strat)))
+	}
 	return d, nil
+}
+
+func describeWindows(st api.Strategy) string {
+	if st.Windows == "" && len(st.Days) == 0 {
+		return ""
+	}
+	w := st.Windows
+	if w == "" {
+		w = "all day"
+	}
+	if len(st.Days) > 0 {
+		w += " on " + strings.Join(st.Days, ",")
+	}
+	tz := st.TimeZone
+	if tz == "" {
+		tz = "UTC"
+	}
+	return ", only " + w + " " + tz
+}
+
+// startScheduled starts deployments whose start time has come.
+func (s *Server) startScheduled(ctx context.Context, now time.Time) error {
+	deps, err := s.store.ListDeployments(ctx, api.DeploymentScheduled)
+	if err != nil {
+		return err
+	}
+	for _, d := range deps {
+		if d.Strategy.StartAt != nil && d.Strategy.StartAt.After(now) {
+			continue
+		}
+		d.Status, d.StatusReason, d.StageStartedAt, d.UpdatedAt = api.DeploymentRunning, "", now, now
+		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+			return err
+		}
+		s.event(ctx, "deployment.started", "", d.ID, fmt.Sprintf("scheduled deployment %q started: %s %s", d.Name, d.Package, d.Version))
+	}
+	return nil
 }
 
 type deploymentDetail struct {
@@ -643,6 +1137,7 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	s.markApproval(d)
 	det := deploymentDetail{Deployment: d}
 	if det.Release, err = s.store.GetRelease(ctx, d.ReleaseID); err != nil {
 		s.internalError(w, err)
@@ -659,7 +1154,7 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, dev := range devs {
-		if rollout.Matches(d.Selector, dev) && rollout.PlatformMatches(det.Release, dev) {
+		if rollout.Matches(d.Selector, dev) && rollout.PlatformMatches(det.Release, dev) && dev.GetsUpdates() {
 			det.Targeted++
 			if rollout.InStage(d, dev.ID) {
 				det.Eligible++
@@ -690,7 +1185,39 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "deployment is already "+d.Status)
 		return
 	}
+	if d.Status == api.DeploymentScheduled && op != "abort" && op != "resume" && op != "approve" {
+		writeError(w, http.StatusConflict, "deployment is scheduled; resume starts it now, abort cancels it")
+		return
+	}
+	if d.Status == api.DeploymentAwaitingApproval && op != "abort" && op != "approve" {
+		writeError(w, http.StatusConflict, "deployment is waiting for approval; approve or abort it")
+		return
+	}
+	if op == "advance" && s.needsApproval(d) {
+		writeError(w, http.StatusConflict, "this rollout can't go past its first stage until someone other than "+d.CreatedBy+" approves it")
+		return
+	}
 	switch op {
+	case "approve":
+		if !s.needsApproval(d) {
+			writeError(w, http.StatusConflict, "this rollout doesn't need approval")
+			return
+		}
+		approver := principalFrom(ctx).name
+		if approver == d.CreatedBy {
+			writeError(w, http.StatusForbidden, "someone other than the person who started this rollout must approve it")
+			return
+		}
+		d.ApprovedBy, d.ApprovedAt = approver, &now
+		if d.Status == api.DeploymentAwaitingApproval {
+			d.Status, d.StageStartedAt = api.DeploymentRunning, now
+			if d.Strategy.StartAt != nil && d.Strategy.StartAt.After(now) {
+				d.Status = api.DeploymentScheduled
+			}
+		}
+		if strings.HasPrefix(d.StatusReason, "waiting for approval") {
+			d.StatusReason = ""
+		}
 	case "pause":
 		d.Status, d.StatusReason = api.DeploymentPaused, "paused by admin"
 	case "resume":
@@ -719,7 +1246,7 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		d.StageIndex++
 		d.StageStartedAt = now
 	default:
-		writeError(w, http.StatusNotFound, "unknown operation; use pause, resume, advance, retry, complete or abort")
+		writeError(w, http.StatusNotFound, "unknown operation; use approve, pause, resume, advance, retry, complete or abort")
 		return
 	}
 	d.UpdatedAt = now
@@ -728,6 +1255,8 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch op {
+	case "approve":
+		s.event(ctx, "deployment.approved", "", d.ID, fmt.Sprintf("deployment %q (started by %s) approved by %s", d.Name, d.CreatedBy, d.ApprovedBy))
 	case "advance":
 		s.event(ctx, "deployment.advance", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%% by admin", d.Name, d.CurrentPercent()))
 	case "retry":
@@ -738,6 +1267,7 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	s.markApproval(d)
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -751,6 +1281,17 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		}
 		s.log.Warn("deployment auto-paused", "deployment", d.ID, "reason", ev.Reason)
 		s.event(ctx, "deployment.paused", "", d.ID, fmt.Sprintf("deployment %q auto-paused: %s", d.Name, ev.Reason))
+	case ev.Advance && !rollout.WindowOpen(d.Strategy, now):
+		// Soak time is up but the rollout window is closed: advance when it opens.
+	case ev.Advance && s.needsApproval(d):
+		reason := fmt.Sprintf("waiting for approval to go past %d%% (someone other than %s)", d.CurrentPercent(), d.CreatedBy)
+		if d.StatusReason != reason {
+			d.StatusReason, d.UpdatedAt = reason, now
+			if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+				return err
+			}
+			s.event(ctx, "deployment.waiting", "", d.ID, fmt.Sprintf("deployment %q finished its canary and is waiting for approval", d.Name))
+		}
 	case ev.Advance:
 		d.StageIndex++
 		d.StageStartedAt, d.UpdatedAt = now, now
@@ -764,25 +1305,65 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 
 // ---- events ----
 
-func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > 1000 {
-		limit = 100
-	}
-	evs, err := s.store.ListEvents(r.Context(), q.Get("device_id"), q.Get("deployment_id"), limit)
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	if evs == nil {
-		evs = []*api.Event{}
-	}
-	writeJSON(w, http.StatusOK, evs)
+// event records an activity-log entry and triggers event-based alerts.
+func (s *Server) event(ctx context.Context, typ, deviceID, deploymentID, msg string) {
+	s.logEvent(ctx, typ, deviceID, deploymentID, msg)
+	s.alertOnEvent(context.WithoutCancel(ctx), typ, deviceID, deploymentID, msg)
 }
 
-func (s *Server) event(ctx context.Context, typ, deviceID, deploymentID, msg string) {
-	if err := s.store.AddEvent(context.WithoutCancel(ctx), api.Event{Time: s.now(), Type: typ, DeviceID: deviceID, DeploymentID: deploymentID, Message: msg}); err != nil {
-		s.log.Error("record event", "err", err)
+// logEvent only records an activity-log entry.
+func (s *Server) logEvent(ctx context.Context, typ, deviceID, deploymentID, msg string) {
+	actor := ""
+	if p := principalFrom(ctx); p != nil {
+		actor = p.name
 	}
+	e := &api.Event{Time: s.now(), Type: typ, DeviceID: deviceID, DeploymentID: deploymentID, Message: msg, Actor: actor}
+	if err := s.store.RecordEvent(context.WithoutCancel(ctx), e); err != nil {
+		s.log.Error("record event", "err", err)
+		return
+	}
+	s.fanoutEvent(context.WithoutCancel(ctx), e)
 }
+
+// visibleDeviceIDs is the set of devices a principal may see (in its view).
+func (s *Server) visibleDeviceIDs(ctx context.Context, p *principal) (map[string]bool, error) {
+	devs, err := s.store.ListAllDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, d := range devs {
+		if p.inView(d) {
+			out[d.ID] = true
+		}
+	}
+	return out, nil
+}
+
+// visibleAlerts drops alerts about devices outside the principal's scope
+// (and fleet-wide alerts, for client accounts).
+func (s *Server) visibleAlerts(ctx context.Context, p *principal, alerts []*api.Alert) []*api.Alert {
+	if !p.scoped() && !p.viewing() {
+		return alerts
+	}
+	visible, err := s.visibleDeviceIDs(ctx, p)
+	if err != nil {
+		return nil
+	}
+	var out []*api.Alert
+	for _, a := range alerts {
+		if visible[a.DeviceID] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// needsApproval reports whether a rollout still needs a second person's
+// approval before it may go past its first stage.
+func (s *Server) needsApproval(d *api.Deployment) bool {
+	return s.cfg.RolloutApproval != "" && d.ApprovedBy == "" &&
+		d.Status != api.DeploymentAborted && d.Status != api.DeploymentCompleted
+}
+
+func (s *Server) markApproval(d *api.Deployment) { d.NeedsApproval = s.needsApproval(d) }

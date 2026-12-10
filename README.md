@@ -12,6 +12,8 @@ It has three parts, all in Go with no external services:
 | **`armada-server`** | Control plane: REST API, rollout engine, SQLite storage, signed artifact store, web dashboard |
 | **`armada-agent`** | Runs on each device: checks in, reports health, installs updates (including updates to itself), runs remote actions |
 | **`armadactl`** | CLI for the admin API |
+| **Android agent** (`android/agent`) | Device Owner app for Android devices you ship to customers: silent app updates and device-bound app licenses |
+| **Android client** (`android/client`) | Small library your Android app uses to get its license and sign requests to your backend |
 
 ```
             ┌───────────── armada-server ─────────────┐
@@ -34,7 +36,11 @@ It has three parts, all in Go with no external services:
   updates through a staged rollout without further work.
 - **Staged rollouts.** Cumulative stages such as `5% → 25% → 50% → 100%`, each with a soak
   time. Each rollout picks a different random slice of the fleet for its canary
-  (deterministic per device).
+  (deterministic per device). Rollouts can be scheduled and limited to time windows
+  (for example weeknights 22:00-05:00 in the customer's time zone). **Preview** a rollout first
+  (dashboard, or `deployments create --dry-run`) to see which devices it would update, which
+  get it later (offline, in maintenance) and which it skips (wrong platform, already on it,
+  in repair), and why.
 - **Safety.**
   - On the device: each install runs your health check, and the agent rolls back if it fails.
   - On the server: a rollout **auto-pauses** once its failure rate passes a threshold, so a
@@ -46,14 +52,78 @@ It has three parts, all in Go with no external services:
   environment variables.
 - **Signed artifacts.** Every release is ed25519-signed by the server. Agents verify the
   signature and SHA-256 before installing anything. You can pin the key in the agent config.
-- **Maintenance windows.** Devices can be limited to installing at certain local times
-  (`02:00-05:00`).
-- **Remote actions.** Reboot, restart the agent, or run a command. `exec` is off by default
-  and each device opts in.
-- **Resumable downloads** for devices on poor links (HTTP Range).
-- **Activity log** of enrollments, updates, failures, pauses and actions.
+- **Install windows.** Devices can be limited to installing at certain local times
+  (`02:00-05:00`, the agent's `maintenance_window`).
+- **Maintenance mode.** Put devices into planned maintenance, one-off or recurring: their alerts are
+  held and rollouts skip them. Firing alerts can be **acknowledged**, which stops repeat notifications.
+- **Device lifecycle.** Track spares and devices in repair, swap a broken device for a spare in one
+  step (RMA), and retire devices for good while keeping their history.
+- **Bulk operations.** Reboot, run a command, relabel, change channel, start maintenance or change
+  lifecycle on many devices at once. You preview first, each device is checked on its own, and
+  progress is tracked per device.
+- **Certificates on devices.** Track the TLS certificates your applications use (Mosquitto, web
+  servers…) and renew them with your clients' CAs: a new key and CSR are made on each device (keys
+  never leave it), the CSRs go to the client (download, email, or their own login), and the signed
+  certificates are matched, checked and installed with automatic rollback. Renewal policies start
+  all this before expiry on their own, and remind the client until the certificates come back.
+- **Customer reports.** Availability, alerts, updates, replacements and maintenance for a client
+  over a week, a month or any dates. View them in the dashboard, download them as CSV or a printable
+  page, or have them emailed every week or month.
+- **Remote actions, in seconds.** Reboot, restart the agent, run a command, or ask for a check-in.
+  Each agent holds a long-poll connection, so actions reach it within a second or two, even behind
+  NAT, without opening ports. `exec` is off by default and each device opts in.
+- **Remote logs.** Fetch recent systemd journal lines (any unit) or named log files from a device,
+  filtered by time and text, from the dashboard or `armadactl devices logs`. A **support bundle**
+  (device → Support bundle, or `armadactl devices bundle`) puts a device's record, events, alerts,
+  updates, configuration, outages, health history and recent logs into one zip to hand to support.
+- **Delta updates.** Devices download only the parts of a release that differ from the version they
+  have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
+  downloads for everything else.
+- **Activity log** of enrollments, updates, failures, pauses and actions, with who did each:
+  - filter by type, who did it, text and dates;
+  - export as CSV;
+  - filters are kept in the address (`#/activity?type=device.*&actor=system`).
+- **Day-to-day tools:**
+  - [quick search](docs/inventory.md) (Ctrl+K);
+  - a timeline on each device;
+  - [CSV import and pre-registration by serial](docs/inventory.md#pre-registration-and-bulk-import);
+  - a [customer/project picker](docs/customers.md), with a *Needs attention* view: software
+    not yet updated, certificates to renew, and disconnections;
+  - [device groups](docs/inventory.md#device-groups): saved sets of devices to target rollouts, schedules and rules;
+  - [scheduled actions](docs/bulk-operations.md#scheduled-actions), such as nightly reboots;
+  - printable [QR asset labels](docs/inventory.md);
+  - [event webhooks](docs/api.md#event-webhooks);
+  - an [OpenAPI reference](docs/api.md) generated from the server.
+- **Health monitoring** ([details](docs/health.md)):
+  - Hardware checks run automatically. They cover SSD/HDD SMART data, NVMe wear, eMMC wear, SD-card
+    failure signs, RAID, temperature, power and under-voltage, battery, disk space and memory.
+  - You can add checks for your programs, defined on the server: systemd unit, process, HTTP, TCP, or any
+    Nagios-style command.
+- **Alerts** to any webhook (with a body template and signature, for PagerDuty, Teams, Opsgenie and
+  similar), Slack or email. They cover devices going offline, unhealthy checks, failed updates and paused
+  rollouts.
+- **BLE and other peripherals** ([details](docs/peripherals.md)): any agent can be a
+  gateway that discovers nearby devices and rolls out their firmware. Drivers exist for MCUboot/Zephyr,
+  Nordic DFU, or your own tool.
+- **Users, roles and client accounts** ([details](docs/users.md)): viewer, operator
+  and admin roles, and accounts limited to one customer's devices. Every change in the activity log names
+  who made it. Sign in with single sign-on (Google, Microsoft, Okta or any OpenID Connect provider,
+  with roles from groups), passkeys (passwordless, or as a second step), and authenticator codes.
+  Two-factor sign-in can be required. SCIM provisioning lets your directory create and deactivate
+  accounts automatically.
 - **Web dashboard** built into the server binary (no build step, strict CSP).
-- **One-line onboarding** with `curl …/install.sh | sh`.
+- **One-line onboarding** on Linux and macOS (`curl …/install.sh | sh`) and Windows
+  (`irm …/install.ps1 | iex`), installing the agent as a service.
+- **Android devices you provide to customers** ([details](docs/android.md)):
+  - Updates to your app go out silently, without Google Play.
+  - Your app only runs on devices you enrolled. A copied APK won't work anywhere else, because your
+    backend requires a license bound to the device's secure hardware.
+  - App settings per customer or site, OS update timing, and remote lock and wipe.
+- **Configuration profiles** ([details](docs/configuration.md)): files, agent settings and Android app
+  settings kept applied on matching devices, with per-device templates, rollback on failed reload,
+  compliance reporting, [history with one-click restore](docs/configuration.md#history), and
+  [drift detection](docs/configuration.md#drift): files changed on a device are noticed and put back (or
+  only reported).
 
 ## Quick start
 
@@ -66,7 +136,8 @@ make build            # bin/armada-server, bin/armada-agent, bin/armadactl
 ```
 
 On first start the server generates an admin token, prints it, and saves it to
-`./data/admin-token`. Open http://localhost:8080 and sign in with it.
+`./data/admin-token`. Open http://localhost:8080, choose **Sign in with a token instead**, and
+paste it. Then add a user for yourself under **Users**, and sign in with email and password from then on.
 
 Point the CLI at the server:
 
@@ -99,18 +170,51 @@ Start an agent (here on the same machine, with local state):
    ```
 
    ```bash
-   ./bin/armadactl releases upload --package armada-agent --version 1.0.0 --os linux --arch amd64 dist/armada-agent_1.0.0_linux_amd64
+   ./bin/armadactl releases upload-agents dist
    ```
 
-2. On the device, as root:
+   This uploads every `armada-agent_<version>_<os>_<arch>` build in the folder.
+
+2. On the device. Linux or macOS:
 
    ```bash
    curl -fsSL https://fleet.example.com/install.sh | sudo ARMADA_SERVER_URL=https://fleet.example.com ARMADA_ENROLLMENT_TOKEN=et_... sh
    ```
 
-The script downloads the newest agent for the device's architecture, verifies its
-checksum, writes `/etc/armada/agent.json` and installs a systemd service. The
-dashboard's **Enrollment** page shows this command, filled in, when you create a token.
+   Windows, in PowerShell run as Administrator:
+
+   ```powershell
+   $env:ARMADA_SERVER_URL='https://fleet.example.com'; $env:ARMADA_ENROLLMENT_TOKEN='et_...'; irm https://fleet.example.com/install.ps1 | iex
+   ```
+
+Or install the `.deb` package from a [release](docs/development.md#releasing) (apt, Ansible, an
+image build): `sudo ARMADA_SERVER_URL=… ARMADA_ENROLLMENT_TOKEN=… apt install ./armada-agent_1.0.0_arm64.deb`
+writes the config and starts the agent. Without those variables, write `/etc/armada/agent.json`
+yourself and run `systemctl start armada-agent`.
+
+The script downloads the newest agent for the device's system and architecture (upload a release for
+each: `--os darwin`, `--os windows`), verifies its checksum, writes the config and starts the agent
+as a service that runs at boot and is restarted if it stops. The dashboard's **Enrollment** page shows
+these commands, filled in, when you create a token. Running the script again updates the agent and
+keeps the config. If a device doesn't show up, run `sudo armada-agent doctor` on it: it checks the
+config, enrollment, reaching the server, its certificate and the clock, and says what to fix
+(see [checking a device's setup](docs/agent.md#checking-a-devices-setup)).
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Service | systemd `armada-agent` | launchd `com.armada.agent` | service `armada-agent` |
+| Binary | `/usr/local/bin/armada-agent` | `/usr/local/bin/armada-agent` | `C:\Program Files\Armada\armada-agent.exe` |
+| Config | `/etc/armada/agent.json` | `/etc/armada/agent.json` | `C:\ProgramData\Armada\agent.json` |
+| State | `/var/lib/armada` | `/var/lib/armada` | `C:\ProgramData\Armada\state` |
+| Logs | `journalctl -u armada-agent` | `/var/log/armada-agent.log` | `C:\ProgramData\Armada\agent.log` |
+| Reboot action | `systemctl reboot` | `shutdown -r now` | `shutdown /r /t 0` |
+
+On macOS and Windows the agent's log is also available from the dashboard (device → Logs, file
+`agent`). The config and state directories are readable only by root (SYSTEM and Administrators on
+Windows), since the device key is kept there. On Windows, `armada-agent.exe -install-service -config
+<file>` installs or updates the service and `-uninstall-service` removes it; self-updates and the
+restart action exit and rely on the service's restart-on-failure setting, which `-install-service`
+sets.
 
 ### Ship an update
 
@@ -119,7 +223,14 @@ dashboard's **Enrollment** page shows this command, filled in, when you create a
 ```
 
 This creates a deployment to the `stable` channel using the default strategy:
-5% → 25% → 50% → 100%, 15 minutes per stage, pausing above 20% failures. Follow it with:
+5% → 25% → 50% → 100%, 15 minutes per stage, pausing above 20% failures. The 5% canary starts right
+away. Going further needs a second person to approve it (see [rollout approval](docs/security.md)):
+
+```bash
+./bin/armadactl deployments approve <deployment-id>
+```
+
+Follow it with:
 
 ```bash
 ./bin/armadactl deployments list
@@ -151,6 +262,7 @@ How devices are chosen:
 Deployment lifecycle:
 
 ```
+scheduled ──(start time, or resume)──▶ running
 running ──(failure rate > limit)──▶ paused ──resume──▶ running
    │  advance (soak time elapsed, or manual)                │
    └──────────────▶ complete / abort ◀──────────────────────┘
@@ -163,190 +275,80 @@ does not pause again immediately.
 **Rolling back a bad release:** abort its deployment, then deploy the previous release
 with `--allow-downgrade`.
 
-## Agent configuration
-
-`/etc/armada/agent.json` (see [`deploy/agent.example.json`](deploy/agent.example.json)):
-
-```json
-{
-  "server_url": "https://fleet.example.com",
-  "enrollment_token": "et_...",
-  "state_dir": "/var/lib/armada",
-  "signing_public_key": "",
-  "auto_update": true,
-  "maintenance_window": "02:00-05:00",
-  "allow_reboot": true,
-  "allow_exec": false,
-  "packages": {
-    "myapp": {
-      "install_command":  ["/opt/myapp/hooks/install.sh"],
-      "health_command":   ["/opt/myapp/hooks/health.sh"],
-      "health_retries":   5,
-      "health_interval":  "5s",
-      "rollback_command": ["/opt/myapp/hooks/rollback.sh"],
-      "version_command":  ["cat", "/opt/myapp/VERSION"]
-    }
-  }
-}
-```
-
-| Key | Default | Meaning |
-|---|---|---|
-| `server_url` | required | Server URL (flag `--server`, env `ARMADA_SERVER_URL`) |
-| `enrollment_token` | | Needed only for the first run (flag `--token`, env `ARMADA_ENROLLMENT_TOKEN`) |
-| `state_dir` | `/var/lib/armada` | Device identity, downloads, kept artifacts |
-| `signing_public_key` | key received at enrollment | Pins the release-signing key (get it from `GET /api/v1/signing-key`) |
-| `ca_cert` | system roots | PEM bundle for a private CA |
-| `auto_update` | `true` | When `false`, the agent only reports that updates are available |
-| `maintenance_window` | any time | Local-time windows such as `02:00-05:00,13:00-14:00`; windows may cross midnight |
-| `allow_reboot` / `allow_exec` | `true` / `false` | Which remote actions this device accepts |
-| `reboot_command` | `["systemctl","reboot"]` | |
-| `command_timeout` | `10m` | Applies to hooks and exec actions |
-
-### Package hooks
-
-Hooks are argv arrays run **without a shell**. They receive:
-
-| Variable | Value |
-|---|---|
-| `ARMADA_PACKAGE` | package name |
-| `ARMADA_VERSION` | version being installed |
-| `ARMADA_ARTIFACT` | path to the verified artifact |
-| `ARMADA_PREVIOUS_VERSION` | version installed before this update |
-| `ARMADA_PREVIOUS_ARTIFACT` | path to the previous artifact (kept for rollback) |
-
-The update flow is: download, verify the SHA-256 and signature, run `install_command`,
-then run `health_command` (retried). If install or the health check fails, the agent runs
-`rollback_command` and reports `rolled_back`, or `failed` if there was nothing to roll back
-to. [`examples/myapp/`](examples/myapp) has a complete set of hooks for a tarball deployed
-by symlink switching.
-
-`version_command` must print exactly the version string you upload (for example `2.1.0`).
-Without it, the agent reports the last version it installed.
-
-### Self-update safety
-
-The agent stages the new binary and runs `-version` on it to check that it starts and is
-the expected version. It then swaps the binary (keeping `armada-agent.prev`) and re-execs.
-The new process confirms the update after its first successful heartbeat. If the new
-binary starts three times without completing a heartbeat, the agent restores the previous
-binary and reports `rolled_back`.
-
-## CLI
-
-```
-armadactl status
-armadactl devices list [--channel C] [--label K=V] [--status online|offline]
-armadactl devices get <id>
-armadactl devices set <id> [--name N] [--channel C] [--label K=V]... [--unlabel K]...
-armadactl devices action <id> reboot|restart-agent
-armadactl devices action <id> exec -- systemctl status myapp
-armadactl devices delete <id>
-armadactl tokens create|list|revoke
-armadactl releases upload|list|delete
-armadactl deployments create --release <id> [--channel C] [--label K=V] [--device ID]
-                             [--stages 5,25,100] [--stage-duration 15m] [--max-failure-rate 0.2]
-                             [--min-samples 3] [--manual] [--allow-downgrade]
-armadactl deployments list|get|pause|resume|advance|retry|complete|abort
-armadactl events [--device ID] [--deployment ID]
-```
-
-Add `--json` to any command for machine-readable output.
-
-## Server configuration
-
-| Flag | Env | Default |
-|---|---|---|
-| `-listen` | `ARMADA_LISTEN` | `:8080` |
-| `-data-dir` | `ARMADA_DATA_DIR` | `./data` |
-| `-admin-token` | `ARMADA_ADMIN_TOKEN` | generated into `<data-dir>/admin-token` |
-| `-tls-cert`, `-tls-key` | `ARMADA_TLS_CERT`, `ARMADA_TLS_KEY` | plain HTTP |
-| `-heartbeat-interval` | `ARMADA_HEARTBEAT_INTERVAL` | `30s` (sent to agents) |
-| `-offline-after` | `ARMADA_OFFLINE_AFTER` | `2m` |
-| `-update-timeout` | `ARMADA_UPDATE_TIMEOUT` | `1h` (stuck installs become failures) |
-| `-default-stages` | `ARMADA_DEFAULT_STAGES` | `5,25,50,100` |
-| `-default-stage-duration` | `ARMADA_DEFAULT_STAGE_DURATION` | `15m` |
-| `-default-max-failure-rate` | | `0.2` |
-| `-max-artifact-mb` | | `2048` |
-
-The data directory holds `armada.db` (SQLite), `artifacts/`, `signing.key` and
-`admin-token`. **Back it up.** Losing `signing.key` means agents that pinned the old key
-reject new releases.
-
-Deployment options: [`deploy/armada-server.service`](deploy/armada-server.service)
-(systemd), [`Dockerfile`](Dockerfile) and
-[`deploy/docker-compose.yml`](deploy/docker-compose.yml). In production, put the server
-behind TLS, either with `-tls-cert`/`-tls-key` or a reverse proxy.
-
-## API
-
-All admin endpoints need `Authorization: Bearer <admin token>`. Agent endpoints use the
-per-device key issued at enrollment.
-
-| Method & path | Purpose |
-|---|---|
-| `GET /api/v1/summary` | Fleet counts and version distribution |
-| `GET /api/v1/devices` (`?channel=&label=k=v&status=`) | List devices |
-| `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events), edit name/channel/labels, remove |
-| `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `exec` |
-| `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}` | Enrollment tokens |
-| `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`) |
-| `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments |
-| `POST /api/v1/deployments/{id}/{pause,resume,advance,retry,complete,abort}` | Control a rollout |
-| `GET /api/v1/events` | Activity log |
-| `GET /api/v1/signing-key` | Release-signing public key |
-| `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact` | Agent protocol |
-| `GET /install.sh`, `GET /api/v1/agent/download?os=&arch=` | Public bootstrap (agent binary only) |
-
-## Security model
-
-- Admin and device credentials are random 256-bit secrets. The server stores only their
-  SHA-256 hashes. Deleting a device revokes its key immediately.
-- Enrollment tokens can expire, have a use limit, and be revoked.
-- A device can download only the artifacts it has been offered. The only public download
-  is the newest `armada-agent` binary, which `install.sh` uses.
-- Releases are signed with a server-held ed25519 key over
-  `(package, version, sha256)`. An artifact therefore can't be replayed under another
-  name or version.
-- `exec` actions are disabled unless a device sets `allow_exec: true`.
-- The dashboard sends a strict Content-Security-Policy and renders all device-supplied
-  text as text.
-
-## Development
+**Scheduling.** A deployment can start later and only roll out at certain times:
 
 ```bash
-make vet test         # gofmt, go vet, unit and end-to-end tests
+armadactl deployments create --release rel_... --start-at "2026-12-01 02:00" \
+  --windows 22:00-05:00 --days mon,tue,wed,thu,fri --tz Asia/Singapore
 ```
 
-```bash
-make test-race        # same with the race detector (needs cgo)
-```
+- It stays `scheduled` until `--start-at`. **Resume** starts it early, **Abort** cancels it.
+- Outside its windows it offers no new installs and doesn't advance stages; installs already
+  under way finish. An overnight window belongs to the day it starts on, so `22:00-05:00` on
+  Friday covers early Saturday too.
+- Devices also honour their own `maintenance_window`, in their local time.
 
-The end-to-end tests run a real server and agent together. They cover enrollment, a
-package update, a failed health check with rollback, the auto-pause, remote actions, a
-self-update with the restart simulated, and crash-loop rollback.
-`internal/server/server_test.go` simulates a 200-device fleet through a staged rollout.
+**Delta updates.** Nothing to set up. For every release of 1 MB or more, the server publishes a list of
+the artifact's *content-defined chunks*: pieces whose boundaries follow the content, so an edit only
+changes the chunks around it. A device that already has an earlier version of the package splits that
+copy the same way, then downloads only the chunks it lacks, using range requests. For agent updates
+the running binary is the starting copy.
 
-Layout:
+- It works from any older version, and the server keeps no per-version diffs.
+- The rebuilt file is checked against the release's SHA-256 and signature like any download. If
+  anything is off, or more than 70% would have to be fetched anyway, the agent downloads in full.
+- The device's update progress shows what it saved, e.g. *delta update: downloaded 3.1 MB of 412 MB
+  (99% reused)*.
+- Savings depend on the format. Uncompressed tarballs, disk and filesystem images, and binaries share
+  most chunks between versions. Compressed archives (`.tar.gz`, `.zip`, APKs) change throughout, so
+  they gain little. Ship `.tar` and let the link compress, or use formats built for this, such as RAUC
+  bundles with casync, or squashfs with small blocks.
+- Splitting a file runs at roughly 100-200 MB/s on a modern CPU, and slower on small boards.
+- Set `disable_delta: true` in the agent config to always download in full.
 
-```
-cmd/armada-server   server entrypoint
-cmd/armada-agent    agent entrypoint
-cmd/armadactl       CLI
-internal/api        wire types shared by everything
-internal/rollout    pure rollout logic: targeting, staging, version ordering, health evaluation
-internal/store      SQLite persistence
-internal/server     HTTP API, agent protocol, rollout engine
-internal/agent      agent: enrollment, heartbeat, updates, self-update, actions
-web/                embedded dashboard and install.sh
-deploy/, examples/  service units, compose file, sample agent config and hooks
-```
+## Documentation
+
+Each topic has its own page. Start with [Quick start](#quick-start) and [Concepts](#concepts) above.
+
+| Topic | |
+|---|---|
+| [Android devices](docs/android.md) | Android devices you ship to customers: silent app updates, device-bound licenses, provisioning |
+| [Health monitoring](docs/health.md) | Built-in health checks and program monitors |
+| [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates, drift |
+| [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), acknowledging, maintenance, alerts for client accounts |
+| [Device inventory](docs/inventory.md) | Serials, asset tags, locations, device groups, pre-registration, CSV import and export, QR labels |
+| [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
+| [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
+| [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |
+| [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |
+| [Certificates on devices](docs/certificates.md) | Certificates on devices: inventory, renewal, policies |
+| [Customer reports](docs/reports.md) | Customer reports: availability, software, certificates, disconnections |
+| [Peripherals: BLE sensors and other devices](docs/peripherals.md) | BLE sensors behind gateways and their firmware |
+| [Users, roles and client accounts](docs/users.md) | Users, roles, client accounts, single sign-on, passkeys, 2FA, SCIM |
+| [Agent configuration](docs/agent.md) | Agent configuration reference |
+| [CLI](docs/cli.md) | armadactl |
+| [Server configuration](docs/server.md) | Server flags, automatic backups, Prometheus metrics, upgrading, the server's certificate |
+| [API](docs/api.md) | The REST API, the generated API reference, event webhooks |
+| [Security model](docs/security.md) | Security model |
+| [Development](docs/development.md) | Building, testing, the layout of the code |
+| [Operations runbook](docs/operations.md) | Runbook: monitoring, the setup check, backups, restoring, upgrades, incidents, capacity |
+| [Pilot checklist](docs/pilot.md) | Checklist for a pilot on real devices |
+| [Scaling and high availability (design)](docs/scaling.md) | Beyond one server |
 
 ## Limitations and next steps
 
 - A single server with SQLite comfortably handles thousands of devices at a 30s
-  heartbeat. Larger fleets would need Postgres and several server replicas.
-- There is one admin token, with no per-user accounts, roles or audit attribution.
-- Agents poll; there is no push channel, so actions run on the next check-in (30s by default).
-- There are no delta updates; every update downloads the full artifact.
+  heartbeat. Running several replicas on Postgres is designed but not built; see
+  [docs/scaling.md](docs/scaling.md).
+- Passkey users have no recovery codes unless they also set up an authenticator app. Losing every
+  passkey means asking an admin for a reset. SAML needs a broker such as Keycloak.
+- Push wakes one device at a time (actions, logs, check-in). New rollouts still start at each
+  device's next heartbeat, which spreads the load. Logs are a snapshot, not a live tail.
+- Android app updates always download the full APK (APKs are compressed, so deltas save little).
 - The agent's metrics are richest on Linux. Other platforms report the basics.
+- On Android, actions are reboot, restart the agent, lock and wipe (`exec` and `logs` aren't
+  supported: Android doesn't let apps read other apps' logs).
+- Android devices can't yet act as BLE gateways. That needs Nordic's Android DFU and mcumgr libraries
+  in the Android agent.
+- On macOS and Windows, the built-in checks cover SMART and disk space only; temperature, power and
+  battery checks are Linux-only. Program monitors work everywhere.

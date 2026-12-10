@@ -1,0 +1,443 @@
+// Dashboard smoke test: signs in, opens every page as an admin and as a
+// client account, and fails on any JavaScript error or a page that doesn't
+// render. Usage: node smoke.cjs http://localhost:8080 <admin-token>
+// ARMADA_PLAYWRIGHT can name an installed Playwright module to use instead
+// of the one in node_modules (e.g. a system-wide install with its browser).
+'use strict';
+const { chromium } = require(process.env.ARMADA_PLAYWRIGHT || 'playwright');
+const a11y = require('./a11y.cjs');
+
+const base = (process.argv[2] || 'http://localhost:8080').replace(/\/$/, '');
+const adminToken = process.argv[3] || process.env.ARMADA_ADMIN_TOKEN;
+const failures = [];
+const fail = msg => { failures.push(msg); console.error('FAIL', msg); };
+// why turns a rejected wait into a short reason, so a failure in CI says what went wrong.
+const why = e => ': ' + String(e && e.message || e).split('\n')[0];
+
+async function api(method, path, body, token = adminToken) {
+  const res = await fetch(base + path, {
+    method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function seed() {
+  // Two customers' devices, enrolled and checked in through the agent API.
+  const ids = {}, keys = {};
+  for (const customer of ['acme', 'globex', 'stock']) {
+    // Stock devices enroll through a spare token.
+    const tok = await api('POST', '/api/v1/tokens', customer === 'stock' ? { lifecycle: 'spare', description: 'warehouse' } : { labels: { customer } });
+    const res = await fetch(base + '/api/v1/agent/enroll', { method: 'POST', body: JSON.stringify({
+      token: tok.token, name: customer + '-kiosk', info: { os: 'linux', arch: 'arm64', hostname: customer, serial: 'SN-' + customer.toUpperCase() } }) });
+    const er = await res.json();
+    await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + er.device_key },
+      body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-' + customer.toUpperCase() }, packages: { myapp: '1.0.0' }, health: [], config: [] }) });
+    ids[customer] = er.device_id;
+    keys[customer] = er.device_key;
+  }
+  await api('POST', '/api/v1/users', { email: 'it@acme.example', role: 'operator', scope: { labels: { customer: 'acme' } }, password: 'smoke-test-password' });
+
+  // acme's broker reports a Mosquitto certificate expiring in 20 days.
+  const day = 24 * 3600e3;
+  await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys.acme },
+    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-ACME' }, packages: { myapp: '1.0.0' }, certs: [{ target: 'mosquitto', info: {
+      subject: 'CN=broker.acme.example,O=Acme', common_name: 'broker.acme.example', subject_fields: { common_name: 'broker.acme.example', organization: 'Acme' },
+      dns_names: ['broker.acme.example'], issuer: 'CN=Acme Issuing CA', serial: '1F', key_type: 'ecdsa-p256', fingerprint: 'ab12', key_matches: true,
+      not_before: new Date(Date.now() - 345 * day).toISOString(), not_after: new Date(Date.now() + 20 * day).toISOString() } }] }) });
+
+  // globex's kiosk file was edited on the device: configuration drift. Report-only, so it stays.
+  const prof = await api('POST', '/api/v1/config-profiles', { name: 'Kiosk settings', kind: 'files', target: 'kiosk', enabled: true, on_drift: 'report',
+    selector: { labels: { customer: 'globex' } }, files: [{ name: 'kiosk.conf', content: 'url = https://shop.example\n' }] });
+  const hb = async config => (await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys.globex },
+    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-GLOBEX' }, packages: { myapp: '1.0.0' }, config }) })).json();
+  const want = (await hb([])).config.items[0];
+  await hb([{ key: want.key, hash: want.hash, status: 'drifted', message: 'changed on the device: kiosk.conf', profile_id: prof.id }]);
+
+  // globex is in maintenance; acme has a firing alert to acknowledge.
+  await api('POST', '/api/v1/maintenance', { name: 'Smoke maintenance', selector: { device_ids: [ids.globex] },
+    ends_at: new Date(Date.now() + 3600e3).toISOString(), note: 'replacing the screen' });
+  const ch = await api('POST', '/api/v1/channels', { name: 'smoke', type: 'webhook', webhook: { url: 'https://hooks.example.invalid/x' } });
+  await api('POST', '/api/v1/alert-rules', { name: 'Disk', enabled: true, condition: 'health', min_severity: 'warning', channels: [ch.id] });
+  await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys.acme },
+    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-ACME' }, packages: { myapp: '1.0.0' },
+      health: [{ name: 'disk /', kind: 'storage', status: 'critical', message: '99% full' }] }) });
+  for (let i = 0; i < 40; i++) { // the engine evaluates alerts every 10 seconds
+    if ((await api('GET', '/api/v1/alerts?status=firing')).length) return ids;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  throw new Error('no alert fired');
+}
+
+async function visit(page, who, hash, expectHeading) {
+  await page.goto(base + '/' + hash);
+  await page.waitForTimeout(700);
+  const h1 = await page.textContent('#view h1').catch(() => '');
+  if (expectHeading && !h1.includes(expectHeading)) fail(`${who} ${hash}: heading "${h1}", expected "${expectHeading}"`);
+  for (const p of await a11y.check(page, `${who} ${hash}`)) fail('accessibility: ' + p);
+  return h1;
+}
+
+(async () => {
+  if (!adminToken) throw new Error('admin token required');
+  const ids = await seed();
+  const browser = await chromium.launch();
+  const watch = (page, who) => {
+    page.on('pageerror', e => fail(`${who}: page error: ${e.message}`));
+    page.on('console', m => { if (m.type() === 'error' && !/status of 40[134]/.test(m.text())) fail(`${who}: console error: ${m.text()}`); });
+  };
+
+  // Admin, signed in with the admin token.
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  watch(admin, 'admin');
+  await admin.goto(base + '/');
+  await admin.waitForSelector('#login-form');
+  for (const p of await a11y.check(admin, 'sign-in page')) fail('accessibility: ' + p);
+  await admin.click('#login-switch');
+  await admin.fill('#login-token', adminToken);
+  await admin.click('#login-form button[type=submit]');
+  await admin.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+  const pages = [['#/', 'Fleet overview'], ['#/devices', 'Devices'], ['#/devices/' + ids.acme, 'acme-kiosk'],
+    ['#/deployments', 'Deployments'], ['#/releases', 'Releases'], ['#/monitoring', 'Monitoring'], ['#/config', 'Configuration'],
+    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/setup', 'Setup check'], ['#/account', 'My account'],
+    ['#/schedules', 'Scheduled actions'], ['#/webhooks', 'Event webhooks'], ['#/api', 'API reference'], ['#/labels?ids=' + ids.acme, 'Print labels'],
+    ['#/runbooks', 'Runbooks'], ['#/runbooks/device_offline', 'Device offline']];
+  for (const [hash, heading] of pages) {
+    await visit(admin, 'admin', hash, heading);
+    if (hash === '#/') {
+      // The smoke server has no backups: the setup check says so on the overview.
+      await admin.waitForSelector('#view a[href="#/setup"]', { timeout: 5000 }).catch(e => fail('overview: no setup check notice' + why(e)));
+    }
+    if (hash === '#/setup') {
+      const backups = await admin.textContent('#view tr[data-check="backups"]').catch(() => '');
+      if (!backups.includes('Fix now') || !backups.includes('Automatic backups are off')) fail(`setup check backups row: ${backups}`);
+      const first = await admin.textContent('#view tbody tr td').catch(() => '');
+      if (!first.includes('Fix now')) fail(`setup check isn't sorted worst first: ${first}`);
+    }
+    if (hash === '#/users') {
+      const users = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
+      if (!users.some(u => u.includes('it@acme.example'))) fail('admin: users page does not list the client account');
+      // Offboarding preview lists the customer's devices and changes nothing.
+      await admin.fill('input[aria-label="Customer labels"]', 'customer=acme');
+      await admin.click('button:has-text("Preview")');
+      await admin.waitForTimeout(500);
+      const plan = await admin.textContent('.card:has(h2:has-text("Customer offboarding"))').catch(() => '');
+      if (!plan.includes('acme-kiosk') || !plan.includes('Offboard customer=acme')) fail(`offboarding preview: ${plan.slice(0, 300)}`);
+    }
+    if (hash === '#/devices') {
+      const rows = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
+      if (rows.length !== 3) fail(`admin sees ${rows.length} devices, expected 3`);
+      if (!rows.some(r => r.includes('stock-kiosk') && r.includes('spare'))) fail('device list does not mark the spare');
+      if (!rows.some(r => r.includes('globex') && r.includes('maintenance'))) fail('device list does not mark the device in maintenance');
+      // Filters come from the URL (shareable links).
+      await admin.goto(base + '/#/devices?q=globex');
+      await admin.waitForTimeout(600);
+      const filtered = await admin.$$eval('#view table tbody tr', r => r.length).catch(() => 0);
+      if (filtered !== 1 || (await admin.inputValue('input[aria-label="Search devices"]')) !== 'globex') fail(`URL filter: ${filtered} rows`);
+    }
+    if (hash === '#/certificates') {
+      const rows = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
+      if (rows.length !== 1 || !rows[0].includes('mosquitto') || !rows[0].includes('broker.acme.example') || !/1[89] days/.test(rows[0])) fail(`certificates page: ${JSON.stringify(rows)}`);
+      admin.once('dialog', d => d.accept());
+      await admin.click('#view tbody input[type=checkbox]');
+      await admin.click('.bulk-bar button:has-text("Request CSRs")');
+      await admin.waitForSelector('#view :text("making CSR")', { timeout: 5000 }).catch(e => fail('requesting a CSR did not start a renewal' + why(e)));
+      // Automatic renewal: set one up from the form and run it.
+      await admin.click('#view button:has-text("Set up automatic renewal")');
+      await admin.waitForSelector('#view td:has-text("Renew certificates")', { timeout: 5000 }).catch(e => fail('renewal policy not listed' + why(e)));
+      await admin.click('#view button:has-text("Check now")');
+      await admin.waitForSelector('#toast:has-text("Checked:")', { timeout: 5000 }).catch(e => fail('running the renewal policy failed' + why(e)));
+    }
+    if (hash === '#/enroll') {
+      const toks = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
+      if (!toks.some(t => t.includes('warehouse') && t.includes('spare'))) fail('enrollment page does not show the spare token');
+    }
+    if (hash === '#/reports') {
+      await admin.waitForTimeout(500);
+      const text = await admin.textContent('#view');
+      if (!text.includes('Whole fleet') || !text.includes('Availability') || !text.includes('globex-kiosk')) fail('admin report does not cover the fleet');
+    }
+    if (hash === '#/monitoring') {
+      const text = await admin.textContent('#view');
+      if (!text.includes('Smoke maintenance')) fail('monitoring page does not list the maintenance');
+      admin.once('dialog', d => d.accept('looking into it'));
+      await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
+      await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(e => fail('acknowledgement not shown' + why(e)));
+    }
+  }
+
+  // Quick search: Ctrl+K, type, Enter.
+  await visit(admin, 'admin', '#/', 'Fleet overview');
+  await admin.keyboard.press('Control+k');
+  await admin.fill('.palette input', 'globex');
+  await admin.waitForSelector('.palette-item.active:has-text("globex-kiosk")', { timeout: 5000 }).catch(e => fail('search found nothing' + why(e)));
+  await admin.keyboard.press('Enter');
+  await admin.waitForTimeout(700);
+  if (!(await admin.textContent('#view h1')).includes('globex-kiosk')) fail('search result did not open the device');
+
+  // Inventory: the admin records an asset tag on the device page.
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  await admin.fill('input[aria-label="Asset tag"]', 'ACME-00417');
+  await admin.click('#view button:has-text("Save inventory")');
+  await admin.waitForTimeout(800);
+  const inv = (await api('GET', '/api/v1/devices/' + ids.acme)).device.inventory;
+  if (!inv || inv.asset_tag !== 'ACME-00417') fail(`inventory not saved: ${JSON.stringify(inv)}`);
+
+  // Asset label: the device page's Print label opens a QR label with its
+  // asset tag and serial.
+  await admin.click('#view a:has-text("Print label")');
+  await admin.waitForSelector('.asset-label svg path', { timeout: 5000 }).catch(e => fail('asset label did not render' + why(e)));
+  const labelText = await admin.textContent('.asset-label');
+  if (!labelText.includes('ACME-00417') || !labelText.includes('SN-ACME')) fail(`asset label text: ${labelText}`);
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+
+  // Device timeline: enrollment shows as lifecycle, and the kind
+  // filter narrows the feed.
+  await admin.waitForSelector('.timeline .tl-item', { timeout: 5000 }).catch(e => fail('device timeline is empty' + why(e)));
+  const tlText = await admin.textContent('.timeline');
+  if (!tlText.includes('acme-kiosk enrolled')) fail('timeline does not show the enrollment');
+  await admin.selectOption('.timeline select', 'lifecycle');
+  await admin.waitForTimeout(600);
+  const tlKinds = await admin.$$eval('.timeline .tl-item .type', els => els.map(e => e.textContent.split(' · ')[0]));
+  if (!tlKinds.length || tlKinds.some(k => k !== 'Lifecycle')) fail(`timeline filter: ${tlKinds.join(', ')}`);
+
+  // Activity: filtering by type from the address shows only those entries,
+  // with device names, and the search box narrows them further.
+  await visit(admin, 'admin', '#/activity?type=device.enrolled', 'Activity');
+  await admin.waitForTimeout(500);
+  const kinds = await admin.$$eval('.feed .type', els => els.map(e => e.textContent));
+  if (!kinds.length || kinds.some(k => !k.startsWith('device.enrolled'))) fail(`activity type filter: ${kinds.join(' | ')}`);
+  if (!kinds.some(k => k.includes('acme-kiosk'))) fail('activity entries do not name their device');
+  await admin.fill('input[aria-label="Search activity"]', 'globex');
+  await admin.waitForTimeout(800);
+  const narrowed = await admin.$$eval('.feed li', els => els.length);
+  if (narrowed < 1 || narrowed >= kinds.length) fail(`activity search: ${narrowed} of ${kinds.length}`);
+  if (!admin.url().includes('q=globex')) fail('activity filters are not kept in the address');
+
+  // Import: preview, then apply, a CSV that renames an enrolled device by
+  // serial and pre-registers a new serial.
+  await visit(admin, 'admin', '#/enroll', 'Enrollment');
+  const serial = (await api('GET', '/api/v1/devices/' + ids.globex)).device.info.serial;
+  if (serial) {
+    await admin.fill('textarea[aria-label="CSV"]', `serial,location,labels\n${serial},Lobby,floor=1\nSMOKE-NEW-1,Warehouse,site=sg\n`);
+    await admin.click('#view button:has-text("Preview")');
+    await admin.waitForSelector('#view .callout:has-text("Preview")', { timeout: 5000 }).catch(e => fail('import preview did not show' + why(e)));
+    await admin.click('#view button:has-text("Apply")');
+    await admin.waitForSelector('#view .callout:has-text("Imported")', { timeout: 5000 }).catch(e => fail('import did not apply' + why(e)));
+    const g = (await api('GET', '/api/v1/devices/' + ids.globex)).device;
+    if (!g.inventory || g.inventory.location !== 'Lobby' || g.labels.floor !== '1') fail(`import did not update the device: ${JSON.stringify(g.inventory)}`);
+    await admin.waitForSelector('#view td:has-text("SMOKE-NEW-1")', { timeout: 5000 }).catch(e => fail('pre-registered serial not listed' + why(e)));
+  } else {
+    fail('smoke devices report no serial number');
+  }
+
+  // Quick search (Ctrl+K) finds a device and opens it.
+  await admin.goto(base + '/#/');
+  await admin.waitForTimeout(500);
+  await admin.keyboard.press('Control+k');
+  await admin.fill('.palette input', 'acme-kiosk');
+  await admin.waitForTimeout(700);
+  const hits = await admin.$$eval('.palette-item', r => r.map(x => x.textContent)).catch(() => []);
+  if (!hits.some(x => x.includes('acme-kiosk'))) fail(`quick search found ${JSON.stringify(hits)}`);
+  await admin.keyboard.press('Enter');
+  await admin.waitForTimeout(700);
+  if (!(await admin.evaluate(() => location.hash)).startsWith('#/devices/')) fail('quick search did not open the device');
+
+  // Client account: only its customer's devices, no fleet pages.
+  const client = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  watch(client, 'client');
+  await client.goto(base + '/');
+  await client.fill('#login-email', 'it@acme.example');
+  await client.fill('#login-password', 'smoke-test-password');
+  await client.click('#login-form button[type=submit]');
+  await client.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+  const nav = await client.$$eval('#nav a', as => as.filter(a => getComputedStyle(a).display !== 'none').map(a => a.textContent.trim()));
+  for (const hidden of ['Deployments', 'Releases', 'Config', 'Users']) if (nav.includes(hidden)) fail(`client sees ${hidden} in the navigation`);
+  await visit(client, 'client', '#/devices', 'Devices');
+  const devs = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
+  if (devs.length !== 1 || !devs[0].includes('acme-kiosk')) fail(`client sees devices: ${JSON.stringify(devs)}`);
+  // Client puts its own device into maintenance from the device page.
+  await visit(client, 'client', '#/devices/' + ids.acme, 'acme-kiosk');
+  await client.click('#view button:has-text("Start maintenance")');
+  await client.waitForSelector('#view button:has-text("End maintenance")', { timeout: 5000 }).catch(e => fail('client could not start maintenance' + why(e)));
+  await visit(client, 'client', '#/certificates', 'Certificates');
+  const clientCerts = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
+  if (clientCerts.length !== 1 || !clientCerts[0].includes('acme-kiosk')) fail(`client certificates: ${JSON.stringify(clientCerts)}`);
+  await visit(client, 'client', '#/reports', 'Reports');
+  await client.waitForTimeout(500);
+  const clientReport = await client.textContent('#view');
+  if (!clientReport.includes('customer=acme') || clientReport.includes('globex')) fail('client report is not limited to the client');
+  await visit(client, 'client', '#/monitoring', 'Monitoring');
+  if ((await client.textContent('#view')).includes('Smoke maintenance')) fail('client sees vendor maintenance');
+  await visit(client, 'client', '#/deployments');
+  if (!(await client.evaluate(() => location.hash)).match(/^#\/?$/)) fail('client reached a fleet page');
+
+  // RMA: the admin swaps acme's kiosk for the spare from the device page.
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  await admin.click('#view button:has-text("Replace…")');
+  const replSel = '#view select[aria-label="Replacement device"]';
+  await admin.waitForSelector(`${replSel} option[value="${ids.stock}"]`, { state: 'attached', timeout: 5000 });
+  await admin.selectOption(replSel, ids.stock);
+  await Promise.all([
+    admin.waitForURL(u => new URL(u).hash === '#/devices/' + ids.stock, { timeout: 5000 }),
+    admin.click('#view form button.primary:has-text("Replace")'),
+  ]).catch(e => fail('replace did not open the replacement' + why(e)));
+  await admin.waitForTimeout(700);
+  if (!(await admin.textContent('#view h1')).includes('acme-kiosk')) fail('replacement did not take over the name');
+  await visit(client, 'client', '#/devices', 'Devices');
+  const after = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
+  if (after.length !== 1 || !after[0].includes(ids.stock)) fail(`client devices after the swap: ${JSON.stringify(after)}`);
+
+  // Bulk: the admin selects every device, adds a label, then restarts the agents.
+  await visit(admin, 'admin', '#/devices', 'Devices');
+  admin.on('dialog', d => d.accept());
+  await admin.click('input[aria-label="Select all shown"]');
+  await admin.selectOption('select[aria-label="Bulk operation"]', 'set_labels');
+  await admin.fill('input[aria-label="Bulk operation value"]', 'floor=2');
+  await admin.click('.bulk-bar button:has-text("Apply")');
+  await admin.waitForTimeout(1500);
+  const fleet = await api('GET', '/api/v1/devices');
+  const labelled = fleet.filter(d => d.labels.floor === '2').length;
+  if (labelled !== fleet.length) fail(`bulk label reached ${labelled} of ${fleet.length} devices`);
+  await admin.click('input[aria-label="Select all shown"]');
+  await admin.selectOption('select[aria-label="Bulk operation"]', 'restart-agent');
+  // Wait on the URL, not a script polled in the page: the confirm dialog
+  // blocks the page while it is open, and a poll caught by it can fail.
+  await Promise.all([
+    admin.waitForURL(u => new URL(u).hash.startsWith('#/bulk/'), { timeout: 5000 }),
+    admin.click('.bulk-bar button:has-text("Apply")'),
+  ]).catch(e => fail('bulk run did not open its progress page' + why(e)));
+  await admin.waitForTimeout(800);
+  if (!(await admin.textContent('#view h1')).includes('restart-agent')) fail('bulk progress page heading');
+  const rows = (await admin.$$('#view table tbody tr')).length;
+  if (rows !== fleet.length) fail(`bulk progress page lists ${rows} devices, expected ${fleet.length}`);
+
+  // Device groups: save acme's devices as a group, then filter the device list by it.
+  await visit(admin, 'admin', '#/groups', 'Device groups');
+  await admin.click('#view button:has-text("New group")');
+  await admin.fill('#view input[aria-label="Name"]', 'Smoke acme kiosks');
+  await admin.fill('#view input[aria-label="Labels"]', 'customer=acme');
+  for (const p of await a11y.check(admin, 'admin #/groups form')) fail('accessibility: ' + p);
+  await admin.click('#view form button:has-text("Save")');
+  await admin.waitForSelector('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]', { timeout: 5000 }).catch(e => fail('group not listed' + why(e)));
+  const acmeCount = (await api('GET', '/api/v1/devices?label=customer=acme')).length;
+  const groupLink = await admin.textContent('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]');
+  if (!groupLink.startsWith(acmeCount + ' device')) fail(`group lists "${groupLink}", expected ${acmeCount} devices`);
+  await admin.click('#view tr:has-text("Smoke acme kiosks") a[href^="#/devices?group="]');
+  await admin.waitForTimeout(800);
+  const grouped = await admin.$eval('#view table', t => t.querySelectorAll('tbody tr.clickable').length); // the device list, not recent bulk operations
+  if (grouped !== acmeCount) fail(`devices filtered by group: ${grouped} rows, expected ${acmeCount}`);
+  for (const p of await a11y.check(admin, 'admin #/devices?group=')) fail('accessibility: ' + p);
+
+  // Configuration drift: globex's edited file is listed on the Config page.
+  await visit(admin, 'admin', '#/config', 'Configuration');
+  const driftRows = await admin.$$eval('section[aria-labelledby="drift-h"] tbody tr', rows => rows.map(r => r.textContent));
+  if (driftRows.length !== 1 || !driftRows[0].includes('globex-kiosk') || !driftRows[0].includes('changed on device') || !driftRows[0].includes('left as is')) {
+    fail(`drift table: ${driftRows.join(' | ')}`);
+  }
+  const driftSummary = await admin.textContent('section[aria-labelledby="drift-h"] p');
+  if (!driftSummary.includes('0 of 1 device')) fail(`drift summary: ${driftSummary}`);
+  // Its history: the version it was created as, with its content shown.
+  await admin.click('#view tr:has-text("Kiosk settings") button:has-text("History")');
+  await admin.waitForSelector('section[aria-labelledby="history-h"] pre.diff', { timeout: 5000 }).catch(e => fail('profile history not shown' + why(e)));
+  const hist = await admin.textContent('section[aria-labelledby="history-h"]');
+  if (!hist.includes('created') || !hist.includes('+url = https://shop.example')) fail(`profile history: ${hist.slice(0, 300)}`);
+  for (const p of await a11y.check(admin, 'admin #/config history')) fail('accessibility: ' + p);
+
+  // Support bundle: one zip for the device (acme's has no live connection, so no logs are asked for).
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  const [bundle] = await Promise.all([
+    admin.waitForEvent('download', { timeout: 8000 }).catch(() => null),
+    admin.click('#view button:has-text("Support bundle")'),
+  ]);
+  if (!bundle) fail('support bundle did not download');
+  else if (!/^armada-acme-kiosk-.*\.zip$/.test(bundle.suggestedFilename())) fail(`support bundle name: ${bundle.suggestedFilename()}`);
+
+  // Scheduled actions: create a nightly reboot for acme, then run it now.
+  await visit(admin, 'admin', '#/schedules', 'Scheduled actions');
+  await admin.click('#view button:has-text("New scheduled action")');
+  await admin.fill('input[aria-label="Name"]', 'Smoke nightly reboot');
+  await admin.fill('input[aria-label="Device labels"]', 'customer=acme');
+  await admin.fill('input[aria-label="Time zone"]', 'Asia/Singapore');
+  await admin.click('#view form button:has-text("Save")');
+  await admin.waitForSelector('#view td:has-text("Smoke nightly reboot")', { timeout: 5000 }).catch(e => fail('scheduled action not listed' + why(e)));
+  await admin.click('#view tr:has-text("Smoke nightly reboot") button:has-text("Run now")');
+  await admin.waitForSelector('#view tr:has-text("Smoke nightly reboot") a[href^="#/bulk/"]', { timeout: 5000 }).catch(e => fail('run now did not record a run' + why(e)));
+  const sched = (await api('GET', '/api/v1/scheduled-actions')).find(x => x.name === 'Smoke nightly reboot');
+  if (!sched || !sched.next_run_at || !sched.last_run || sched.last_run.applied < 1) fail(`scheduled action: ${JSON.stringify(sched)}`);
+
+  // Event webhooks: add one; its signing secret is shown once.
+  await visit(admin, 'admin', '#/webhooks', 'Event webhooks');
+  await admin.fill('input[aria-label="Webhook name"]', 'Smoke SIEM');
+  await admin.fill('input[aria-label="Webhook URL"]', 'https://hooks.example.invalid/armada');
+  await admin.fill('input[aria-label="Event types"]', 'device.* alert.*');
+  await admin.click('#view button:has-text("Add webhook")');
+  await admin.waitForSelector('#view .secret', { timeout: 5000 }).catch(e => fail('webhook secret not shown' + why(e)));
+  if (!(await admin.textContent('#view .secret')).startsWith('whsec_')) fail('webhook secret format');
+  await admin.waitForSelector('#view td:has-text("Smoke SIEM")', { timeout: 5000 }).catch(e => fail('webhook not listed' + why(e)));
+
+  // API reference: generated from the server's routes, filterable.
+  await visit(admin, 'admin', '#/api', 'API reference');
+  const endpoints = await admin.$$eval('#view tbody tr', rows => rows.length);
+  if (endpoints < 80) fail(`API reference lists ${endpoints} endpoints`);
+  await admin.fill('input[aria-label="Filter endpoints"]', 'timeline');
+  const filtered = await admin.$$eval('#view tbody tr', rows => rows.map(r => r.textContent));
+  if (filtered.length !== 1 || !filtered[0].includes('/api/v1/devices/{id}/timeline')) fail(`API filter: ${filtered.join(' | ')}`);
+
+  // Customer/project picker: choosing acme narrows every page, and stays
+  // in the address; the overview shows what needs attention.
+  await visit(admin, 'admin', '#/', 'Fleet overview');
+  await admin.waitForSelector('#scopebar select[aria-label="Customer"]', { timeout: 5000 }).catch(e => fail('customer picker missing' + why(e)));
+  await admin.selectOption('#scopebar select[aria-label="Customer"]', 'acme');
+  await admin.waitForSelector('#view h1:has-text("acme")', { timeout: 5000 }).catch(e => fail('overview did not switch to acme' + why(e)));
+  if (!admin.url().includes('customer=acme')) fail('picker choice is not in the address');
+  await admin.waitForSelector('.insight[data-insight="connectivity"]', { timeout: 5000 }).catch(e => fail('needs-attention section missing' + why(e)));
+  // A newer myapp: acme's devices are behind, and one click rolls it out to them.
+  const form = new FormData();
+  form.append('package', 'myapp');
+  form.append('version', '1.1.0');
+  form.append('file', new Blob(['smoke myapp 1.1.0']), 'myapp.bin');
+  const up = await fetch(base + '/api/v1/releases', { method: 'POST', headers: { Authorization: 'Bearer ' + adminToken }, body: form });
+  if (up.status !== 201) fail(`release upload: ${up.status}`);
+  await admin.reload();
+  await admin.waitForSelector('.insight[data-insight="software"] button:has-text("Update these")', { timeout: 8000 }).catch(e => fail('no Update these button' + why(e)));
+  await Promise.all([
+    admin.waitForURL(u => new URL(u).hash.startsWith('#/deployments'), { timeout: 5000 }),
+    admin.click('.insight[data-insight="software"] button:has-text("Update these")'),
+  ]).catch(e => fail('Update these did not start a rollout' + why(e)));
+  const catchUp = (await api('GET', '/api/v1/deployments')).find(d => d.name.startsWith('Catch up myapp 1.1.0'));
+  if (!catchUp || !catchUp.selector.device_ids || catchUp.selector.device_ids.length < 1) fail(`catch-up rollout: ${JSON.stringify(catchUp)}`);
+  // Rollout preview: globex is in maintenance, so it would get 1.1.0 later; nothing is created.
+  const before = (await api('GET', '/api/v1/deployments')).length;
+  await admin.goto(base + '/#/deployments');
+  await admin.waitForTimeout(600);
+  await admin.click('#view button:has-text("New deployment")');
+  await admin.waitForSelector('#view select[aria-label="Release"] option', { state: 'attached', timeout: 5000 });
+  const relOption = await admin.$eval('#view select[aria-label="Release"]', sel => [...sel.options].find(o => o.textContent.startsWith('myapp 1.1.0')).value);
+  await admin.selectOption('#view select[aria-label="Release"]', relOption);
+  await admin.fill('#view input[aria-label="Labels"]', 'customer=globex');
+  await admin.click('#view button:has-text("Preview")');
+  await admin.waitForSelector('#preview-h', { timeout: 5000 }).catch(e => fail('no rollout preview' + why(e)));
+  const previewRows = await admin.$$eval('section[aria-labelledby="preview-h"] tbody tr', rows => rows.map(r => r.textContent));
+  if (previewRows.length !== 1 || !previewRows[0].includes('globex-kiosk') || !previewRows[0].includes('later') || !previewRows[0].includes('in maintenance')) {
+    fail(`rollout preview: ${previewRows.join(' | ')}`);
+  }
+  for (const p of await a11y.check(admin, 'admin #/deployments preview')) fail('accessibility: ' + p);
+  if ((await api('GET', '/api/v1/deployments')).length !== before) fail('preview created a deployment');
+  await admin.goto(base + '/?customer=acme#/devices');
+  await admin.waitForTimeout(1200);
+  const pickedRows = await admin.$$eval('#view table tbody tr', rows => rows.map(r => r.textContent));
+  if (!pickedRows.length || pickedRows.some(r => r.includes('globex'))) fail(`picker did not narrow the device list: ${pickedRows.length} rows`);
+  await admin.click('#scopebar button:has-text("Show all")');
+  await admin.waitForTimeout(800);
+  if (admin.url().includes('customer=')) fail('Show all did not clear the picker');
+
+  await browser.close();
+  if (failures.length) {
+    console.error(`${failures.length} failure(s)`);
+    process.exit(1);
+  }
+  console.log(`dashboard smoke test passed (${pages.length} admin pages, client account)`);
+})().catch(e => { console.error(e); process.exit(1); });

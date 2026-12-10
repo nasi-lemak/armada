@@ -10,11 +10,28 @@
 <body>
   <div id="login" class="login hidden">
     <form id="login-form" class="login-card">
-      <div class="brand brand-lg"><span class="logo" aria-hidden="true"></span>Armada</div>
-      <p class="muted">Sign in with the admin token. It is printed on first start and saved in <code>&lt;data-dir&gt;/admin-token</code>.</p>
-      <label>Admin token<input id="login-token" type="password" autocomplete="current-password" required></label>
-      <p id="login-error" class="error hidden"></p>
+      <h1 class="brand brand-lg"><span class="logo" aria-hidden="true"></span>Armada</h1>
+      <a id="login-sso" class="btn primary hidden" href="/api/v1/auth/sso/login">Sign in with single sign-on</a>
+      <button type="button" id="login-passkey" class="btn hidden">Sign in with a passkey</button>
+      <div id="login-or" class="or hidden"><span>or</span></div>
+      <div id="login-user" class="stack">
+        <label>Email<input id="login-email" type="email" autocomplete="username"></label>
+        <label>Password<input id="login-password" type="password" autocomplete="current-password"></label>
+      </div>
+      <div id="login-admin" class="stack hidden">
+        <p class="muted">The admin token is printed on first start and saved in <code>&lt;data-dir&gt;/admin-token</code>. Personal API tokens (<code>ut_…</code>) work here too.</p>
+        <label>Token<input id="login-token" type="password" autocomplete="off"></label>
+      </div>
+      <div id="login-2fa" class="stack hidden">
+        <button type="button" id="login-2fa-passkey" class="btn primary hidden">Use your passkey or security key</button>
+        <div id="login-code-box" class="stack">
+          <p class="muted">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+          <label>Code<input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="11"></label>
+        </div>
+      </div>
+      <p id="login-error" class="error hidden" role="alert"></p>
       <button type="submit" class="btn primary">Sign in</button>
+      <button type="button" id="login-switch" class="btn ghost small">Sign in with a token instead</button>
     </form>
   </div>
 
@@ -24,16 +41,50 @@
       <nav id="nav">
         <a href="#/" data-route="overview">Overview</a>
         <a href="#/devices" data-route="devices">Devices</a>
-        <a href="#/deployments" data-route="deployments">Deployments</a>
-        <a href="#/releases" data-route="releases">Releases</a>
-        <a href="#/enroll" data-route="enroll">Enrollment</a>
+        <a href="#/deployments" data-route="deployments" class="fleet-only">Deployments</a>
+        <a href="#/releases" data-route="releases" class="fleet-only">Releases</a>
+        <a href="#/monitoring" data-route="monitoring">Monitoring</a>
+        <a href="#/config" data-route="config" class="fleet-only">Config</a>
+        <a href="#/apps" data-route="apps" class="fleet-only">Apps</a>
+        <a href="#/enroll" data-route="enroll" class="need-operator">Enroll</a>
         <a href="#/activity" data-route="activity">Activity</a>
+        <a href="#/certificates" data-route="certificates">Certificates</a>
+        <a href="#/reports" data-route="reports">Reports</a>
+        <a href="#/users" data-route="users" class="need-admin">Users</a>
+        <a href="#/sites" data-route="sites" class="need-admin">Sites</a>
+        <a href="#/setup" data-route="setup" class="need-admin">Setup check</a>
       </nav>
+      <div id="nav-more" class="nav-more hidden">
+        <button type="button" class="nav-more-btn" aria-haspopup="true" aria-expanded="false">More ▾</button>
+        <div class="nav-more-menu" role="menu"></div>
+      </div>
+      <button id="search-open" class="btn ghost small icon-btn" title="Search (Ctrl+K or /)" aria-label="Search">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+      <a href="#/account" id="whoami" class="whoami" title="My account"></a>
       <button id="logout" class="btn ghost small">Sign out</button>
     </header>
+    <div id="scopebar" class="scopebar hidden" aria-label="Customer and project filter"></div>
     <main id="view"></main>
   </div>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="app.js"></script>
+  <script src="charts.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/overview.js"></script>
+  <script src="js/devices.js"></script>
+  <script src="js/rollouts.js"></script>
+  <script src="js/enroll.js"></script>
+  <script src="js/certificates.js"></script>
+  <script src="js/reports.js"></script>
+  <script src="js/integrations.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/users.js"></script>
+  <script src="js/account.js"></script>
+  <script src="js/monitoring.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/history.js"></script>
+  <script src="js/search.js"></script>
+  <script src="js/runbooks.js"></script>
+  <script src="js/main.js"></script>
 </body>
 </html>

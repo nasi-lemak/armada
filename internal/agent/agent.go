@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,8 @@ const maxSelfUpdateStarts = 3
 
 // Agent is the on-device fleet agent.
 type Agent struct {
+	conn    connTracker // failed attempts to reach the server, for the next heartbeat
+	backlog *backlog    // readings taken while cut off, uploaded when back
 	cfg     *Config
 	log     *slog.Logger
 	state   *stateFile
@@ -44,12 +47,19 @@ type Agent struct {
 	Reexec func(exe string) error
 	// Now is the clock used for maintenance windows. Overridable for tests.
 	Now func() time.Time
+	// Reboot restarts the device (default: the configured reboot_command). Overridable for tests.
+	Reboot func(ctx context.Context) error
 
 	mu       sync.Mutex
 	busy     bool
 	status   string
 	interval time.Duration
 	wg       sync.WaitGroup
+	health   *healthRunner
+	gw       *gateway
+	wake     chan struct{} // the server asked for a check-in now
+
+	lastDriftCheck time.Time // guarded by configMu
 }
 
 // New creates an agent from a validated config.
@@ -65,7 +75,22 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
 	windows, _ := ParseWindows(cfg.MaintenanceWindow)
-	a := &Agent{cfg: cfg, log: log, state: st, windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second}
+	a := &Agent{cfg: cfg, log: log, state: st, windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second,
+		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
+		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
+	a.health.allowCommands = cfg.AllowExec
+	if cfg.Peripherals != nil {
+		a.gw = newGateway(a, cfg.Peripherals)
+	}
+	a.Reboot = func(ctx context.Context) error {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		out, code, err := runCommand(cctx, a.cfg.RebootCommand, nil)
+		if err != nil || code != 0 {
+			return errors.New(describeRun(out, code, err))
+		}
+		return nil
+	}
 	a.client, err = newClient(cfg, func() string { return a.state.get().DeviceKey })
 	if err != nil {
 		return nil, err
@@ -75,6 +100,7 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 			exe = real
 		}
 		a.ExePath = exe
+		cleanupOldExes(exe)
 	}
 	return a, nil
 }
@@ -88,6 +114,35 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.log.Info("agent running", "device_id", a.DeviceID(), "version", Version, "server", a.cfg.ServerURL)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.healthLoop(ctx)
+	}()
+	if !a.cfg.DisablePush {
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			a.pushLoop(ctx)
+		}()
+	}
+	if a.gw != nil {
+		a.wg.Add(2)
+		go func() {
+			defer a.wg.Done()
+			a.gw.work(ctx)
+		}()
+		go func() {
+			defer a.wg.Done()
+			for ctx.Err() == nil {
+				a.gw.scanIfDue(ctx)
+				select {
+				case <-ctx.Done():
+				case <-time.After(15 * time.Second):
+				}
+			}
+		}()
+	}
 	backoff := time.Second
 	for {
 		err := a.CheckIn(ctx)
@@ -103,15 +158,39 @@ func (a *Agent) Run(ctx context.Context) error {
 			backoff = min(backoff*2, 5*time.Minute)
 		} else {
 			backoff = time.Second
+			if a.backlog.pending() > 0 {
+				wait = 2 * time.Second // more of the backlog to send
+			}
 		}
 		select {
 		case <-ctx.Done():
 			a.wg.Wait()
 			return nil
 		case <-time.After(wait):
+		case <-a.health.changed:
+			// A health status changed: report it now rather than at the next interval.
+		case <-a.wake:
+			// The server has something for us (an action, a log request).
 		}
 	}
 }
+
+// healthLoop runs due health checks every 15 seconds.
+func (a *Agent) healthLoop(ctx context.Context) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		a.health.runDue(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// RunHealthChecks runs all due health checks once (used by -once and tests).
+func (a *Agent) RunHealthChecks(ctx context.Context) { a.health.runDue(ctx) }
 
 func jitter(d time.Duration) time.Duration {
 	// ±10% so a fleet that rebooted together doesn't check in in lockstep.
@@ -138,7 +217,11 @@ func (a *Agent) Enroll(ctx context.Context) error {
 	if err := a.enroll(ctx); err != nil {
 		return err
 	}
-	return a.checkSelfUpdateOnStart()
+	if err := a.checkSelfUpdateOnStart(); err != nil {
+		return err
+	}
+	a.finishRebootUpdate(ctx)
+	return nil
 }
 
 func (a *Agent) enroll(ctx context.Context) error {
@@ -188,6 +271,10 @@ func (a *Agent) enroll(ctx context.Context) error {
 // CheckIn sends one heartbeat and acts on the response. Updates and actions
 // run in the background.
 func (a *Agent) CheckIn(ctx context.Context) error {
+	// Deliver queued update results first, so the server never judges an
+	// update from the versions in this heartbeat before hearing its outcome
+	// (e.g. an image that booted but failed its health check).
+	a.flushOutbox(ctx)
 	a.mu.Lock()
 	busy, status := a.busy, a.status
 	a.mu.Unlock()
@@ -197,18 +284,60 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 		Packages: a.packageVersions(ctx),
 		Busy:     busy,
 		Status:   status,
+		Health:   a.health.snapshot(),
+		Config:   a.configReport(),
+		Certs:    a.certReports(),
 	}
+	if a.gw != nil {
+		req.Peripherals = a.gw.reports()
+	}
+	req.Connectivity = a.conn.report()
+	req.Backlog = a.backlog.batch(api.MaxBacklogPerHeartbeat)
+	req.SelfHealing = a.health.takeReports()
 	var resp api.HeartbeatResponse
 	if err := a.client.do(ctx, "POST", "/api/v1/agent/heartbeat", req, &resp); err != nil {
+		a.health.putBack(req.SelfHealing)
+		if a.conn.failed(err) {
+			// Cut off: keep this reading for when the server is back.
+			a.backlog.add(api.BacklogSample{At: time.Now().UTC(), Health: req.Health, Metrics: req.Metrics})
+		}
 		return err
 	}
+	a.conn.reached()
+	a.backlog.sent(len(req.Backlog))
 	if resp.HeartbeatIntervalSeconds > 0 {
 		a.mu.Lock()
 		a.interval = time.Duration(resp.HeartbeatIntervalSeconds) * time.Second
 		a.mu.Unlock()
 	}
+	a.health.setMonitors(resp.Monitors)
+	a.health.setSelfHealing(resp.SelfHealing)
+	if k := resp.NewDeviceKey; k != "" && k != a.state.get().DeviceKey {
+		// Save the new key before using it: once the server sees it, the
+		// old one stops working.
+		if err := a.state.update(func(s *State) { s.DeviceKey = k }); err != nil {
+			a.log.Error("could not save the new device key; keeping the old one", "err", err)
+		} else {
+			a.log.Info("device key replaced")
+			select { // check in with it now, which retires the old key
+			case a.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+	if a.gw != nil && len(resp.PeripheralUpdates) > 0 {
+		a.gw.enqueue(resp.PeripheralUpdates)
+	}
+	if resp.Config != nil {
+		sync := *resp.Config
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			a.applyConfig(ctx, &sync)
+		}()
+	}
 	a.confirmSelfUpdate()
-	a.flushOutbox(ctx)
+	a.flushOutbox(ctx) // the self-update confirmation queued just above
 	if resp.Update != nil {
 		a.maybeStartUpdate(ctx, *resp.Update)
 	}
@@ -293,12 +422,12 @@ func (a *Agent) flushOutbox(ctx context.Context) {
 
 func (a *Agent) maybeStartUpdate(ctx context.Context, u api.UpdateInstruction) {
 	desc := fmt.Sprintf("%s %s", u.Package, u.Version)
-	if !*a.cfg.AutoUpdate {
+	if !a.autoUpdate() {
 		a.setStatus("update available: " + desc + " (auto_update disabled)")
 		return
 	}
-	if !InWindow(a.windows, a.Now()) {
-		a.setStatus("update to " + desc + " deferred until maintenance window " + a.cfg.MaintenanceWindow)
+	if text, ws := a.maintenanceWindow(); !InWindow(ws, a.Now()) {
+		a.setStatus("update to " + desc + " deferred until maintenance window " + text)
 		return
 	}
 	if u.Package != api.AgentPackage {
@@ -340,55 +469,82 @@ func (a *Agent) applyUpdate(ctx context.Context, u api.UpdateInstruction) {
 		a.report(ctx, api.UpdateReport{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Status: status, Message: msg})
 	}
 	rep(api.UpdateDownloading, "")
-	path, err := a.fetchArtifact(ctx, u)
+	path, note, err := a.fetchArtifactNote(ctx, u)
 	if err != nil {
 		rep(api.UpdateFailed, err.Error())
 		return
 	}
-	rep(api.UpdateInstalling, "")
+	rep(api.UpdateInstalling, note)
 	if u.Package == api.AgentPackage {
 		if err := a.selfUpdate(ctx, u, path); err != nil {
 			rep(api.UpdateFailed, err.Error())
 		}
 		return
 	}
-	status, msg := a.installPackage(ctx, u, path)
-	rep(status, msg)
+	if status, msg := a.installPackage(ctx, u, path); status != "" {
+		rep(status, msg)
+	}
 }
 
 // fetchArtifact downloads and verifies a release, returning the local path.
 func (a *Agent) fetchArtifact(ctx context.Context, u api.UpdateInstruction) (string, error) {
+	path, _, err := a.fetchArtifactNote(ctx, u)
+	return path, err
+}
+
+// fetchArtifactNote is fetchArtifact, also returning a note on how it was
+// downloaded (e.g. how much a delta update saved).
+func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) (string, string, error) {
 	pubB64 := a.cfg.SigningPublicKey
 	if pubB64 == "" {
 		pubB64 = a.state.get().SigningPublicKey
 	}
 	pub, err := base64.StdEncoding.DecodeString(pubB64)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return "", errors.New("no valid release-signing key; refusing to install")
+		return "", "", errors.New("no valid release-signing key; refusing to install")
 	}
 	sig, err := base64.StdEncoding.DecodeString(u.Signature)
 	if err != nil || !ed25519.Verify(pub, api.SigningPayload(u.Package, u.Version, u.SHA256), sig) {
-		return "", errors.New("release signature is invalid; refusing to install")
+		return "", "", errors.New("release signature is invalid; refusing to install")
 	}
 	dir := filepath.Join(a.cfg.StateDir, "downloads")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", "", err
 	}
 	path := filepath.Join(dir, filepath.Base(u.ReleaseID)+".part")
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	if err := a.client.downloadTo(dctx, u.ArtifactPath, path, u.Size); err != nil {
-		return "", fmt.Errorf("download: %w", err)
+	note := ""
+	if seed := a.deltaSeed(u); seed != "" && !a.cfg.DisableDelta {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) { // not resuming a full download
+			n, err := a.client.deltaDownload(dctx, u, seed, path)
+			if err == nil {
+				if sum, size, _ := fileSHA256(path); size == u.Size && sum == u.SHA256 {
+					a.log.Info(n, "package", u.Package, "version", u.Version)
+					note = n
+				} else {
+					a.log.Warn("delta-built artifact does not match; downloading in full", "package", u.Package)
+					os.Remove(path)
+				}
+			} else {
+				a.log.Info("delta update not used; downloading in full", "package", u.Package, "reason", err)
+			}
+		}
+	}
+	if note == "" {
+		if err := a.client.downloadTo(dctx, u.ArtifactPath, path, u.Size); err != nil {
+			return "", "", fmt.Errorf("download: %w", err)
+		}
 	}
 	sum, size, err := fileSHA256(path)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if size != u.Size || sum != u.SHA256 {
 		os.Remove(path) // corrupt; start over next time
-		return "", fmt.Errorf("artifact checksum mismatch (got %s, %d bytes)", sum, size)
+		return "", "", fmt.Errorf("artifact checksum mismatch (got %s, %d bytes)", sum, size)
 	}
-	return path, nil
+	return path, note, nil
 }
 
 func fileSHA256(path string) (string, int64, error) {
@@ -453,29 +609,25 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if err != nil || code != 0 {
 		return fail("install failed: " + describeRun(out, code, err))
 	}
-	if len(pc.HealthCommand) > 0 {
-		var last string
-		healthy := false
-		for i := 0; i < pc.HealthRetries; i++ {
-			if i > 0 {
-				select {
-				case <-ctx.Done():
-					return api.UpdateFailed, "interrupted during health check"
-				case <-time.After(pc.HealthInterval.Duration):
-				}
-			}
-			cctx, cancel := context.WithTimeout(ctx, timeout)
-			out, code, err := runCommand(cctx, pc.HealthCommand, env)
-			cancel()
-			if err == nil && code == 0 {
-				healthy = true
-				break
-			}
-			last = describeRun(out, code, err)
+	if pc.RebootRequired {
+		// A/B image updates activate on reboot; the health check and the
+		// confirmation run when the agent starts again (finishRebootUpdate).
+		if err := a.state.update(func(s *State) {
+			s.PendingReboot = &PendingRebootUpdate{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Package: u.Package,
+				Version: u.Version, PreviousVersion: prevVersion, Artifact: artifact, PreviousArtifact: prev.Artifact, At: time.Now().UTC()}
+		}); err != nil {
+			return api.UpdateFailed, "could not save update state: " + err.Error()
 		}
-		if !healthy {
-			return fail(fmt.Sprintf("health check failed after %d attempts: %s", pc.HealthRetries, last))
+		a.report(ctx, api.UpdateReport{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Status: api.UpdateInstalling, Message: "rebooting to activate " + u.Version})
+		a.log.Info("rebooting to activate update", "package", u.Package, "version", u.Version)
+		if err := a.Reboot(ctx); err != nil {
+			_ = a.state.update(func(s *State) { s.PendingReboot = nil })
+			return fail("reboot failed: " + err.Error())
 		}
+		return "", "" // reported after the reboot
+	}
+	if ok, last := a.runHealth(ctx, pc, env); !ok {
+		return fail(fmt.Sprintf("health check failed after %d attempts: %s", pc.HealthRetries, last))
 	}
 	_ = a.state.update(func(s *State) {
 		old := s.Installed[u.Package]
@@ -489,6 +641,90 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		}
 	})
 	return api.UpdateSucceeded, "installed " + u.Version
+}
+
+// runHealth runs a package's health command with retries.
+func (a *Agent) runHealth(ctx context.Context, pc PackageConfig, env []string) (bool, string) {
+	if len(pc.HealthCommand) == 0 {
+		return true, ""
+	}
+	var last string
+	for i := 0; i < pc.HealthRetries; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return false, "interrupted during health check"
+			case <-time.After(pc.HealthInterval.Duration):
+			}
+		}
+		cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
+		out, code, err := runCommand(cctx, pc.HealthCommand, env)
+		cancel()
+		if err == nil && code == 0 {
+			return true, ""
+		}
+		last = describeRun(out, code, err)
+	}
+	return false, last
+}
+
+// finishRebootUpdate completes an update that needed a reboot: it checks the
+// new version booted, runs the health check, then confirms it (e.g. marks
+// the A/B slot good). A device that booted the old version, or fails its
+// health check, is reported rolled back.
+func (a *Agent) finishRebootUpdate(ctx context.Context) {
+	p := a.state.get().PendingReboot
+	if p == nil {
+		return
+	}
+	pc, ok := a.cfg.Packages[p.Package]
+	report := func(status, msg string) {
+		a.log.Info("reboot update "+status, "package", p.Package, "version", p.Version, "msg", msg)
+		_ = a.state.update(func(s *State) {
+			s.PendingReboot = nil
+			s.Outbox = append(s.Outbox, api.UpdateReport{DeploymentID: p.DeploymentID, ReleaseID: p.ReleaseID, Status: status, Message: msg})
+		})
+	}
+	if !ok {
+		report(api.UpdateFailed, "package "+p.Package+" is no longer configured")
+		return
+	}
+	cur := a.packageVersions(ctx)[p.Package]
+	if cur != p.Version {
+		report(api.UpdateRolledBack, fmt.Sprintf("device booted %s instead of %s (the bootloader fell back to the previous image)", orUnknown(cur), p.Version))
+		return
+	}
+	env := []string{"ARMADA_PACKAGE=" + p.Package, "ARMADA_VERSION=" + p.Version, "ARMADA_ARTIFACT=" + p.Artifact,
+		"ARMADA_PREVIOUS_VERSION=" + p.PreviousVersion, "ARMADA_PREVIOUS_ARTIFACT=" + p.PreviousArtifact}
+	if healthy, last := a.runHealth(ctx, pc, env); !healthy {
+		msg := fmt.Sprintf("health check failed after reboot: %s", last)
+		if len(pc.RollbackCommand) > 0 {
+			cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
+			out, code, err := runCommand(cctx, pc.RollbackCommand, env)
+			cancel()
+			if err != nil || code != 0 {
+				report(api.UpdateFailed, msg+"; rollback failed: "+describeRun(out, code, err))
+				return
+			}
+			report(api.UpdateRolledBack, msg+"; rolling back to "+orUnknown(p.PreviousVersion))
+			return
+		}
+		report(api.UpdateFailed, msg)
+		return
+	}
+	if len(pc.ConfirmCommand) > 0 {
+		cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
+		out, code, err := runCommand(cctx, pc.ConfirmCommand, env)
+		cancel()
+		if err != nil || code != 0 {
+			report(api.UpdateFailed, "could not confirm the new image (it may be reverted on the next boot): "+describeRun(out, code, err))
+			return
+		}
+	}
+	_ = a.state.update(func(s *State) {
+		s.Installed[p.Package] = InstalledPackage{Version: p.Version, Artifact: p.Artifact, PreviousVersion: p.PreviousVersion, PreviousArtifact: p.PreviousArtifact}
+	})
+	report(api.UpdateSucceeded, "booted and confirmed "+p.Version)
 }
 
 func orUnknown(s string) string {
@@ -587,7 +823,7 @@ func (a *Agent) checkSelfUpdateOnStart() error {
 	if err := copyFile(p.BackupPath, a.ExePath+".rollback", 0o755); err != nil {
 		return fmt.Errorf("rollback: %w", err)
 	}
-	if err := os.Rename(a.ExePath+".rollback", a.ExePath); err != nil {
+	if err := replaceExe(a.ExePath+".rollback", a.ExePath); err != nil {
 		return fmt.Errorf("rollback: %w", err)
 	}
 	msg := fmt.Sprintf("agent %s did not complete a heartbeat after %d starts; rolled back to %s", Version, maxSelfUpdateStarts, p.FromVersion)
@@ -673,6 +909,19 @@ func (a *Agent) runAction(ctx context.Context, act api.Action) {
 		if err := a.Reexec(a.ExePath); err != nil {
 			a.log.Error("restart failed", "err", err)
 		}
+	case api.ActionLogs:
+		if !*a.cfg.AllowLogs {
+			result(api.ActionRejected, -1, "logs are disabled on this device (allow_logs=false)")
+			return
+		}
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		out, err := a.collectLogs(cctx, act.Args)
+		if err != nil {
+			result(api.ActionFailed, 1, err.Error())
+			return
+		}
+		result(api.ActionSucceeded, 0, out)
 	case api.ActionExec:
 		if !a.cfg.AllowExec {
 			result(api.ActionRejected, -1, "exec is disabled on this device (allow_exec=false)")
@@ -688,6 +937,41 @@ func (a *Agent) runAction(ctx context.Context, act api.Action) {
 		status := api.ActionSucceeded
 		if code != 0 {
 			status = api.ActionFailed
+		}
+		result(status, code, out)
+	case api.ActionScreenshot:
+		if !a.cfg.AllowScreenshots {
+			result(api.ActionRejected, -1, "screenshots are disabled on this device (allow_screenshots=false in the agent's config)")
+			return
+		}
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		img, how, err := captureScreen(cctx, a.cfg.ScreenshotCommand)
+		if err != nil {
+			result(api.ActionFailed, 1, "could not capture the screen: "+err.Error())
+			return
+		}
+		if err := a.client.put(cctx, "/api/v1/agent/actions/"+act.ID+"/attachment", http.DetectContentType(img), img); err != nil {
+			result(api.ActionFailed, 1, "captured the screen but the upload failed: "+err.Error())
+			return
+		}
+		result(api.ActionSucceeded, 0, fmt.Sprintf("screenshot captured with %s (%d KiB)", how, len(img)/1024))
+	case api.ActionNetCheck:
+		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		report, ok := a.netCheck(cctx)
+		if ok {
+			result(api.ActionSucceeded, 0, report)
+		} else {
+			result(api.ActionFailed, 1, report)
+		}
+	case api.ActionCertCSR, api.ActionCertInstall:
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		status, out := a.runCertAction(cctx, act)
+		code := 0
+		if status != api.ActionSucceeded {
+			code = 1
 		}
 		result(status, code, out)
 	default:
@@ -751,4 +1035,50 @@ func describeRun(out string, code int, err error) string {
 		s += ": " + out
 	}
 	return s
+}
+
+// connTracker remembers failed attempts to reach the server, so the next
+// successful heartbeat can say how long the device was cut off and why.
+type connTracker struct {
+	mu       sync.Mutex
+	since    time.Time
+	attempts int
+	lastErr  string
+}
+
+// failed records a heartbeat that didn't reach the server, and reports
+// whether it was a connection failure. An HTTP error means the network
+// worked (the server answered), so it doesn't count.
+func (c *connTracker) failed(err error) bool {
+	var he *HTTPError
+	if errors.As(err, &he) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.attempts == 0 {
+		c.since = time.Now()
+	}
+	c.attempts++
+	c.lastErr = err.Error()
+	if len(c.lastErr) > 300 {
+		c.lastErr = c.lastErr[:300]
+	}
+	return true
+}
+
+func (c *connTracker) report() *api.ConnectivityReport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.attempts == 0 {
+		return nil
+	}
+	since := c.since
+	return &api.ConnectivityReport{Since: &since, FailedAttempts: c.attempts, LastError: c.lastErr}
+}
+
+func (c *connTracker) reached() {
+	c.mu.Lock()
+	c.attempts, c.lastErr, c.since = 0, "", time.Time{}
+	c.mu.Unlock()
 }

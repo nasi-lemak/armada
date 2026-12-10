@@ -7,7 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
+	"crypto/x509"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
@@ -15,13 +15,16 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/attestation"
 	"github.com/nasi-lemak/armada/internal/rollout"
 	"github.com/nasi-lemak/armada/internal/store"
 	"github.com/nasi-lemak/armada/web"
@@ -34,6 +37,8 @@ type Config struct {
 	HeartbeatInterval time.Duration
 	// OfflineAfter is how long without a heartbeat before a device shows as offline.
 	OfflineAfter time.Duration
+	// PeripheralOfflineAfter is the same for peripherals, which gateways report less often.
+	PeripheralOfflineAfter time.Duration
 	// UpdateTimeout fails updates stuck downloading/installing for this long.
 	UpdateTimeout time.Duration
 	// EngineInterval is how often rollouts are evaluated.
@@ -42,21 +47,134 @@ type Config struct {
 	MaxArtifactBytes int64
 	// EventRetention bounds the activity log.
 	EventRetention time.Duration
+	// DeviceKeyMaxAge, if set, rotates device keys older than this.
+	DeviceKeyMaxAge time.Duration
+	// HistoryResolution is how often a sample of each check/metric is kept (0 disables history).
+	HistoryResolution time.Duration
+	// HistoryRawRetention keeps full-resolution samples; older data is kept as hourly summaries.
+	HistoryRawRetention time.Duration
+	// HistoryRetention is how long hourly summaries are kept.
+	HistoryRetention time.Duration
+	// PushHold is how long an agent's long-poll is held open (0 disables
+	// push). Keep it under any proxy's idle timeout.
+	PushHold time.Duration
+	// PasswordLogin allows email and password sign-in (default true). Turn
+	// it off when everyone uses single sign-on; the admin token still works.
+	PasswordLogin bool
+	// Require2FA makes password users set up an authenticator before they
+	// can do anything else. Single sign-on users are exempt (their identity
+	// provider handles it).
+	Require2FA bool
+	// AdminTokenDisabled turns the admin token off, so every action is tied
+	// to a person who went through SSO, 2FA and SCIM rules. New refuses to
+	// start without an enabled admin user.
+	AdminTokenDisabled bool
+	// SMTPRelay sends email for channels that don't name their own server,
+	// including every client email channel. Empty Host means none.
+	SMTPRelay api.EmailConfig
+	// ReportBrand names the sender of customer reports (your company or product).
+	ReportBrand string
+	// Backups: automatic backups go to BackupDir and/or S3-compatible
+	// storage every BackupEvery, keeping the newest BackupKeep.
+	Backup BackupConfig
+	// Screenshots allows the screenshot action (devices must allow it too);
+	// images are kept for ScreenshotRetention.
+	Screenshots         bool
+	ScreenshotRetention time.Duration
+	// Version is this server's version, reported to a central server.
+	Version string
+	// MetricsToken, if set, lets a Prometheus scraper read /metrics without
+	// signing in as a user.
+	MetricsToken string
+	// Central, if set, is a central Armada server this one reports to as a site.
+	Central CentralConfig
+	// GroupLabels are the label keys the dashboard's picker offers, e.g.
+	// customer and project.
+	GroupLabels []string
+	// ServingCert is the certificate the server serves itself (-tls-cert),
+	// reloaded when its files change. Nil behind a reverse proxy.
+	ServingCert *ServingCert
+	// CheckPublicCert checks the certificate -public-url presents (hourly)
+	// when the server doesn't terminate TLS itself.
+	CheckPublicCert bool
+	// TrustedProxies are reverse proxies whose X-Forwarded-For/-Proto/-Host
+	// headers are believed. Headers from anyone else are ignored.
+	TrustedProxies []*net.IPNet
+	// RolloutApproval "second-person" stops every rollout after its first
+	// (canary) stage until someone other than its creator approves it.
+	// Empty turns approval off.
+	RolloutApproval string
+	// UnapprovedMaxPercent is the largest first stage that may run before
+	// approval (default 10). Larger first stages wait for approval.
+	UnapprovedMaxPercent int
+	// SCIMDefaultRole is the role of users the directory provisions, unless
+	// their groups map to another (default viewer).
+	SCIMDefaultRole string
+	// TOTPIssuer is the name authenticator apps show (default "Armada").
+	TOTPIssuer string
+	// OIDC configures single sign-on; empty Issuer disables it.
+	OIDC OIDCConfig
+	// SessionTTL is how long a dashboard sign-in lasts without activity.
+	SessionTTL time.Duration
 	// DefaultStrategy is used for deployments created without one (including auto-deploys).
 	DefaultStrategy api.Strategy
 	Logger          *slog.Logger
+
+	// Android.
+	Android AndroidConfig
+}
+
+// AndroidConfig controls Android enrollment, licensing and provisioning.
+type AndroidConfig struct {
+	// AgentPackage is the Android agent's application ID. Its attested keys
+	// must be created by this package, and it is the only Android package
+	// served publicly for provisioning downloads.
+	AgentPackage string
+	// AdminReceiver is the agent's DeviceAdminReceiver class, used in the
+	// provisioning QR code (e.g. ".AdminReceiver").
+	AdminReceiver string
+	// RequireAttestation rejects Android enrollments without hardware key attestation.
+	RequireAttestation bool
+	// RequireVerifiedBoot rejects devices with an unlocked bootloader or modified OS.
+	RequireVerifiedBoot bool
+	// RequireStrongBox requires keys in a dedicated security chip rather than the TEE.
+	RequireStrongBox bool
+	// ExtraRootsPEM adds attestation roots (tests or private PKI).
+	ExtraRootsPEM []byte
+	// StatusFile, for servers without internet access, is a downloaded copy
+	// of Google's revocation list; it's re-read when it changes and used
+	// instead of StatusURL.
+	StatusFile string
+	// StatusURL is Google's attestation revocation list; empty disables checking.
+	StatusURL string
+	// DisableDebugging tells agents to turn off USB debugging.
+	DisableDebugging bool
+	// PublicURL is the server URL devices use (for provisioning QR codes).
+	// If empty it is derived from the request.
+	PublicURL string
 }
 
 // DefaultConfig returns sensible defaults.
 func DefaultConfig() Config {
 	return Config{
-		DataDir:           "./data",
-		HeartbeatInterval: 30 * time.Second,
-		OfflineAfter:      2 * time.Minute,
-		UpdateTimeout:     time.Hour,
-		EngineInterval:    10 * time.Second,
-		MaxArtifactBytes:  2 << 30,
-		EventRetention:    30 * 24 * time.Hour,
+		DataDir:                "./data",
+		HeartbeatInterval:      30 * time.Second,
+		OfflineAfter:           2 * time.Minute,
+		PeripheralOfflineAfter: 20 * time.Minute,
+		UpdateTimeout:          time.Hour,
+		EngineInterval:         10 * time.Second,
+		MaxArtifactBytes:       2 << 30,
+		EventRetention:         30 * 24 * time.Hour,
+		HistoryResolution:      5 * time.Minute,
+		HistoryRawRetention:    72 * time.Hour,
+		HistoryRetention:       90 * 24 * time.Hour,
+		SessionTTL:             12 * time.Hour,
+		PasswordLogin:          true,
+		TOTPIssuer:             "Armada",
+		ReportBrand:            "Armada",
+		GroupLabels:            []string{"customer", "project"},
+		SCIMDefaultRole:        api.RoleViewer,
+		PushHold:               50 * time.Second,
 		DefaultStrategy: api.Strategy{
 			Stages:               []int{5, 25, 50, 100},
 			StageDurationSeconds: 15 * 60,
@@ -64,11 +182,21 @@ func DefaultConfig() Config {
 			MaxFailureRate:       0.2,
 			MinSamples:           3,
 		},
+		Android: AndroidConfig{
+			AgentPackage:        "dev.armada.agent",
+			AdminReceiver:       ".AdminReceiver",
+			RequireAttestation:  true,
+			RequireVerifiedBoot: true,
+			StatusURL:           attestation.GoogleStatusURL,
+			DisableDebugging:    true,
+		},
 	}
 }
 
 // Server is the Armada control plane.
 type Server struct {
+	configSince sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
+	driftNoted  sync.Map // device ID, key and message -> time.Time of the last drift event
 	cfg         Config
 	store       *store.Store
 	signKey     ed25519.PrivateKey
@@ -76,6 +204,54 @@ type Server struct {
 	log         *slog.Logger
 	now         func() time.Time
 	artifactDir string
+
+	licenseKey  ed25519.PrivateKey
+	verifier    *attestation.Verifier
+	revocations *attestation.RevocationList
+	challenges  *challengeStore
+
+	history      historyState
+	logins       loginLimiter
+	notifyQueue  chan notifyJob
+	notifyClient *http.Client
+	// clientNotifyClient sends client-configured webhooks: public HTTPS
+	// addresses only, checked at connect time.
+	clientNotifyClient *http.Client
+	// allowPrivateClientTargets lets tests point client webhooks at
+	// httptest servers on 127.0.0.1.
+	allowPrivateClientTargets bool
+	push                      *pushHub
+	chunks                    chunkIndexes
+	secrets                   *secretBox
+	mfa                       mfaChallenges
+	passkeys                  passkeyState
+	closeOnce                 sync.Once
+	// serverCert tracks checks of the server's own TLS certificate.
+	serverCert serverCertState
+	// serverCertRoots overrides the system roots for the public-URL check (tests).
+	serverCertRoots *x509.CertPool
+	// Certificate renewal policies: when they last ran, and one run at a time.
+	certPolicyMu      sync.Mutex
+	certPolicyLastRun time.Time
+	certPolicyRunMu   sync.Mutex
+	adminSeen         struct {
+		sync.Mutex
+		m map[string]time.Time
+	}
+	sso *ssoState
+	bg  sync.WaitGroup // background work Close waits for
+	// hooks delivers events to event webhooks.
+	hooks eventHookState
+	// apiRoutes is the admin API's route table, for the OpenAPI document.
+	apiRoutes []apiRoute
+	// backupMu allows one automatic backup at a time.
+	backupMu sync.Mutex
+	// central is how pushes to the central server (-central-url) are doing.
+	central centralState
+	// metrics counts requests, check-ins and engine passes for /metrics.
+	metrics *metrics
+	// eventChain is the last check of the activity log's hash chain.
+	eventChain eventChainState
 }
 
 // New opens the data directory (creating the database and signing key if
@@ -84,8 +260,8 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	if len(cfg.AdminTokens) == 0 {
-		return nil, errors.New("at least one admin token is required")
+	if len(cfg.AdminTokens) == 0 && !cfg.AdminTokenDisabled {
+		return nil, errors.New("at least one admin token is required (or disable it once admin users exist)")
 	}
 	if err := rollout.ValidateStrategy(&cfg.DefaultStrategy); err != nil {
 		return nil, fmt.Errorf("default rollout strategy: %w", err)
@@ -106,7 +282,57 @@ func New(cfg Config) (*Server, error) {
 		st.Close()
 		return nil, err
 	}
-	return &Server{
+	// Licenses use their own key so a leak of one key does not compromise the other.
+	licKey, err := loadOrCreateSigningKey(filepath.Join(cfg.DataDir, "license.key"))
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	if cfg.AdminTokenDisabled {
+		cfg.AdminTokens = nil
+		users, err := st.ListUsers(context.Background())
+		if err != nil {
+			st.Close()
+			return nil, err
+		}
+		ok := false
+		for _, u := range users {
+			ok = ok || (u.Role == api.RoleAdmin && !u.Disabled && !u.NoGroupAccess)
+		}
+		if !ok {
+			st.Close()
+			return nil, errors.New("the admin token can't be disabled until an enabled admin user exists (add one under Users first)")
+		}
+	}
+	secrets, err := loadSecretBox(filepath.Join(cfg.DataDir, "secrets.key"))
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	if cfg.TOTPIssuer == "" {
+		cfg.TOTPIssuer = "Armada"
+	}
+	if cfg.RolloutApproval != "" && cfg.RolloutApproval != "second-person" {
+		st.Close()
+		return nil, fmt.Errorf("rollout approval must be second-person or off, not %q", cfg.RolloutApproval)
+	}
+	if cfg.UnapprovedMaxPercent <= 0 {
+		cfg.UnapprovedMaxPercent = 10
+	}
+	if cfg.SCIMDefaultRole == "" {
+		cfg.SCIMDefaultRole = api.RoleViewer
+	}
+	if !validRole(cfg.SCIMDefaultRole) {
+		st.Close()
+		return nil, fmt.Errorf("invalid SCIM default role %q", cfg.SCIMDefaultRole)
+	}
+	revocations := &attestation.RevocationList{}
+	verifier, err := attestation.NewVerifier(cfg.Android.ExtraRootsPEM, revocations.IsRevoked)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	s := &Server{
 		cfg:         cfg,
 		store:       st,
 		signKey:     key,
@@ -114,11 +340,42 @@ func New(cfg Config) (*Server, error) {
 		log:         cfg.Logger,
 		now:         func() time.Time { return time.Now().UTC() },
 		artifactDir: artifactDir,
-	}, nil
+		licenseKey:  licKey,
+		verifier:    verifier,
+		revocations: revocations,
+		challenges:  newChallengeStore(),
+		push:        newPushHub(),
+		metrics:     newMetrics(),
+		secrets:     secrets,
+	}
+	if cfg.OIDC.Issuer != "" {
+		if s.sso, err = newSSO(cfg.OIDC); err != nil {
+			st.Close()
+			return nil, err
+		}
+	}
+	s.history.last = map[string]time.Time{}
+	s.notifyQueue = make(chan notifyJob, 1000)
+	s.notifyClient = &http.Client{Timeout: 15 * time.Second}
+	s.clientNotifyClient = s.newClientNotifyClient()
+	go s.notifyLoop()
+	s.startEventHooks()
+	return s, nil
 }
 
 // Close releases resources.
-func (s *Server) Close() error { return s.store.Close() }
+// Close is safe to call more than once.
+func (s *Server) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		s.push.close()
+		s.bg.Wait()
+		close(s.notifyQueue)
+		close(s.hooks.done)
+		err = s.store.Close()
+	})
+	return err
+}
 
 // PublicKey returns the base64 release-signing public key.
 func (s *Server) PublicKey() string { return base64.StdEncoding.EncodeToString(s.pubKey) }
@@ -159,44 +416,250 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 		_, _ = w.Write(web.InstallScript)
 	})
+	mux.HandleFunc("GET /install.ps1", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write(web.InstallPowerShell)
+	})
 	mux.HandleFunc("GET /api/v1/agent/download", s.handleAgentDownload)
+	mux.HandleFunc("POST /api/v1/agent/challenge", s.handleChallenge)
+	mux.HandleFunc("GET /api/v1/license/jwks", s.handleJWKS)
 
 	// Agent protocol.
-	mux.HandleFunc("POST /api/v1/agent/enroll", s.handleEnroll)
+	mux.HandleFunc("POST /api/v1/agent/enroll", func(w http.ResponseWriter, r *http.Request) {
+		offerGzip(w, r)
+		s.handleEnroll(w, r)
+	})
 	mux.Handle("POST /api/v1/agent/heartbeat", s.deviceAuth(s.handleHeartbeat))
 	mux.Handle("POST /api/v1/agent/updates", s.deviceAuth(s.handleUpdateReport))
 	mux.Handle("GET /api/v1/agent/releases/{id}/artifact", s.deviceAuth(s.handleAgentArtifact))
 	mux.Handle("POST /api/v1/agent/actions/{id}/result", s.deviceAuth(s.handleActionResult))
+	mux.Handle("GET /api/v1/agent/wait", s.deviceAuth(s.handleAgentWait))
+	mux.Handle("GET /api/v1/agent/whoami", s.deviceAuth(func(w http.ResponseWriter, r *http.Request, dev *api.Device) {
+		writeJSON(w, http.StatusOK, api.AgentWhoami{DeviceID: dev.ID, Name: dev.Name, Lifecycle: dev.Lifecycle, ServerTime: s.now().UTC()})
+	}))
+	mux.Handle("GET /api/v1/agent/releases/{id}/chunks", s.deviceAuth(s.handleAgentChunks))
+	mux.Handle("POST /api/v1/agent/license", s.deviceAuth(s.handleLicense))
+	mux.Handle("PUT /api/v1/agent/actions/{id}/attachment", s.deviceAuth(s.handleActionAttachment))
 
 	// Admin API.
-	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.adminAuth(h)) }
-	admin("GET /api/v1/summary", s.handleSummary)
+	// Admin API. Each route states the least role it needs and whether users
+	// limited to some devices (client accounts) may use it.
+	const scopedOK, fleetOnly = true, false
+	s.apiRoutes = s.apiRoutes[:0]
+	route := func(minRole string, scoped bool, pattern string, h http.HandlerFunc) {
+		mux.Handle(pattern, gzipResponses(s.guard(minRole, scoped, h)))
+		s.apiRoutes = append(s.apiRoutes, apiRoute{pattern: pattern, minRole: minRole, clients: scoped, handler: handlerName(h)})
+	}
+	viewer := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleViewer, scoped, pattern, h) }
+	operator := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleOperator, scoped, pattern, h) }
+	admin := func(pattern string, h http.HandlerFunc) { route(api.RoleAdmin, fleetOnly, pattern, h) }
+
+	mux.Handle("GET /metrics", s.metricsAuth(s.guard(api.RoleViewer, fleetOnly, s.handleMetrics)))
+	mux.HandleFunc("POST /api/v1/sites/report", s.handleSiteReport) // site servers, with a site token
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/2fa", s.handleTwoFactorLogin)
+	mux.HandleFunc("GET /api/v1/auth/config", s.handleAuthConfig)
+	mux.HandleFunc("GET /api/v1/auth/sso/login", s.handleSSOLogin)
+	mux.HandleFunc("GET /api/v1/auth/sso/callback", s.handleSSOCallback)
+	mux.HandleFunc("POST /api/v1/auth/sso/exchange", s.handleSSOExchange)
+	scim := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.scimAuth(h)) }
+	scim("GET /scim/v2/ServiceProviderConfig", s.handleSCIMServiceProviderConfig)
+	scim("GET /scim/v2/ResourceTypes", s.handleSCIMResourceTypes)
+	scim("GET /scim/v2/Schemas", s.handleSCIMSchemas)
+	scim("GET /scim/v2/Users", s.handleSCIMListUsers)
+	scim("POST /scim/v2/Users", s.handleSCIMCreateUser)
+	scim("GET /scim/v2/Users/{id}", s.handleSCIMGetUser)
+	scim("PUT /scim/v2/Users/{id}", s.handleSCIMReplaceUser)
+	scim("PATCH /scim/v2/Users/{id}", s.handleSCIMPatchUser)
+	scim("DELETE /scim/v2/Users/{id}", s.handleSCIMDeleteUser)
+	scim("GET /scim/v2/Groups", s.handleSCIMListGroups)
+	scim("POST /scim/v2/Groups", s.handleSCIMCreateGroup)
+	scim("GET /scim/v2/Groups/{id}", s.handleSCIMGetGroup)
+	scim("PUT /scim/v2/Groups/{id}", s.handleSCIMReplaceGroup)
+	scim("PATCH /scim/v2/Groups/{id}", s.handleSCIMPatchGroup)
+	scim("DELETE /scim/v2/Groups/{id}", s.handleSCIMDeleteGroup)
+	mux.HandleFunc("POST /api/v1/auth/passkey/begin", s.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /api/v1/auth/passkey/finish", s.handlePasskeyLoginFinish)
+	mux.HandleFunc("POST /api/v1/auth/2fa/passkey/begin", s.handlePasskeyTwoFactorBegin)
+	mux.HandleFunc("POST /api/v1/auth/2fa/passkey/finish", s.handlePasskeyTwoFactorFinish)
+	viewer(scopedOK, "GET /api/v1/me/passkeys", s.handleListPasskeys)
+	viewer(scopedOK, "POST /api/v1/me/passkeys/register/begin", s.handlePasskeyRegisterBegin)
+	viewer(scopedOK, "POST /api/v1/me/passkeys/register/finish", s.handlePasskeyRegisterFinish)
+	viewer(scopedOK, "DELETE /api/v1/me/passkeys/{id}", s.handleDeletePasskey)
+	viewer(scopedOK, "POST /api/v1/me/2fa/setup", s.handleTwoFactorSetup)
+	viewer(scopedOK, "POST /api/v1/me/2fa/enable", s.handleTwoFactorEnable)
+	viewer(scopedOK, "POST /api/v1/me/2fa/disable", s.handleTwoFactorDisable)
+	viewer(scopedOK, "POST /api/v1/me/2fa/recovery-codes", s.handleRecoveryCodes)
+	viewer(scopedOK, "POST /api/v1/auth/logout", s.handleLogout)
+	viewer(scopedOK, "GET /api/v1/me", s.handleMe)
+	viewer(scopedOK, "POST /api/v1/me/password", s.handleChangePassword)
+	viewer(scopedOK, "GET /api/v1/me/tokens", s.handleListMyTokens)
+	viewer(scopedOK, "POST /api/v1/me/tokens", s.handleCreateMyToken)
+	viewer(scopedOK, "DELETE /api/v1/me/tokens/{id}", s.handleDeleteMyToken)
+
+	viewer(scopedOK, "GET /api/v1/summary", s.handleSummary)
+	viewer(scopedOK, "GET /api/v1/search", s.handleSearch)
+	viewer(scopedOK, "GET /api/v1/devices", s.handleListDevices)
+	viewer(scopedOK, "GET /api/v1/devices/{id}", s.handleGetDevice)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/history", s.handleDeviceHistory)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/actions", s.handleListActions)
+	operator(scopedOK, "GET /api/v1/actions/{id}/attachment", s.handleGetAttachment)
+	operator(scopedOK, "PATCH /api/v1/devices/{id}", s.handlePatchDevice)
+	support := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleSupport, scoped, pattern, h) }
+	support(scopedOK, "POST /api/v1/devices/{id}/actions", s.handleCreateAction)
+	support(scopedOK, "POST /api/v1/devices/{id}/wake", s.handleWakeDevice)
+	support(scopedOK, "GET /api/v1/devices/{id}/support-bundle", s.handleSupportBundle)
+	operator(scopedOK, "POST /api/v1/devices/{id}/rotate-key", s.handleRotateKey)
+	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
+	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
+	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
+	// Bulk operations: every device is checked as if changed on its own.
+	operator(scopedOK, "POST /api/v1/bulk", s.handleBulk)
+	// Certificates: anyone sees their devices'; operators on a device
+	// renew it and install its certificate (checked per device).
+	viewer(scopedOK, "GET /api/v1/certificates", s.handleListCerts)
+	viewer(scopedOK, "GET /api/v1/certificates/csrs", s.handleDownloadCSRs)
+	operator(scopedOK, "POST /api/v1/certificates/renew", s.handleRenewCerts)
+	operator(scopedOK, "POST /api/v1/certificates/upload", s.handleUploadCerts)
+	operator(scopedOK, "POST /api/v1/certificates/email", s.handleEmailCSRs)
+	operator(scopedOK, "POST /api/v1/certificates/{device}/{target}/cancel", s.handleCancelRenewal)
+	// Renewal policies follow the client-alert rules: admins manage all,
+	// client operators their client's.
+	viewer(scopedOK, "GET /api/v1/cert-policies", s.handleListCertPolicies)
+	operator(scopedOK, "POST /api/v1/cert-policies", s.handleCreateCertPolicy)
+	operator(scopedOK, "PUT /api/v1/cert-policies/{id}", s.handleUpdateCertPolicy)
+	operator(scopedOK, "DELETE /api/v1/cert-policies/{id}", s.handleDeleteCertPolicy)
+	operator(scopedOK, "POST /api/v1/cert-policies/{id}/run", s.handleRunCertPolicy)
+	viewer(scopedOK, "GET /api/v1/bulk", s.handleListBulk)
+	viewer(scopedOK, "GET /api/v1/bulk/{id}", s.handleGetBulk)
+	viewer(scopedOK, "GET /api/v1/events", s.handleListEvents)
+	viewer(scopedOK, "GET /api/v1/events/types", s.handleEventTypes)
+	admin("GET /api/v1/events/integrity", s.handleEventIntegrity)
+	admin("POST /api/v1/offboarding", s.handleOffboard)
+	admin("GET /api/v1/offboarding/export", s.handleOffboardExport)
+	admin("POST /api/v1/events/integrity", s.handleCheckEventIntegrity)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/timeline", s.handleDeviceTimeline)
+	viewer(scopedOK, "GET /api/v1/registrations", s.handleListRegistrations)
+	viewer(scopedOK, "GET /api/v1/labels", s.handleLabels)
+	viewer(scopedOK, "GET /api/v1/groupings", s.handleGroupings)
+	viewer(scopedOK, "GET /api/v1/insights", s.handleInsights)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/outages", s.handleDeviceOutages)
+	viewer(scopedOK, "GET /api/v1/openapi.json", s.handleOpenAPI)
+	viewer(scopedOK, "GET /api/v1/event-hooks", s.handleListHooks)
+	operator(scopedOK, "POST /api/v1/event-hooks", s.handleCreateHook)
+	operator(scopedOK, "PUT /api/v1/event-hooks/{id}", s.handleUpdateHook)
+	operator(scopedOK, "DELETE /api/v1/event-hooks/{id}", s.handleDeleteHook)
+	operator(scopedOK, "POST /api/v1/event-hooks/{id}/test", s.handleTestHook)
+	viewer(scopedOK, "GET /api/v1/scheduled-actions", s.handleListSchedules)
+	operator(scopedOK, "POST /api/v1/scheduled-actions", s.handleCreateSchedule)
+	operator(scopedOK, "PUT /api/v1/scheduled-actions/{id}", s.handleUpdateSchedule)
+	operator(scopedOK, "POST /api/v1/scheduled-actions/{id}/run", s.handleRunSchedule)
+	operator(scopedOK, "DELETE /api/v1/scheduled-actions/{id}", s.handleDeleteSchedule)
+	operator(scopedOK, "POST /api/v1/registrations/import", s.handleImportRegistrations)
+	operator(scopedOK, "DELETE /api/v1/registrations/{serial}", s.handleDeleteRegistration)
+	viewer(scopedOK, "GET /api/v1/alerts", s.handleListAlerts)
+	// Reports: anyone, about the devices they can see. Schedules follow
+	// the client-alert rules (admins manage all; client operators theirs).
+	viewer(scopedOK, "GET /api/v1/reports", s.handleReport)
+	viewer(scopedOK, "GET /api/v1/report-schedules", s.handleListReportSchedules)
+	operator(scopedOK, "POST /api/v1/report-schedules", s.handleCreateReportSchedule)
+	operator(scopedOK, "DELETE /api/v1/report-schedules/{id}", s.handleDeleteReportSchedule)
+	operator(scopedOK, "POST /api/v1/report-schedules/{id}/send", s.handleSendReportNow)
+	route(api.RoleSupport, scopedOK, "POST /api/v1/alerts/{id}/ack", s.handleAckAlert)
+	viewer(fleetOnly, "GET /api/v1/groups", s.handleListGroups)
+	operator(fleetOnly, "POST /api/v1/groups", s.handleSaveGroup)
+	operator(fleetOnly, "PUT /api/v1/groups/{id}", s.handleSaveGroup)
+	operator(fleetOnly, "DELETE /api/v1/groups/{id}", s.handleDeleteGroup)
+	viewer(fleetOnly, "GET /api/v1/self-healing", s.handleListSelfHealing)
+	operator(fleetOnly, "POST /api/v1/self-healing", s.handleSaveSelfHealing)
+	operator(fleetOnly, "PUT /api/v1/self-healing/{id}", s.handleSaveSelfHealing)
+	operator(fleetOnly, "DELETE /api/v1/self-healing/{id}", s.handleDeleteSelfHealing)
+	viewer(scopedOK, "GET /api/v1/runbooks", s.handleListRunbooks)
+	viewer(scopedOK, "GET /api/v1/runbooks/{name}", s.handleGetRunbook)
+	operator(scopedOK, "POST /api/v1/alerts/{id}/unack", s.handleUnackAlert)
+	// Maintenance: fleet operators manage all; client operators their
+	// client's (checked per object in the handlers).
+	viewer(scopedOK, "GET /api/v1/maintenance", s.handleListMaintenance)
+	operator(scopedOK, "POST /api/v1/maintenance", s.handleCreateMaintenance)
+	operator(scopedOK, "POST /api/v1/maintenance/{id}/end", s.handleEndMaintenance)
+	operator(scopedOK, "DELETE /api/v1/maintenance/{id}", s.handleDeleteMaintenance)
+	viewer(scopedOK, "GET /api/v1/history/checks", s.handleHistoryChecks)
+	viewer(scopedOK, "GET /api/v1/history/compare", s.handleHistoryCompare)
+	viewer(fleetOnly, "GET /api/v1/history/fleet", s.handleFleetHistory)
+
+	operator(scopedOK, "POST /api/v1/tokens", s.handleCreateToken)
+	operator(fleetOnly, "GET /api/v1/tokens", s.handleListTokens)
+	operator(fleetOnly, "DELETE /api/v1/tokens/{id}", s.handleRevokeToken)
+	operator(fleetOnly, "POST /api/v1/android/provisioning", s.handleProvisioning)
+
+	viewer(fleetOnly, "GET /api/v1/releases", s.handleListReleases)
+	viewer(fleetOnly, "GET /api/v1/releases/{id}", s.handleGetRelease)
+	operator(fleetOnly, "GET /api/v1/releases/{id}/artifact", s.handleAdminArtifact)
+	operator(fleetOnly, "POST /api/v1/releases", s.handleUploadRelease)
+	operator(fleetOnly, "DELETE /api/v1/releases/{id}", s.handleDeleteRelease)
+	viewer(fleetOnly, "GET /api/v1/deployments", s.handleListDeployments)
+	viewer(fleetOnly, "GET /api/v1/deployments/{id}", s.handleGetDeployment)
+	operator(fleetOnly, "POST /api/v1/deployments", s.handleCreateDeployment)
+	operator(fleetOnly, "POST /api/v1/deployments/preview", s.handlePreviewDeployment)
+	operator(fleetOnly, "POST /api/v1/deployments/{id}/{op}", s.handleDeploymentOp)
+	viewer(fleetOnly, "GET /api/v1/config/drift", s.handleConfigDrift)
+	viewer(fleetOnly, "GET /api/v1/config-profiles", s.handleListConfigProfiles)
+	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}", s.handleGetConfigProfile)
+	operator(fleetOnly, "POST /api/v1/config-profiles", s.handlePutConfigProfile)
+	operator(fleetOnly, "PUT /api/v1/config-profiles/{id}", s.handlePutConfigProfile)
+	operator(fleetOnly, "DELETE /api/v1/config-profiles/{id}", s.handleDeleteConfigProfile)
+	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}/versions", s.handleListConfigVersions)
+	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}/versions/{version}", s.handleGetConfigVersion)
+	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}/versions/{version}/diff", s.handleDiffConfigVersion)
+	operator(fleetOnly, "POST /api/v1/config-profiles/{id}/versions/{version}/restore", s.handleRestoreConfigVersion)
+	viewer(fleetOnly, "GET /api/v1/monitors", s.handleListMonitors)
+	operator(fleetOnly, "POST /api/v1/monitors", s.handleCreateMonitor)
+	operator(fleetOnly, "PUT /api/v1/monitors/{id}", s.handleUpdateMonitor)
+	operator(fleetOnly, "DELETE /api/v1/monitors/{id}", s.handleDeleteMonitor)
+	viewer(scopedOK, "GET /api/v1/alert-rules", s.handleListAlertRules)
+	viewer(fleetOnly, "GET /api/v1/apps", s.handleListApps)
+
 	admin("GET /api/v1/signing-key", s.handleSigningKey)
-	admin("GET /api/v1/devices", s.handleListDevices)
-	admin("GET /api/v1/devices/{id}", s.handleGetDevice)
-	admin("PATCH /api/v1/devices/{id}", s.handlePatchDevice)
-	admin("DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
-	admin("GET /api/v1/devices/{id}/actions", s.handleListActions)
-	admin("POST /api/v1/devices/{id}/actions", s.handleCreateAction)
-	admin("GET /api/v1/tokens", s.handleListTokens)
-	admin("POST /api/v1/tokens", s.handleCreateToken)
-	admin("DELETE /api/v1/tokens/{id}", s.handleRevokeToken)
-	admin("GET /api/v1/releases", s.handleListReleases)
-	admin("POST /api/v1/releases", s.handleUploadRelease)
-	admin("GET /api/v1/releases/{id}", s.handleGetRelease)
-	admin("GET /api/v1/releases/{id}/artifact", s.handleAdminArtifact)
-	admin("DELETE /api/v1/releases/{id}", s.handleDeleteRelease)
-	admin("GET /api/v1/deployments", s.handleListDeployments)
-	admin("POST /api/v1/deployments", s.handleCreateDeployment)
-	admin("GET /api/v1/deployments/{id}", s.handleGetDeployment)
-	admin("POST /api/v1/deployments/{id}/{op}", s.handleDeploymentOp)
-	admin("GET /api/v1/events", s.handleListEvents)
+	admin("GET /api/v1/backup", s.handleBackup)
+	admin("GET /api/v1/backup/status", s.handleBackupStatus)
+	admin("GET /api/v1/setup-check", s.handleSetupCheck)
+	admin("GET /api/v1/sites", s.handleListSites)
+	admin("POST /api/v1/sites", s.handleCreateSite)
+	admin("DELETE /api/v1/sites/{id}", s.handleDeleteSite)
+	admin("POST /api/v1/sites/{id}/token", s.handleRotateSiteToken)
+	admin("POST /api/v1/sites/{id}/import", s.handleImportSnapshot)
+	admin("GET /api/v1/site/snapshot", s.handleSiteSnapshot)
+	admin("GET /api/v1/site/central", s.handleCentralStatus)
+	admin("POST /api/v1/backup/run", s.handleRunBackup)
+	// Rules and channels: admins manage all; client operators manage their
+	// client's (checked per object in the handlers).
+	viewer(scopedOK, "GET /api/v1/channels", s.handleListChannels)
+	operator(scopedOK, "POST /api/v1/channels", s.handleSaveChannel)
+	operator(scopedOK, "PUT /api/v1/channels/{id}", s.handleSaveChannel)
+	operator(scopedOK, "DELETE /api/v1/channels/{id}", s.handleDeleteChannel)
+	operator(scopedOK, "POST /api/v1/channels/{id}/test", s.handleTestChannel)
+	operator(scopedOK, "POST /api/v1/alert-rules", s.handleSaveAlertRule)
+	operator(scopedOK, "PUT /api/v1/alert-rules/{id}", s.handleSaveAlertRule)
+	operator(scopedOK, "DELETE /api/v1/alert-rules/{id}", s.handleDeleteAlertRule)
+	admin("PUT /api/v1/apps/{package}", s.handlePutApp)
+	admin("DELETE /api/v1/apps/{package}", s.handleDeleteApp)
+	admin("GET /api/v1/group-mappings", s.handleListGroupMappings)
+	admin("POST /api/v1/group-mappings", s.handlePutGroupMapping)
+	admin("PUT /api/v1/group-mappings/{id}", s.handlePutGroupMapping)
+	admin("DELETE /api/v1/group-mappings/{id}", s.handleDeleteGroupMapping)
+	admin("GET /api/v1/scim/tokens", s.handleListSCIMTokens)
+	admin("POST /api/v1/scim/tokens", s.handleCreateSCIMToken)
+	admin("DELETE /api/v1/scim/tokens/{id}", s.handleDeleteSCIMToken)
+	admin("GET /api/v1/users", s.handleListUsers)
+	admin("POST /api/v1/users", s.handleCreateUser)
+	admin("PATCH /api/v1/users/{id}", s.handlePatchUser)
+	admin("DELETE /api/v1/users/{id}", s.handleDeleteUser)
 
 	// Dashboard.
 	static, _ := fs.Sub(web.FS, "static")
 	mux.Handle("GET /", securityHeaders(http.FileServerFS(static)))
 
-	return logRequests(s.log, mux)
+	return logRequests(s.log, s.metrics, mux)
 }
 
 // ---- auth ----
@@ -213,31 +676,22 @@ func bearer(r *http.Request) string {
 	return ""
 }
 
-func (s *Server) adminAuth(next http.HandlerFunc) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok := bearer(r)
-		ok := false
-		for _, t := range s.cfg.AdminTokens {
-			if subtle.ConstantTimeCompare([]byte(tok), []byte(t)) == 1 {
-				ok = true
-			}
-		}
-		if !ok {
-			writeError(w, http.StatusUnauthorized, "admin token required")
-			return
-		}
-		next(w, r)
-	})
-}
-
 func (s *Server) deviceAuth(next func(http.ResponseWriter, *http.Request, *api.Device)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		offerGzip(w, r)
 		tok := bearer(r)
 		if tok == "" {
 			writeError(w, http.StatusUnauthorized, "device key required")
 			return
 		}
 		dev, err := s.store.GetDeviceByKeyHash(r.Context(), hashSecret(tok))
+		if errors.Is(err, store.ErrNotFound) {
+			// The device's newly issued key: using it completes the
+			// rotation, and the old key stops working.
+			if dev, err = s.store.CompleteKeyRotation(r.Context(), hashSecret(tok), s.now()); err == nil {
+				s.event(r.Context(), "device.key_rotated", dev.ID, "", dev.Name+" now uses a new key; the old one no longer works")
+			}
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusUnauthorized, "unknown device key")
 			return
@@ -279,15 +733,51 @@ func (s *Server) Run(ctx context.Context) {
 	t := time.NewTicker(s.cfg.EngineInterval)
 	defer t.Stop()
 	lastPrune := time.Time{}
+	lastRevocations := time.Time{}
+	var statusFileMod time.Time
 	for {
-		if err := s.Tick(ctx); err != nil && ctx.Err() == nil {
+		if f := s.cfg.Android.StatusFile; f != "" {
+			if fi, err := os.Stat(f); err != nil {
+				if statusFileMod.IsZero() || time.Since(lastRevocations) > 12*time.Hour {
+					lastRevocations = time.Now()
+					s.log.Warn("attestation revocation list file unreadable", "file", f, "err", err)
+				}
+			} else if !fi.ModTime().Equal(statusFileMod) {
+				statusFileMod = fi.ModTime()
+				if err := s.loadRevocationFile(f); err != nil {
+					s.log.Warn("could not load attestation revocation list file", "file", f, "err", err)
+				} else {
+					s.log.Info("attestation revocation list loaded from file", "file", f, "revoked", s.revocations.Len(), "file_time", fi.ModTime())
+				}
+			}
+		} else if s.cfg.Android.StatusURL != "" && time.Since(lastRevocations) > 12*time.Hour {
+			lastRevocations = time.Now()
+			fctx, cancel := context.WithTimeout(ctx, time.Minute)
+			if err := s.revocations.Fetch(fctx, http.DefaultClient, s.cfg.Android.StatusURL); err != nil && ctx.Err() == nil {
+				s.log.Warn("could not refresh attestation revocation list; will retry", "err", err)
+				lastRevocations = time.Now().Add(-11 * time.Hour) // retry in an hour
+			} else if err == nil {
+				s.log.Info("attestation revocation list refreshed", "revoked", s.revocations.Len())
+			}
+			cancel()
+		}
+		tickStart := time.Now()
+		err := s.Tick(ctx)
+		s.metrics.observeTick(time.Since(tickStart), err)
+		if err != nil && ctx.Err() == nil {
 			s.log.Error("rollout engine tick failed", "err", err)
 		}
 		if time.Since(lastPrune) > time.Hour {
 			lastPrune = time.Now()
+			s.pruneAttachments()
+			if err := s.store.PruneOutages(ctx, s.now().Add(-s.cfg.HistoryRetention)); err != nil && ctx.Err() == nil {
+				s.log.Error("prune outages failed", "err", err)
+			}
 			if err := s.store.PruneEvents(ctx, s.now().Add(-s.cfg.EventRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune events failed", "err", err)
 			}
+			s.eventChainTick(ctx) // daily, and on start
+			s.keyAgeTick(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -300,6 +790,9 @@ func (s *Server) Run(ctx context.Context) {
 // Tick runs one evaluation pass over all running deployments.
 func (s *Server) Tick(ctx context.Context) error {
 	now := s.now()
+	if err := s.startScheduled(ctx, now); err != nil {
+		return err
+	}
 	stale, err := s.store.FailStaleUpdates(ctx, now.Add(-s.cfg.UpdateTimeout), now)
 	if err != nil {
 		return err
@@ -316,5 +809,46 @@ func (s *Server) Tick(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	if err := s.scheduleTick(ctx, now); err != nil {
+		return err
+	}
+	if err := s.evaluateAlerts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.escalateAlerts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.flushHeld(ctx, now); err != nil {
+		return err
+	}
+	if err := s.reportTick(ctx, now); err != nil {
+		return err
+	}
+	if err := s.certPolicyTick(ctx, now); err != nil {
+		return err
+	}
+	s.serverCertTick(ctx, now)
+	s.backupTick(ctx, now)
+	s.centralTick(ctx, now)
+	if err := s.store.PruneSessions(ctx, now); err != nil {
+		return err
+	}
+	if err := s.store.PruneBulkOperations(ctx, now.Add(-bulkRetention)); err != nil {
+		return err
+	}
+	return s.historyTick(ctx, now)
 }
+
+// loadRevocationFile replaces the revocation list with a file's contents
+// (the JSON Google publishes, copied in by hand on an offline network).
+func (s *Server) loadRevocationFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return s.revocations.Load(f)
+}
+
+// Migration reports what opening the database did to its schema.
+func (s *Server) Migration() store.MigrationInfo { return s.store.Migration() }

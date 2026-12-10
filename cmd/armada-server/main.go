@@ -4,10 +4,12 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,7 +20,10 @@ import (
 	"syscall"
 	"time"
 
+	"filippo.io/age"
+
 	"github.com/nasi-lemak/armada/internal/server"
+	"github.com/nasi-lemak/armada/internal/store"
 )
 
 var version = "dev"
@@ -46,8 +51,19 @@ func envDur(key string, def time.Duration) time.Duration {
 	return def
 }
 
+func envBool(key string, def bool) bool {
+	switch strings.ToLower(os.Getenv(key)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
+}
+
 func run() error {
 	cfg := server.DefaultConfig()
+	cfg.Version = version
 	var (
 		listen      = flag.String("listen", env("ARMADA_LISTEN", ":8080"), "address to listen on (ARMADA_LISTEN)")
 		adminToken  = flag.String("admin-token", os.Getenv("ARMADA_ADMIN_TOKEN"), "admin API token; generated into <data-dir>/admin-token if unset (ARMADA_ADMIN_TOKEN)")
@@ -55,6 +71,9 @@ func run() error {
 		tlsKey      = flag.String("tls-key", os.Getenv("ARMADA_TLS_KEY"), "TLS key file (ARMADA_TLS_KEY)")
 		stages      = flag.String("default-stages", env("ARMADA_DEFAULT_STAGES", "5,25,50,100"), "default rollout stages, cumulative percentages")
 		showVersion = flag.Bool("version", false, "print version and exit")
+		migStatus   = flag.Bool("migrate-status", false, "print the database schema version and pending migrations, change nothing, and exit")
+		restoreFrom = flag.String("restore", "", "restore a backup (.tar.gz, or - for stdin) into -data-dir, which must be new or empty, check it, and exit")
+		verifyFile  = flag.String("verify-backup", "", "check that a backup (.tar.gz, or - for stdin) restores and runs, without changing anything, and exit")
 		maxArtifact = flag.Int64("max-artifact-mb", 2048, "maximum release artifact size in MiB")
 		jsonLogs    = flag.Bool("json-logs", os.Getenv("ARMADA_JSON_LOGS") != "", "log as JSON (ARMADA_JSON_LOGS)")
 	)
@@ -62,12 +81,179 @@ func run() error {
 	flag.DurationVar(&cfg.HeartbeatInterval, "heartbeat-interval", envDur("ARMADA_HEARTBEAT_INTERVAL", cfg.HeartbeatInterval), "how often agents check in")
 	flag.DurationVar(&cfg.OfflineAfter, "offline-after", envDur("ARMADA_OFFLINE_AFTER", cfg.OfflineAfter), "mark devices offline after this long without a heartbeat")
 	flag.DurationVar(&cfg.EngineInterval, "engine-interval", envDur("ARMADA_ENGINE_INTERVAL", cfg.EngineInterval), "how often rollouts are evaluated")
+	flag.DurationVar(&cfg.HistoryResolution, "history-resolution", envDur("ARMADA_HISTORY_RESOLUTION", cfg.HistoryResolution), "how often health history is sampled per check (0 disables history)")
+	flag.DurationVar(&cfg.HistoryRawRetention, "history-raw-retention", envDur("ARMADA_HISTORY_RAW_RETENTION", cfg.HistoryRawRetention), "keep full-resolution history this long; older history is kept hourly")
+	flag.DurationVar(&cfg.DeviceKeyMaxAge, "device-key-max-age", envDur("ARMADA_DEVICE_KEY_MAX_AGE", 0), "give devices a new key when theirs is older than this, e.g. 2160h for 90 days (0: only on request) (ARMADA_DEVICE_KEY_MAX_AGE)")
+	flag.DurationVar(&cfg.EventRetention, "event-retention", envDur("ARMADA_EVENT_RETENTION", cfg.EventRetention), "keep the activity log this long (e.g. 8760h for a year)")
+	flag.DurationVar(&cfg.HistoryRetention, "history-retention", envDur("ARMADA_HISTORY_RETENTION", cfg.HistoryRetention), "keep hourly history this long")
+	flag.DurationVar(&cfg.PushHold, "push-hold", envDur("ARMADA_PUSH_HOLD", cfg.PushHold), "how long agents' long-poll connections are held open, so actions reach them instantly (0 disables; keep below proxy idle timeouts)")
+	flag.DurationVar(&cfg.SessionTTL, "session-ttl", envDur("ARMADA_SESSION_TTL", cfg.SessionTTL), "sign users out of the dashboard after this long without activity")
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
 	var stageDur time.Duration
 	flag.DurationVar(&stageDur, "default-stage-duration", envDur("ARMADA_DEFAULT_STAGE_DURATION", time.Duration(cfg.DefaultStrategy.StageDurationSeconds)*time.Second), "default soak time per rollout stage")
 	flag.Float64Var(&cfg.DefaultStrategy.MaxFailureRate, "default-max-failure-rate", cfg.DefaultStrategy.MaxFailureRate, "default failure rate (0-1) that auto-pauses a rollout")
+	flag.StringVar(&cfg.Android.AgentPackage, "android-agent-package", env("ARMADA_ANDROID_AGENT_PACKAGE", cfg.Android.AgentPackage), "application ID of the Android agent")
+	flag.StringVar(&cfg.Android.AdminReceiver, "android-admin-receiver", cfg.Android.AdminReceiver, "Android agent DeviceAdminReceiver class (for provisioning QR codes)")
+	flag.StringVar(&cfg.MetricsToken, "metrics-token", os.Getenv("ARMADA_METRICS_TOKEN"), "token a Prometheus scraper sends (Authorization: Bearer) to read /metrics; signed-in fleet viewers can always read it (ARMADA_METRICS_TOKEN)")
+	flag.StringVar(&cfg.Android.PublicURL, "public-url", os.Getenv("ARMADA_PUBLIC_URL"), "URL devices use to reach this server, e.g. https://fleet.example.com (ARMADA_PUBLIC_URL)")
+	allowUnverified := flag.Bool("android-allow-unverified-boot", false, "accept Android devices with an unlocked bootloader or custom OS (development only)")
+	allowNoAttest := flag.Bool("android-allow-unattested", false, "accept Android enrollments without hardware key attestation (development only; such devices cannot get licenses)")
+	allowADB := flag.Bool("android-allow-adb", false, "do not disable USB debugging on Android devices")
+	flag.BoolVar(&cfg.Android.RequireStrongBox, "android-require-strongbox", false, "require attested keys to live in a StrongBox security chip, not just the TEE")
+	flag.StringVar(&cfg.Android.StatusURL, "attestation-status-url", cfg.Android.StatusURL, "Google attestation revocation list URL; empty disables revocation checks")
+	flag.StringVar(&cfg.Android.StatusFile, "attestation-status-file", env("ARMADA_ATTESTATION_STATUS_FILE", ""), "for servers without internet: a downloaded copy of Google's attestation revocation list (re-read when it changes; replaces -attestation-status-url)")
+	envBool := func(k string, def bool) bool {
+		if v := os.Getenv(k); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err == nil {
+				return b
+			}
+		}
+		return def
+	}
+	flag.BoolVar(&cfg.PasswordLogin, "password-login", envBool("ARMADA_PASSWORD_LOGIN", true), "allow email and password sign-in; turn off when everyone uses single sign-on (the admin token still works) (ARMADA_PASSWORD_LOGIN)")
+	flag.BoolVar(&cfg.Require2FA, "require-2fa", envBool("ARMADA_REQUIRE_2FA", false), "make password users set up an authenticator app before using the dashboard or API (ARMADA_REQUIRE_2FA)")
+	flag.StringVar(&cfg.TOTPIssuer, "totp-issuer", env("ARMADA_TOTP_ISSUER", "Armada"), "name shown in authenticator apps")
+	flag.BoolVar(&cfg.CheckPublicCert, "check-public-cert", envBool("ARMADA_CHECK_PUBLIC_CERT", true), "behind a reverse proxy, check hourly the TLS certificate -public-url presents and warn before it expires")
+	flag.StringVar(&cfg.ReportBrand, "report-brand", env("ARMADA_REPORT_BRAND", "Armada"), "name on customer reports and their emails (your company or product)")
+	flag.StringVar(&cfg.Backup.Dir, "backup-dir", env("ARMADA_BACKUP_DIR", ""), "make automatic backups into this folder (ideally another disk)")
+	flag.DurationVar(&cfg.Backup.Every, "backup-every", envDur("ARMADA_BACKUP_EVERY", 24*time.Hour), "how often to make automatic backups")
+	flag.IntVar(&cfg.Backup.Keep, "backup-keep", 14, "how many automatic backups to keep in each place")
+	flag.StringVar(&cfg.Backup.S3URL, "backup-s3-url", env("ARMADA_BACKUP_S3_URL", ""), "also upload automatic backups to S3-compatible storage: https://host/bucket/prefix/ (keys in ARMADA_BACKUP_S3_ACCESS_KEY and ARMADA_BACKUP_S3_SECRET_KEY)")
+	encryptTo := flag.String("backup-encrypt-to", env("ARMADA_BACKUP_ENCRYPT_TO", ""), "encrypt automatic backups for these age recipients (age1..., comma-separated, or a file of them); required with -backup-s3-url")
+	backupIdentity := flag.String("backup-identity", env("ARMADA_BACKUP_IDENTITY", ""), "with -restore or -verify-backup: the age identity file that decrypts an encrypted backup")
+	flag.StringVar(&cfg.Backup.S3Region, "backup-s3-region", env("ARMADA_BACKUP_S3_REGION", "us-east-1"), "region for -backup-s3-url")
+	flag.StringVar(&cfg.Central.URL, "central-url", env("ARMADA_CENTRAL_URL", ""), "report this server's overview to a central Armada server (its URL); the site token goes in ARMADA_CENTRAL_TOKEN")
+	flag.DurationVar(&cfg.Central.Every, "central-every", envDur("ARMADA_CENTRAL_EVERY", 5*time.Minute), "how often to report to the central server")
+	flag.BoolVar(&cfg.Screenshots, "screenshots", envBool("ARMADA_SCREENSHOTS", false), "allow remote screenshots (devices must also set allow_screenshots in their agent config)")
+	flag.DurationVar(&cfg.ScreenshotRetention, "screenshot-retention", envDur("ARMADA_SCREENSHOT_RETENTION", 7*24*time.Hour), "delete screenshots after this long")
+	groupLabels := flag.String("group-labels", env("ARMADA_GROUP_LABELS", "customer,project"), "label keys the dashboard's customer/project picker offers, comma-separated")
+	flag.StringVar(&cfg.OIDC.Issuer, "oidc-issuer", os.Getenv("ARMADA_OIDC_ISSUER"), "OpenID Connect issuer URL for single sign-on, e.g. https://accounts.google.com (ARMADA_OIDC_ISSUER)")
+	flag.StringVar(&cfg.OIDC.ClientID, "oidc-client-id", os.Getenv("ARMADA_OIDC_CLIENT_ID"), "OIDC client ID (ARMADA_OIDC_CLIENT_ID)")
+	flag.StringVar(&cfg.OIDC.RedirectURL, "oidc-redirect-url", os.Getenv("ARMADA_OIDC_REDIRECT_URL"), "OIDC redirect URL; default <public-url>/api/v1/auth/sso/callback")
+	flag.StringVar(&cfg.OIDC.Name, "oidc-name", env("ARMADA_OIDC_NAME", ""), "name on the sign-in button, e.g. Google or Okta")
+	oidcScopes := flag.String("oidc-scopes", env("ARMADA_OIDC_SCOPES", ""), "comma-separated scopes (default openid,email,profile; add groups if your provider needs it)")
+	oidcDomains := flag.String("oidc-allowed-domains", env("ARMADA_OIDC_ALLOWED_DOMAINS", ""), "comma-separated email domains allowed to sign in with SSO")
+	flag.StringVar(&cfg.OIDC.CreateRole, "oidc-create-role", env("ARMADA_OIDC_CREATE_ROLE", ""), "create unknown SSO users with this role (viewer, support, operator or admin); empty: only users an admin added")
+	flag.StringVar(&cfg.OIDC.GroupsClaim, "oidc-groups-claim", env("ARMADA_OIDC_GROUPS_CLAIM", "groups"), "ID token claim with the user's groups")
+	flag.StringVar(&cfg.SCIMDefaultRole, "scim-default-role", env("ARMADA_SCIM_DEFAULT_ROLE", "viewer"), "role of users your directory provisions over SCIM while no group mappings exist (with mappings, access comes only from mapped groups)")
+	oidcGroupRoles := flag.String("oidc-group-roles", env("ARMADA_OIDC_GROUP_ROLES", ""), "map groups to roles, e.g. fleet-admins=admin,fleet-ops=operator,support=viewer; users in none can't sign in")
+	flag.BoolVar(&cfg.AdminTokenDisabled, "disable-admin-token", envBool("ARMADA_DISABLE_ADMIN_TOKEN", false), "turn the admin token off once admin users exist, so every action is tied to a person (ARMADA_DISABLE_ADMIN_TOKEN)")
+	rotateToken := flag.Bool("rotate-admin-token", false, "replace the generated admin token with a new one at startup (the old one stops working)")
+	trusted := flag.String("trusted-proxies", env("ARMADA_TRUSTED_PROXIES", ""), "comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-* headers are trusted, e.g. 10.0.0.0/8 (ARMADA_TRUSTED_PROXIES)")
+	flag.StringVar(&cfg.RolloutApproval, "rollout-approval", env("ARMADA_ROLLOUT_APPROVAL", "second-person"), "second-person: rollouts stop after their canary until someone other than their creator approves; off: no approval")
+	flag.IntVar(&cfg.UnapprovedMaxPercent, "unapproved-max-percent", 10, "largest first stage a rollout may run before approval")
+	flag.StringVar(&cfg.SMTPRelay.Host, "smtp-host", env("ARMADA_SMTP_HOST", ""), "SMTP relay for email alerts, including clients' email channels (ARMADA_SMTP_HOST)")
+	smtpPort := flag.Int("smtp-port", 587, "SMTP relay port (587 STARTTLS, 465 TLS)")
+	flag.StringVar(&cfg.SMTPRelay.Username, "smtp-username", env("ARMADA_SMTP_USERNAME", ""), "SMTP relay user name")
+	flag.StringVar(&cfg.SMTPRelay.From, "smtp-from", env("ARMADA_SMTP_FROM", ""), "From address for relayed alert email, e.g. alerts@fleet.example.com")
 	flag.Parse()
+	cfg.GroupLabels = nil
+	for _, k := range strings.Split(*groupLabels, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			cfg.GroupLabels = append(cfg.GroupLabels, k)
+		}
+	}
+	cfg.Central.Token = os.Getenv("ARMADA_CENTRAL_TOKEN") // environment only, never argv
+	if cfg.Central.URL != "" && cfg.Central.Token == "" {
+		return errors.New("-central-url needs the site token in ARMADA_CENTRAL_TOKEN (add the site on the central server's Sites page)")
+	}
+	if *encryptTo != "" {
+		src := *encryptTo
+		if !strings.HasPrefix(strings.TrimSpace(src), "age1") {
+			b, err := os.ReadFile(src)
+			if err != nil {
+				return fmt.Errorf("-backup-encrypt-to: %w", err)
+			}
+			src = string(b)
+		}
+		rs, err := age.ParseRecipients(strings.NewReader(strings.ReplaceAll(src, ",", "\n")))
+		if err != nil {
+			return fmt.Errorf("-backup-encrypt-to: %w", err)
+		}
+		cfg.Backup.EncryptTo = rs
+	}
+	if cfg.Backup.S3URL != "" {
+		if len(cfg.Backup.EncryptTo) == 0 {
+			return errors.New("-backup-s3-url needs -backup-encrypt-to: backups hold the server's private keys, so they leave this machine encrypted (make a key with age-keygen)")
+		}
+		if !server.SecureURL(cfg.Backup.S3URL) {
+			return errors.New("-backup-s3-url must be https (http only to localhost)")
+		}
+	}
+	if cfg.Central.URL != "" && !server.SecureURL(cfg.Central.URL) {
+		return errors.New("-central-url must be https (http only to localhost): the site token travels with every report")
+	}
+	cfg.Backup.S3AccessKey = os.Getenv("ARMADA_BACKUP_S3_ACCESS_KEY") // environment only, never argv
+	cfg.Backup.S3SecretKey = os.Getenv("ARMADA_BACKUP_S3_SECRET_KEY")
+	if cfg.Backup.S3URL != "" && (cfg.Backup.S3AccessKey == "" || cfg.Backup.S3SecretKey == "") {
+		return errors.New("-backup-s3-url needs ARMADA_BACKUP_S3_ACCESS_KEY and ARMADA_BACKUP_S3_SECRET_KEY in the environment")
+	}
+	cfg.SMTPRelay.Port = *smtpPort
+	cfg.SMTPRelay.Password = os.Getenv("ARMADA_SMTP_PASSWORD") // environment only, never argv
+	if cfg.SMTPRelay.Host != "" && cfg.SMTPRelay.From == "" {
+		return errors.New("-smtp-from is required with -smtp-host")
+	}
+	if cfg.RolloutApproval == "off" || cfg.RolloutApproval == "none" {
+		cfg.RolloutApproval = ""
+	}
+	var perr error
+	if cfg.TrustedProxies, perr = server.ParseTrustedProxies(*trusted); perr != nil {
+		return perr
+	}
+	// The client secret only comes from the environment, never argv (visible in ps).
+	cfg.OIDC.ClientSecret = os.Getenv("ARMADA_OIDC_CLIENT_SECRET")
+	split := func(s string) []string {
+		var out []string
+		for _, p := range strings.Split(s, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	cfg.OIDC.Scopes, cfg.OIDC.AllowedDomains = split(*oidcScopes), split(*oidcDomains)
+	for _, kv := range split(*oidcGroupRoles) {
+		g, r, ok := strings.Cut(kv, "=")
+		if !ok {
+			return fmt.Errorf("invalid -oidc-group-roles entry %q (want group=role)", kv)
+		}
+		if cfg.OIDC.GroupRoles == nil {
+			cfg.OIDC.GroupRoles = map[string]string{}
+		}
+		cfg.OIDC.GroupRoles[strings.TrimSpace(g)] = strings.TrimSpace(r)
+	}
+	cfg.Android.RequireVerifiedBoot = !*allowUnverified
+	cfg.Android.RequireAttestation = !*allowNoAttest
+	cfg.Android.DisableDebugging = !*allowADB
 
+	if *restoreFrom != "" || *verifyFile != "" {
+		return restoreOrVerify(*restoreFrom, *verifyFile, cfg.DataDir, *backupIdentity)
+	}
+
+	if *migStatus {
+		path := filepath.Join(cfg.DataDir, "armada.db")
+		cur, pending, err := store.SchemaStatus(path)
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Printf("no database at %s yet; the first start creates schema version %d\n", path, store.LatestSchemaVersion())
+			return nil
+		} else if err != nil {
+			return err
+		}
+		fmt.Printf("database: %s\nschema version: %d (this build: %d)\n", path, cur, store.LatestSchemaVersion())
+		switch {
+		case cur > store.LatestSchemaVersion():
+			fmt.Println("the database is NEWER than this build: run a newer armada-server")
+		case len(pending) == 0:
+			fmt.Println("up to date")
+		default:
+			fmt.Println("pending (applied at next start, after an automatic backup):")
+			for _, p := range pending {
+				fmt.Println("  " + p)
+			}
+		}
+		return nil
+	}
 	if *showVersion {
 		fmt.Println("armada-server", version)
 		return nil
@@ -93,17 +279,50 @@ func run() error {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err
 	}
-	tok, err := resolveAdminToken(*adminToken, cfg.DataDir, log)
-	if err != nil {
-		return err
+	if *rotateToken {
+		if *adminToken != "" {
+			return errors.New("-rotate-admin-token only applies to the generated token in <data-dir>/admin-token; change ARMADA_ADMIN_TOKEN yourself")
+		}
+		if err := os.Remove(filepath.Join(cfg.DataDir, "admin-token")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		log.Warn("admin token rotated: the old one no longer works")
 	}
-	cfg.AdminTokens = []string{tok}
+	if cfg.Android.PublicURL == "" && (cfg.OIDC.Issuer != "" || cfg.PasswordLogin) {
+		log.Warn("-public-url is not set: single sign-on and passkeys stay off until it is")
+	}
+	if t := cfg.MetricsToken; t != "" && len(t) < 20 {
+		return errors.New("-metrics-token must be at least 20 characters (e.g. openssl rand -hex 16)")
+	}
+	if !cfg.AdminTokenDisabled {
+		tok, err := resolveAdminToken(*adminToken, cfg.DataDir, log)
+		if err != nil {
+			return err
+		}
+		cfg.AdminTokens = []string{tok}
+	} else {
+		log.Info("admin token disabled; sign in as an admin user")
+	}
+
+	if *tlsCert != "" {
+		// Reloaded when the files change (e.g. after certbot renews) or on SIGHUP.
+		sc, err := server.LoadServingCert(*tlsCert, *tlsKey, log)
+		if err != nil {
+			return err
+		}
+		cfg.ServingCert = sc
+	}
 
 	srv, err := server.New(cfg)
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
+	if m := srv.Migration(); len(m.Applied) > 0 {
+		log.Info("database schema migrated", "from", m.From, "to", m.To, "applied", strings.Join(m.Applied, "; "), "backup", m.Backup)
+	} else {
+		log.Info("database schema up to date", "version", m.To)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -115,11 +334,26 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	if sc := cfg.ServingCert; sc != nil {
+		hs.TLSConfig = &tls.Config{GetCertificate: sc.GetCertificate, MinVersion: tls.VersionTLS12}
+		go sc.Watch(ctx, time.Minute)
+		hup := make(chan os.Signal, 1)
+		signal.Notify(hup, syscall.SIGHUP)
+		go func() {
+			for range hup {
+				if err := sc.Reload(); err != nil {
+					log.Warn("SIGHUP: TLS certificate not reloaded; still serving the previous one", "err", err)
+				} else {
+					log.Info("SIGHUP: TLS certificate reloaded")
+				}
+			}
+		}()
+	}
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("armada-server listening", "addr", *listen, "version", version, "data_dir", cfg.DataDir, "tls", *tlsCert != "")
 		if *tlsCert != "" {
-			errc <- hs.ListenAndServeTLS(*tlsCert, *tlsKey)
+			errc <- hs.ListenAndServeTLS("", "") // certificate from cfg.ServingCert
 		} else {
 			errc <- hs.ListenAndServe()
 		}
@@ -161,4 +395,47 @@ func resolveAdminToken(flagVal, dataDir string, log *slog.Logger) (string, error
 	log.Info("generated admin token; use it to sign in to the dashboard and CLI", "file", path)
 	fmt.Fprintf(os.Stderr, "\n  Admin token: %s\n\n", tok)
 	return tok, nil
+}
+
+// restoreOrVerify handles -restore and -verify-backup.
+func restoreOrVerify(restoreFrom, verifyFile, dataDir, identityFile string) error {
+	if restoreFrom != "" && verifyFile != "" {
+		return errors.New("use -restore or -verify-backup, not both")
+	}
+	name := restoreFrom + verifyFile
+	var in io.Reader = os.Stdin
+	if name != "-" {
+		f, err := os.Open(name)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		in = f
+	}
+	var ids []byte
+	if identityFile != "" {
+		b, err := os.ReadFile(identityFile)
+		if err != nil {
+			return err
+		}
+		ids = b
+	}
+	in, err := server.MaybeDecrypt(in, ids)
+	if err != nil {
+		return err
+	}
+	if verifyFile != "" {
+		info, err := server.VerifyBackup(in, "")
+		if err != nil {
+			return fmt.Errorf("backup check failed: %w", err)
+		}
+		fmt.Println("backup OK:", info)
+		return nil
+	}
+	info, err := server.RestoreBackup(in, dataDir)
+	if err != nil {
+		return fmt.Errorf("restore failed: %w", err)
+	}
+	fmt.Printf("restored into %s: %s\nStart the server with -data-dir %s. Devices keep their keys and reconnect by themselves.\n", dataDir, info, dataDir)
+	return nil
 }
