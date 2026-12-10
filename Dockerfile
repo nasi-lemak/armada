@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/armadactl ./cmd/armadactl
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates && adduser -D -H -u 10001 armada && \
     mkdir /data && chown armada /data
 COPY --from=build /out/ /usr/local/bin/
