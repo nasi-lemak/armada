@@ -31,8 +31,9 @@ type principal struct {
 	viaCookie bool
 	// method is how they signed in: password, passkey, sso, token or admin-token.
 	method string
-	// signedInAt is when the dashboard session started.
-	signedInAt time.Time
+	// signedInAt is when the dashboard session started; verifiedAt when
+	// they last signed in or stepped up in it.
+	signedInAt, verifiedAt time.Time
 	// view narrows lists to devices matching it (the dashboard's customer
 	// or project picker). It only filters what's shown; access is unchanged.
 	view api.Selector
@@ -149,7 +150,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, error) {
 		p.sessionHash = hashSecret(tok)
 		var info store.SessionInfo
 		u, info, err = s.store.SessionUser(r.Context(), p.sessionHash, s.now(), s.cfg.SessionTTL)
-		p.method, p.signedInAt = info.Method, info.CreatedAt
+		p.method, p.signedInAt, p.verifiedAt = info.Method, info.CreatedAt, info.VerifiedAt
 	case strings.HasPrefix(tok, "ut_"):
 		p.method = "token"
 		u, err = s.store.TokenUser(r.Context(), hashSecret(tok), s.now())

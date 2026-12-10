@@ -282,12 +282,10 @@ function passkeysCard() {
   guard(refresh);
   return card;
 }
-// postJSONAuth is postJSON with the session token (for account changes).
+// postJSONAuth posts as the signed-in user (through api, so a step-up is
+// asked for when needed).
 async function postJSONAuth(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new APIError(res.status, data.error || res.statusText);
-  return data;
+  return (await api('POST', path, body || {})) || {};
 }
 
 // Single sign-on comes back to #/sso?ticket=… (or ?error=…).
@@ -312,3 +310,61 @@ $('#logout').addEventListener('click', () => {
   tabStore.del('armada.token');
   showLogin();
 });
+
+// Step-up: some operations (wiping, commands across devices, changing who
+// has access) need you to have signed in or confirmed it's you in the last
+// few minutes. confirmItsYou asks, and resolves true once confirmed.
+function confirmItsYou(req) {
+  return new Promise(resolve => {
+    const methods = req.methods || [];
+    const note = h('div', { role: 'alert' });
+    const dlg = h('dialog', { class: 'stepup', 'aria-labelledby': 'stepup-title' });
+    let done = false;
+    const finish = ok => { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(ok); };
+    const verify = async (path, body) => {
+      const res = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new APIError(res.status, data.error || res.statusText);
+      return data;
+    };
+    const attempt = fn => async e => {
+      if (e) e.preventDefault();
+      replace(note);
+      try { await fn(); toast('Confirmed'); finish(true); }
+      catch (err) { replace(note, h('p', { class: 'error' }, err instanceof APIError ? err.message : passkeyError(err))); }
+    };
+    const parts = [];
+    if (methods.includes('password')) {
+      const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+      parts.push(h('form', { class: 'stack', onsubmit: attempt(() => verify('/api/v1/auth/step-up', { password: pw.value })) },
+        h('label', {}, 'Password', pw), h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Confirm'))));
+    }
+    if (methods.includes('totp')) {
+      const code = h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9 ]{6,7}', required: true });
+      parts.push(h('form', { class: 'stack', onsubmit: attempt(() => verify('/api/v1/auth/step-up', { code: code.value })) },
+        h('label', {}, 'Code from your authenticator app', code), h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Confirm with code'))));
+    }
+    if (methods.includes('passkey')) {
+      parts.push(h('div', {}, h('button', { class: 'btn', type: 'button', onclick: attempt(async () => {
+        const cr = await verify('/api/v1/auth/step-up/passkey/begin');
+        const cred = await navigator.credentials.get(requestOptions(cr.options));
+        await verify('/api/v1/auth/step-up/passkey/finish', { ceremony: cr.ceremony, credential: credentialJSON(cred) });
+      }) }, 'Use a passkey')));
+    }
+    if (methods.includes('sso')) {
+      parts.push(h('div', {}, h('a', { class: 'btn', href: '/api/v1/auth/sso/login?reauth=1' }, 'Sign in again with single sign-on'),
+        h('p', { class: 'muted' }, 'You come back here signed in afresh; then do it again.')));
+    }
+    if (!parts.length) parts.push(h('p', {}, 'Sign out and sign in again, then try again.'));
+    append(dlg, h('div', { class: 'stack' },
+      h('h2', { id: 'stepup-title' }, 'Confirm it\'s you'),
+      h('p', {}, `To ${req.action || 'do this'}, confirm who you are. It stays confirmed for a few minutes.`),
+      ...parts, note,
+      h('div', {}, h('button', { class: 'btn ghost', type: 'button', onclick: () => finish(false) }, 'Cancel'))));
+    dlg.addEventListener('cancel', () => finish(false));
+    document.body.append(dlg);
+    dlg.showModal();
+    const first = dlg.querySelector('input, button.btn:not(.ghost)');
+    if (first) first.focus();
+  });
+}

@@ -154,6 +154,9 @@ armadactl webhooks retry <id>
 | `POST /api/v1/me/2fa/{setup,enable,disable,recovery-codes}` | Manage your own two-factor sign-in (dashboard sessions only) |
 | `POST /api/v1/auth/passkey/{begin,finish}` | Passwordless passkey sign-in (WebAuthn) |
 | `POST /api/v1/auth/2fa/passkey/{begin,finish}` | Passkey as the second step after a password |
+| `POST /api/v1/auth/step-up` | Confirm it's you: `{"password"}` or `{"code"}` (6-digit authenticator code); returns `verified_until` |
+| `POST /api/v1/auth/step-up/passkey/{begin,finish}` | Confirm it's you with a passkey |
+| `GET /api/v1/auth/sso/login?reauth=1` | Confirm it's you with single sign-on (the provider must sign the user in again) |
 | `GET /api/v1/me/passkeys`, `POST …/register/{begin,finish}`, `DELETE …/{id}` | Manage your passkeys |
 | `GET /api/v1/me`, `POST /api/v1/me/password` | Who is signed in (role, scope); change password |
 | `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id}` | Your dashboard sessions; `{id}` = `others` signs out all but the current one |
@@ -185,3 +188,19 @@ them with no result becomes `unknown` after `-action-result-timeout`.
 ---
 
 [← Armada documentation](../README.md#documentation)
+
+## Confirming it's you
+
+Sensitive operations made with a dashboard session (cookie or session token) answer `403` when the
+session was signed in or confirmed longer ago than `-step-up-window`:
+
+```json
+{"error": "confirm it's you to create an API token (you last signed in or confirmed more than 10 minutes ago)",
+ "step_up_required": true, "reauth_required": true,
+ "methods": ["password", "totp", "passkey"], "action": "create an API token"}
+```
+
+`methods` lists what this user can use. Confirm with `POST /api/v1/auth/step-up`, the passkey
+endpoints, or `/api/v1/auth/sso/login?reauth=1`, then repeat the request. Personal API tokens and
+the admin token are never asked. See [users](users.md) ("Confirm it's you") for the list of
+operations.

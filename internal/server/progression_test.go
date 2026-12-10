@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -216,7 +218,8 @@ func uploadFor(t *testing.T, ts *httptest.Server, pkg, version, os, arch string)
 	return *res.Release
 }
 
-// callAny is call, decoding the response whatever its status.
+// callAny is call, decoding the response (into out, if given) whatever its
+// status. An empty body (204) leaves out as it was.
 func callAny(t *testing.T, ts *httptest.Server, token, method, path string, in, out any) int {
 	t.Helper()
 	var body bytes.Buffer
@@ -230,7 +233,10 @@ func callAny(t *testing.T, ts *httptest.Server, token, method, path string, in, 
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+	if out == nil {
+		return resp.StatusCode
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil && !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
 	return resp.StatusCode

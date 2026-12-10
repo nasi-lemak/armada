@@ -538,3 +538,9 @@ ul.gates li { margin: .2rem 0; }
 ul.gates .ok { color: var(--ok-text); font-weight: 600; }
 ul.gates .bad { color: var(--bad-text); font-weight: 600; }
 .warn { color: var(--warn-text); }
+
+/* Step-up ("confirm it's you") dialog. */
+dialog.stepup { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text); padding: 20px; width: min(420px, 92vw); box-shadow: 0 10px 30px rgba(16, 24, 40, .2); }
+dialog.stepup::backdrop { background: rgba(16, 24, 40, .45); }
+dialog.stepup label { display: block; }
+dialog.stepup input { width: 100%; }

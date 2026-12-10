@@ -142,6 +142,9 @@ func (s *Store) CreateSession(ctx context.Context, id, tokenHash, userID, method
 type SessionInfo struct {
 	Method    string
 	CreatedAt time.Time
+	// VerifiedAt is when the user last proved who they are in this
+	// session: signing in, or a step-up since.
+	VerifiedAt time.Time
 }
 
 // SessionUser resolves a session token hash to its user, extending the
@@ -149,14 +152,14 @@ type SessionInfo struct {
 func (s *Store) SessionUser(ctx context.Context, tokenHash string, now time.Time, ttl time.Duration) (*api.User, SessionInfo, error) {
 	var userID string
 	var info SessionInfo
-	var exp, created int64
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, method, expires_at, created_at FROM sessions WHERE token_hash=?`, tokenHash).Scan(&userID, &info.Method, &exp, &created)
+	var exp, created, verified int64
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, method, expires_at, created_at, verified_at FROM sessions WHERE token_hash=?`, tokenHash).Scan(&userID, &info.Method, &exp, &created, &verified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, info, ErrNotFound
 	} else if err != nil {
 		return nil, info, err
 	}
-	info.CreatedAt = fromTS(created)
+	info.CreatedAt, info.VerifiedAt = fromTS(created), fromTS(max(created, verified))
 	if now.After(fromTS(exp)) {
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, tokenHash)
 		return nil, info, ErrNotFound
@@ -286,4 +289,17 @@ func (s *Store) DeleteUserToken(ctx context.Context, userID, id string) error {
 		return err
 	}
 	return expectOne(res)
+}
+
+// MarkSessionVerified records a step-up: the user proved who they are again
+// in this session at at.
+func (s *Store) MarkSessionVerified(ctx context.Context, tokenHash string, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET verified_at=? WHERE token_hash=?`, ts(at), tokenHash)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

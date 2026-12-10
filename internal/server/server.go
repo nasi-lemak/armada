@@ -42,6 +42,12 @@ type Config struct {
 	// MaxConcurrentUpdates caps devices updating at once across the fleet;
 	// 0: no limit.
 	MaxConcurrentUpdates int
+	// StepUpWindow is how recently a dashboard user must have signed in or
+	// confirmed who they are for sensitive operations (0 turns it off).
+	StepUpWindow time.Duration
+	// StepUpBulkDevices: bulk operations over more devices than this need
+	// a step-up too (0: only the always-sensitive ones).
+	StepUpBulkDevices int
 	// MaxConcurrentPerLabel caps devices updating at once that share a
 	// label value, e.g. {"site": 2}.
 	MaxConcurrentPerLabel map[string]int
@@ -191,6 +197,8 @@ func DefaultConfig() Config {
 		ActionLease:            2 * time.Minute,
 		ActionResultTimeout:    6 * time.Hour,
 		NotifyWorkers:          8,
+		StepUpWindow:           10 * time.Minute,
+		StepUpBulkDevices:      25,
 		NotifyMaxAttempts:      20,
 		NotifyMaxAge:           24 * time.Hour,
 		NotifyRetryBase:        10 * time.Second,
@@ -408,6 +416,7 @@ func New(cfg Config) (*Server, error) {
 		s.cfg.NotifyRetryBase = def.NotifyRetryBase
 	}
 	s.cfg.MaxConcurrentUpdates = max(s.cfg.MaxConcurrentUpdates, 0)
+	s.cfg.StepUpWindow, s.cfg.StepUpBulkDevices = max(s.cfg.StepUpWindow, 0), max(s.cfg.StepUpBulkDevices, 0)
 	for k, n := range s.cfg.MaxConcurrentPerLabel {
 		if n <= 0 || k == "" {
 			delete(s.cfg.MaxConcurrentPerLabel, k)
@@ -544,18 +553,21 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/me/passkeys", s.handleListPasskeys)
 	viewer(scopedOK, "POST /api/v1/me/passkeys/register/begin", s.handlePasskeyRegisterBegin)
 	viewer(scopedOK, "POST /api/v1/me/passkeys/register/finish", s.handlePasskeyRegisterFinish)
-	viewer(scopedOK, "DELETE /api/v1/me/passkeys/{id}", s.handleDeletePasskey)
+	viewer(scopedOK, "DELETE /api/v1/me/passkeys/{id}", s.stepUp("remove a passkey", s.handleDeletePasskey))
 	viewer(scopedOK, "POST /api/v1/me/2fa/setup", s.handleTwoFactorSetup)
 	viewer(scopedOK, "POST /api/v1/me/2fa/enable", s.handleTwoFactorEnable)
 	viewer(scopedOK, "POST /api/v1/me/2fa/disable", s.handleTwoFactorDisable)
 	viewer(scopedOK, "POST /api/v1/me/2fa/recovery-codes", s.handleRecoveryCodes)
 	viewer(scopedOK, "POST /api/v1/auth/logout", s.handleLogout)
+	viewer(scopedOK, "POST /api/v1/auth/step-up", s.handleStepUp)
+	viewer(scopedOK, "POST /api/v1/auth/step-up/passkey/begin", s.handleStepUpPasskeyBegin)
+	viewer(scopedOK, "POST /api/v1/auth/step-up/passkey/finish", s.handleStepUpPasskeyFinish)
 	viewer(scopedOK, "GET /api/v1/me", s.handleMe)
 	viewer(scopedOK, "POST /api/v1/me/password", s.handleChangePassword)
 	viewer(scopedOK, "GET /api/v1/me/sessions", s.handleListMySessions)
 	viewer(scopedOK, "DELETE /api/v1/me/sessions/{id}", s.handleEndMySession)
 	viewer(scopedOK, "GET /api/v1/me/tokens", s.handleListMyTokens)
-	viewer(scopedOK, "POST /api/v1/me/tokens", s.handleCreateMyToken)
+	viewer(scopedOK, "POST /api/v1/me/tokens", s.stepUp("create an API token", s.handleCreateMyToken))
 	viewer(scopedOK, "DELETE /api/v1/me/tokens/{id}", s.handleDeleteMyToken)
 
 	viewer(scopedOK, "GET /api/v1/summary", s.handleSummary)
@@ -596,7 +608,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/events", s.handleListEvents)
 	viewer(scopedOK, "GET /api/v1/events/types", s.handleEventTypes)
 	admin("GET /api/v1/events/integrity", s.handleEventIntegrity)
-	admin("POST /api/v1/offboarding", s.handleOffboard)
+	admin("POST /api/v1/offboarding", s.stepUp("offboard a customer", s.handleOffboard))
 	admin("GET /api/v1/offboarding/export", s.handleOffboardExport)
 	admin("POST /api/v1/events/integrity", s.handleCheckEventIntegrity)
 	viewer(scopedOK, "GET /api/v1/devices/{id}/timeline", s.handleDeviceTimeline)
@@ -692,9 +704,9 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/v1/backup/status", s.handleBackupStatus)
 	admin("GET /api/v1/setup-check", s.handleSetupCheck)
 	admin("GET /api/v1/sites", s.handleListSites)
-	admin("POST /api/v1/sites", s.handleCreateSite)
+	admin("POST /api/v1/sites", s.stepUp("add a site", s.handleCreateSite))
 	admin("DELETE /api/v1/sites/{id}", s.handleDeleteSite)
-	admin("POST /api/v1/sites/{id}/token", s.handleRotateSiteToken)
+	admin("POST /api/v1/sites/{id}/token", s.stepUp("make a new site token", s.handleRotateSiteToken))
 	admin("POST /api/v1/sites/{id}/import", s.handleImportSnapshot)
 	admin("GET /api/v1/site/snapshot", s.handleSiteSnapshot)
 	admin("GET /api/v1/site/central", s.handleCentralStatus)
@@ -715,16 +727,16 @@ func (s *Server) Handler() http.Handler {
 	admin("PUT /api/v1/apps/{package}", s.handlePutApp)
 	admin("DELETE /api/v1/apps/{package}", s.handleDeleteApp)
 	admin("GET /api/v1/group-mappings", s.handleListGroupMappings)
-	admin("POST /api/v1/group-mappings", s.handlePutGroupMapping)
-	admin("PUT /api/v1/group-mappings/{id}", s.handlePutGroupMapping)
-	admin("DELETE /api/v1/group-mappings/{id}", s.handleDeleteGroupMapping)
+	admin("POST /api/v1/group-mappings", s.stepUp("change sign-in group mappings", s.handlePutGroupMapping))
+	admin("PUT /api/v1/group-mappings/{id}", s.stepUp("change sign-in group mappings", s.handlePutGroupMapping))
+	admin("DELETE /api/v1/group-mappings/{id}", s.stepUp("change sign-in group mappings", s.handleDeleteGroupMapping))
 	admin("GET /api/v1/scim/tokens", s.handleListSCIMTokens)
-	admin("POST /api/v1/scim/tokens", s.handleCreateSCIMToken)
+	admin("POST /api/v1/scim/tokens", s.stepUp("create a provisioning token", s.handleCreateSCIMToken))
 	admin("DELETE /api/v1/scim/tokens/{id}", s.handleDeleteSCIMToken)
 	admin("GET /api/v1/users", s.handleListUsers)
-	admin("POST /api/v1/users", s.handleCreateUser)
-	admin("PATCH /api/v1/users/{id}", s.handlePatchUser)
-	admin("DELETE /api/v1/users/{id}", s.handleDeleteUser)
+	admin("POST /api/v1/users", s.stepUp("add a user", s.handleCreateUser))
+	admin("PATCH /api/v1/users/{id}", s.stepUp("change a user's access", s.handlePatchUser))
+	admin("DELETE /api/v1/users/{id}", s.stepUp("delete a user", s.handleDeleteUser))
 
 	// Dashboard.
 	static, _ := fs.Sub(web.FS, "static")

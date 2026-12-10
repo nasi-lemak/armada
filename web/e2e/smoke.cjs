@@ -259,6 +259,7 @@ async function visit(page, who, hash, expectHeading) {
   await client.fill('#login-password', 'smoke-test-password');
   await client.click('#login-form button[type=submit]');
   await client.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+  const clientSignedIn = Date.now();
   // The session is an HttpOnly cookie: no session token where page script
   // can read it, and a change without the CSRF token is refused.
   const stored = await client.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
@@ -272,6 +273,18 @@ async function visit(page, who, hash, expectHeading) {
   await client.waitForSelector('#app:not(.hidden)', { timeout: 10000 }).catch(e => fail('reloading the page signed the client out' + why(e)));
   await visit(client, 'client', '#/account', 'account');
   await client.waitForSelector('#view td:has-text("this browser")', { timeout: 5000 }).catch(e => fail('the account page does not list this session' + why(e)));
+  // Step-up: the smoke server wants a confirmation within 3 seconds for
+  // sensitive operations, so by now creating an API token asks for the
+  // password, then goes ahead.
+  await client.waitForTimeout(Math.max(0, 3500 - (Date.now() - clientSignedIn)));
+  await client.fill('input[aria-label="Token name"]', 'smoke-script');
+  await client.click('#view form:has(input[aria-label="Token name"]) button[type=submit]');
+  await client.waitForSelector('dialog.stepup[open]', { timeout: 5000 }).catch(e => fail('no step-up dialog for a stale session' + why(e)));
+  for (const p of await a11y.check(client, 'client step-up dialog')) fail('accessibility: ' + p);
+  await client.fill('dialog.stepup input[type=password]', 'smoke-test-password');
+  await client.click('dialog.stepup button:has-text("Confirm")');
+  await client.waitForSelector('#view .callout:has-text("ut_")', { timeout: 5000 }).catch(e => fail('the token was not created after confirming' + why(e)));
+  if (await client.$('dialog.stepup')) fail('the step-up dialog stayed open');
   const nav = await client.$$eval('#nav a', as => as.filter(a => getComputedStyle(a).display !== 'none').map(a => a.textContent.trim()));
   for (const hidden of ['Deployments', 'Releases', 'Config', 'Users']) if (nav.includes(hidden)) fail(`client sees ${hidden} in the navigation`);
   await visit(client, 'client', '#/devices', 'Devices');

@@ -5,9 +5,39 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
+Phase 1 (P0) is done. Phase 2 security in progress: P2-3, P2-4 and P2-11 done; next P2-5 granular capabilities.
 
 ## Log
+
+### 2026-12-10 — P2-4 step-up authentication (done)
+
+- **What changed:** sessions record when the person last proved who they are (`verified_at`,
+  migration 29; sign-in counts). Sensitive operations made with a session older than
+  `-step-up-window` (10m) get `403 step_up_required` listing the methods this user has. The user
+  confirms with a password, a 6-digit authenticator code, a passkey (ceremony bound to the
+  session) or single sign-on with forced re-authentication (`prompt=login`, `max_age=0`, and the
+  callback refuses an `auth_time` from before the request). The dashboard's `api()` shows
+  **Confirm it's you** and retries the request once; passkey registration now goes through `api()`
+  too. The old fixed 15-minute check for adding a passkey became a step-up with a 15-minute floor
+  that stays even when step-up is off.
+- **Guarded:** Android wipe, `exec` (instant, bulk, scheduled), bulk operations above
+  `-step-up-bulk-devices` (25, counted from the request's `expect`), personal and SCIM token
+  creation, passkey add/remove, users create/change/delete, group mappings, sites and site tokens,
+  offboarding. Everyday operations (reboots, rollouts, freezes, maintenance) are not.
+- **Behaviour decisions:** only dashboard sessions are asked. Personal API tokens and the admin
+  token are exempt: they are made for scripts and can't answer a prompt, and creating a personal
+  token itself needs a step-up. Recovery codes don't count (they are for losing the phone, and
+  using one up for a step-up would be a surprise). Failures count towards the sign-in throttle and
+  a success clears the user's counters.
+- **Tests:** `stepup_test.go` (each method, throttling, every guarded route, off, passkey floor,
+  SSO re-auth and stale `auth_time`); race detector on step-up, passkey and SSO tests; browser
+  smoke (the smoke server uses a 3s window: dialog appears, passes the accessibility check,
+  confirming creates the token). Mutations caught: unbinding the passkey ceremony from the session,
+  not counting failed passwords, dropping the 15-minute passkey floor.
+- **Found on the way:** the test helper `callAny` failed on an empty body when no output was
+  wanted; it now skips decoding then.
+- **Limits:** the window is per session, not per operation: one confirmation covers every
+  sensitive operation for `-step-up-window`.
 
 ### 2026-12-10 — P2-11 durable event webhooks (done)
 

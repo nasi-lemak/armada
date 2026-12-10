@@ -25,6 +25,8 @@
 | `-device-key-max-age` | `ARMADA_DEVICE_KEY_MAX_AGE` | — (give devices a new key when theirs is older than this, e.g. `2160h`; see [device keys](security.md#device-keys)) |
 | `-history-retention` | `ARMADA_HISTORY_RETENTION` | `2160h` (90 days) |
 | `-session-ttl` | `ARMADA_SESSION_TTL` | `12h` (dashboard sign-in, sliding) |
+| `-step-up-window` | `ARMADA_STEP_UP_WINDOW` | `10m`: sensitive operations need a sign-in or confirmation this recent (`0`: off) |
+| `-step-up-bulk-devices` | `ARMADA_STEP_UP_BULK_DEVICES` | `25`: bulk operations on more devices need a confirmation too |
 | `-rollout-approval` | `ARMADA_ROLLOUT_APPROVAL` | `second-person` (or `off`) |
 | `-unapproved-max-percent` | | `10` (largest first stage allowed before approval) |
 | `-trusted-proxies` | `ARMADA_TRUSTED_PROXIES` | none (comma-separated IPs/CIDRs) |

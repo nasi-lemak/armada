@@ -74,6 +74,16 @@ or `ARMADA_TOKEN`.
 - Users can't change their own role, disable themselves, or delete themselves, so an admin can't
   lock the last admin out by accident. The admin token keeps working regardless.
 
+**Confirm it's you.** Some operations need a sign-in or confirmation from the last 10 minutes
+(`-step-up-window`), not just an open session: wiping an Android device, running commands on
+devices, bulk operations on more than 25 devices (`-step-up-bulk-devices`), creating API tokens,
+adding or removing passkeys, adding, changing or deleting users and group mappings, adding sites
+and offboarding a customer. When it's needed the dashboard shows **Confirm it's you**: enter the
+password or an authenticator code, use a passkey, or sign in again with single sign-on (the
+provider is asked to check again, and an answer it didn't refresh is refused). Then the operation
+goes ahead. Recovery codes don't count. Wrong passwords and codes count towards the lockout.
+Scripts using personal API tokens are not asked. `-step-up-window 0` turns it off.
+
 ## Two-factor sign-in
 
 Each user can turn on two-factor sign-in under **My account**. They scan a QR code with an
@@ -114,7 +124,8 @@ They work two ways:
 
 Details:
 
-- Adding a passkey needs a sign-in from the last 15 minutes. A stolen session therefore can't add a
+- Adding a passkey needs a sign-in or confirmation from the last 15 minutes (or the shorter
+  `-step-up-window`), even with step-up turned off. A stolen session therefore can't add a
   permanent way in. Adding the first second factor signs out the user's other sessions.
 - A security key whose signature counter goes backwards (a sign of cloning) is refused.
 - **Reset 2FA** (admin) removes a user's passkeys along with their authenticator app.

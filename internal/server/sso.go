@@ -54,9 +54,16 @@ type ssoState struct {
 	tickets  map[string]ssoTicket
 }
 
+// ssoClockSkew allows for the provider's clock being a little behind ours.
+const ssoClockSkew = time.Minute
+
 type ssoPending struct {
 	nonce, verifier, redirect string
 	expires                   time.Time
+	// reauth: the user is signing in again to confirm it's them (step-up),
+	// so the provider must have asked them afresh, not reused its session.
+	reauth  bool
+	started time.Time
 }
 
 type ssoTicket struct {
@@ -160,12 +167,17 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "too many sign-ins in progress")
 		return
 	}
-	s.sso.pending[state] = ssoPending{nonce: nonce, verifier: verifier, redirect: redirect, expires: now.Add(ssoPendingTTL)}
+	reauth := r.URL.Query().Get("reauth") == "1"
+	s.sso.pending[state] = ssoPending{nonce: nonce, verifier: verifier, redirect: redirect, expires: now.Add(ssoPendingTTL), reauth: reauth, started: now}
 	s.sso.mu.Unlock()
 	// The cookie ties the callback to this browser (login CSRF protection).
 	http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: state, Path: "/api/v1/auth/sso/", MaxAge: int(ssoPendingTTL.Seconds()),
 		HttpOnly: true, Secure: strings.HasPrefix(redirect, "https://"), SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, s.oauthConfig(p, redirect).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if reauth {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	http.Redirect(w, r, s.oauthConfig(p, redirect).AuthCodeURL(state, opts...), http.StatusFound)
 }
 
 // handleSSOCallback finishes the flow: verifies the ID token, finds (or
@@ -225,6 +237,15 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 	if err := idt.Claims(&claims); err != nil {
 		ssoFail(w, r, "The sign-in could not be verified.")
 		return
+	}
+	if pend.reauth {
+		// The provider should have asked again (prompt=login, max_age=0).
+		// If it says when the person last signed in, hold it to that.
+		if at, ok := claims["auth_time"].(float64); ok && time.Unix(int64(at), 0).Before(pend.started.Add(-ssoClockSkew)) {
+			s.log.Warn("SSO re-authentication not fresh", "subject", idt.Subject, "auth_time", int64(at))
+			ssoFail(w, r, "Your sign-in provider didn't ask you to sign in again, so this can't confirm it's you. Use your password, authenticator or passkey, or ask your administrator to allow prompt=login.")
+			return
+		}
 	}
 	u, msg, err := s.ssoUser(ctx, idt.Issuer, idt.Subject, claims)
 	if err != nil {

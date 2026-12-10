@@ -63,6 +63,16 @@ How it works:
   on its own and need no CSRF token. A token pasted into "Sign in with a token" is kept for that
   browser tab only (`sessionStorage`). Each sign-in is a new session; **My account → Signed-in
   sessions** lists them and signs any (or all others) out.
+- **Confirm it's you (step-up).** A dashboard session alone isn't enough for operations that do
+  lasting or fleet-wide harm. The person must have signed in or confirmed who they are within
+  `-step-up-window` (10 minutes); otherwise the server answers `403` with `step_up_required` and the
+  dashboard asks for a password, authenticator code, passkey or a fresh single sign-on, then
+  retries. This covers Android wipes, `exec` commands (instant, bulk and scheduled), bulk operations
+  on more than `-step-up-bulk-devices` (25) devices, creating API or provisioning tokens, adding or
+  removing passkeys, adding, changing or deleting users, group mappings, sites and customer
+  offboarding. A stolen session cookie therefore can't turn into a wipe, a fleet-wide command or a
+  new way in. Personal API tokens and the admin token are exempt: they are made for scripts and
+  are only created after a confirmation (personal tokens) or held outside the browser.
 - The dashboard sends a strict Content-Security-Policy and renders all device-supplied
   text as text.
 

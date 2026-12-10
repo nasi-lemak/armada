@@ -218,6 +218,7 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"26 deployment revision c4f01075cfad",
 		"27 rollout freezes 671b96570e00",
 		"28 event webhook outbox a2f5c156b9d2",
+		"29 session step-up e7bd693b9a9e",
 	}
 	var got []string
 	for i, m := range migrations {

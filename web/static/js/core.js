@@ -48,7 +48,7 @@ class APIError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, retried) {
   const opts = { method, headers: authHeaders() };
   if (body instanceof FormData) {
     opts.body = body;
@@ -62,9 +62,11 @@ async function api(method, path, body) {
   const res = await fetch(path, opts);
   if (res.status === 401) { me = null; csrf = ''; showLogin('Your session expired or the token is invalid.'); throw new APIError(401, 'unauthorized'); }
   if (!res.ok) {
-    let msg = res.statusText, body = null;
-    try { body = await res.json(); msg = body.error || msg; } catch { /* not JSON */ }
-    if (body && body.two_factor_setup_required && location.hash !== '#/account') location.hash = '#/account';
+    let msg = res.statusText, data = null;
+    try { data = await res.json(); msg = data.error || msg; } catch { /* not JSON */ }
+    if (data && data.two_factor_setup_required && location.hash !== '#/account') location.hash = '#/account';
+    // Sensitive operations need a recent sign-in: confirm, then try once more.
+    if (data && data.step_up_required && !retried && await confirmItsYou(data)) return api(method, path, body, true);
     throw new APIError(res.status, msg);
   }
   if (res.status === 204) return null;

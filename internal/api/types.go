@@ -2648,3 +2648,27 @@ type AgentWhoami struct {
 	Lifecycle  string    `json:"lifecycle,omitempty"`
 	ServerTime time.Time `json:"server_time"`
 }
+
+// StepUpRequired is the 403 body when an operation needs the person to
+// confirm who they are again (POST /api/v1/auth/step-up).
+type StepUpRequired struct {
+	Error          string `json:"error"`
+	StepUpRequired bool   `json:"step_up_required"`
+	// ReauthRequired is the older name, kept for older dashboards.
+	ReauthRequired bool `json:"reauth_required"`
+	// Methods they can use: password, totp, passkey, sso.
+	Methods []string `json:"methods"`
+	Action  string   `json:"action"` // what needs it, in words
+}
+
+// StepUpRequest confirms who is signed in: a password, or a code from an
+// authenticator app.
+type StepUpRequest struct {
+	Password string `json:"password,omitempty"`
+	Code     string `json:"code,omitempty"`
+}
+
+// StepUpResult says until when sensitive operations are allowed.
+type StepUpResult struct {
+	VerifiedUntil time.Time `json:"verified_until"`
+}

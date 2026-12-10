@@ -163,6 +163,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	// A real run must give the count its dry run matched (runBulk checks it).
+	if !req.DryRun && req.Expect != nil {
+		if what, ok := s.sensitiveBulk(req.Operation, *req.Expect); ok && !s.requireStepUp(w, r, what) {
+			return
+		}
+	}
 	b, code, err := s.runBulk(r.Context(), principalFrom(r.Context()), &req, true)
 	switch {
 	case err != nil && code == http.StatusInternalServerError:

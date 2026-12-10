@@ -430,6 +430,9 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, err.Error())
 		return
 	}
+	if what, ok := sensitiveAction(req.Type); ok && !s.requireStepUp(w, r, what) {
+		return
+	}
 	a, err := s.queueAction(r.Context(), d, req, "")
 	if err != nil {
 		s.internalError(w, err)

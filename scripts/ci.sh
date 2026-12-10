@@ -117,7 +117,7 @@ job_dashboard() {
 	tmp=$(mktemp -d)
 	go build -o "$tmp/armada-server" ./cmd/armada-server || return 1
 	"$tmp/armada-server" -data-dir "$tmp/data" -admin-token ci-admin-token \
-		-listen 127.0.0.1:8080 -public-url http://localhost:8080 >"$tmp/server.log" 2>&1 &
+		-listen 127.0.0.1:8080 -public-url http://localhost:8080 -step-up-window 3s >"$tmp/server.log" 2>&1 &
 	pid=$!
 	local up=no
 	for _ in $(seq 1 30); do

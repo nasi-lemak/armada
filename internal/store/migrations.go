@@ -258,6 +258,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS hook_outbox_event ON hook_outbox(hook_id, even
 CREATE INDEX IF NOT EXISTS hook_outbox_hook ON hook_outbox(hook_id, status, id);
 CREATE INDEX IF NOT EXISTS hook_outbox_status ON hook_outbox(status, updated_at);
 `},
+	{Version: 29, Name: "session step-up", SQL: `
+ALTER TABLE sessions ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0;
+`},
 	// Append new migrations here.
 }
 
