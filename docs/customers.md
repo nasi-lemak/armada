@@ -3,6 +3,39 @@
 Label devices with their customer and project (`customer=acme`, `project=kiosk-rollout`).
 Enrollment tokens can add the labels, or use an import or bulk labels.
 
+## Which customer owns a device
+
+The `customer` label says which customer owns a device, and client accounts are usually limited by
+it. Changing it moves the device, and what's recorded about it, from one customer's view to another's,
+so it is protected:
+
+- **Editing labels can't change it.** Setting, removing or replacing the `customer` label by hand, in
+  a bulk operation or an import answers `409` and points to a transfer. Other labels are everyday
+  edits.
+- **A first customer** (for a device enrolled without one) can be given by fleet-wide operators,
+  not by client accounts.
+- **A transfer moves a device between customers.** On the device page, admins with the `access`
+  permission choose **Move to another customer…**, name the new customer (or none) and give a reason;
+  or `armadactl devices transfer <id> --customer globex --reason "sold to Globex"`. It needs a recent
+  sign-in ([Confirm it's you](users.md)). In one step:
+  - the label changes;
+  - actions not yet handed to the device are cancelled (an action the old customer queued doesn't
+    run for the new one);
+  - the activity log records who moved it, from and to which customer, and why (`device.transferred`).
+- **The new customer sees only what happens from then on.** Client accounts don't see the device's
+  earlier actions and their output, screenshots, activity, alerts, timeline, outages and history
+  charts, or support-bundle contents. The same applies when a device without a customer gets one,
+  or a spare takes over a customer's device by an [RMA swap](lifecycle.md): a spare may be a
+  returned unit with another customer's past. Fleet-wide staff still see the whole history.
+- **The old customer loses it.** Their accounts no longer see the device or its history. Export
+  what they need first (the device's support bundle, or [offboarding](#offboarding-a-customer)).
+- **Another label key:** if your client accounts use another key (`client=acme`), start the server
+  with `-customer-label client`. `-customer-label ""` turns the protection off.
+
+What a transfer doesn't do: actions already handed to the device still finish, and their results
+are only shown to fleet-wide staff; customer reports and fleet charts that add devices up don't
+split a device's numbers at the transfer.
+
 ## The picker
 
 The bar under the top menu lists the customers and projects your devices have, with their device

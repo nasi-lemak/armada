@@ -35,7 +35,9 @@ any active device). In one step:
   to `repair`. You can choose `spare` or `retired` instead.
 - Both devices link to each other, and the activity log records the swap and its note
   (for example the RMA number).
-- Each device keeps its own key and its own history.
+- Each device keeps its own key and its own history. The client's accounts see the replacement's
+  history only from the swap on, and a replacement that belongs to another customer is refused
+  (move it with a [transfer](customers.md#which-customer-owns-a-device) first).
 
 **Retiring a device** is final:
 - **Key destroyed:** it can never check in again, and its live connection drops.

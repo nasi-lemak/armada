@@ -50,16 +50,16 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 		return &bulkOp{summary: summary,
 			check: func(d *api.Device) string {
 				c := *d
-				if _, err := applyPatch(p, &c, patch); err != nil {
+				if _, err := s.applyPatch(p, &c, patch); err != nil {
 					return err.Error()
 				}
 				return ""
 			},
 			apply: func(ctx context.Context, d *api.Device, _ string) (string, error) {
-				if _, err := applyPatch(p, d, patch); err != nil {
+				if _, err := s.applyPatch(p, d, patch); err != nil {
 					return "", err
 				}
-				return "", s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels)
+				return "", s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels, d.CustomerSince)
 			}}
 	}
 

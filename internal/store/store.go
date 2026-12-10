@@ -235,14 +235,14 @@ type scanner interface{ Scan(dest ...any) error }
 
 // ---- devices ----
 
-const deviceCols = `id, name, channel, labels, info, metrics, packages, agent_status, enrolled_at, last_seen_at, attestation, license_revoked, health, parent_id, lifecycle, lifecycle_info, inventory`
+const deviceCols = `id, name, channel, labels, info, metrics, packages, agent_status, enrolled_at, last_seen_at, attestation, license_revoked, health, parent_id, lifecycle, lifecycle_info, inventory, customer_since`
 
 func scanDevice(sc scanner) (*api.Device, error) {
 	var d api.Device
 	var labels, info, metrics, packages, attestation, health, lifeInfo, inventory string
-	var enrolled, seen int64
+	var enrolled, seen, customerSince int64
 	var revoked int
-	if err := sc.Scan(&d.ID, &d.Name, &d.Channel, &labels, &info, &metrics, &packages, &d.AgentStatus, &enrolled, &seen, &attestation, &revoked, &health, &d.ParentID, &d.Lifecycle, &lifeInfo, &inventory); err != nil {
+	if err := sc.Scan(&d.ID, &d.Name, &d.Channel, &labels, &info, &metrics, &packages, &d.AgentStatus, &enrolled, &seen, &attestation, &revoked, &health, &d.ParentID, &d.Lifecycle, &lifeInfo, &inventory, &customerSince); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -277,7 +277,56 @@ func scanDevice(sc scanner) (*api.Device, error) {
 		d.Inventory = &api.Inventory{}
 		_ = json.Unmarshal([]byte(inventory), d.Inventory)
 	}
+	if customerSince > 0 {
+		t := fromTS(customerSince)
+		d.CustomerSince = &t
+	}
 	return &d, nil
+}
+
+// TransferDevice moves a device to another customer: it saves the new
+// labels, records when (so the new customer doesn't see the old one's
+// history), and cancels actions the device hasn't been handed yet, so the
+// old customer's requests don't run for the new one. It returns the
+// cancelled actions.
+func (s *Store) TransferDevice(ctx context.Context, id string, labels map[string]string, at time.Time, note string) ([]string, error) {
+	defer s.devs.invalidate()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE devices SET labels=?, customer_since=? WHERE id=?`, mustJSON(labels), ts(at), id)
+	if err != nil {
+		return nil, err
+	}
+	if err := expectOne(res); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM actions WHERE device_id=? AND status=?`, id, api.ActionQueued)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, a := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE actions SET status=?, output=?, updated_at=? WHERE id=? AND status=?`,
+			api.ActionExpired, note, ts(at), a, api.ActionQueued); err != nil {
+			return nil, err
+		}
+	}
+	return ids, tx.Commit()
 }
 
 // SetDeviceHealth stores a device's latest check results.
@@ -360,8 +409,8 @@ func (s *Store) SetDeviceLifecycle(ctx context.Context, devs ...*api.Device) err
 		if d.LifecycleInfo != nil {
 			info = mustJSON(d.LifecycleInfo)
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE devices SET name=?, channel=?, labels=?, lifecycle=?, lifecycle_info=? WHERE id=?`,
-			d.Name, d.Channel, mustJSON(d.Labels), d.Lifecycle, info, d.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE devices SET name=?, channel=?, labels=?, customer_since=?, lifecycle=?, lifecycle_info=? WHERE id=?`,
+			d.Name, d.Channel, mustJSON(d.Labels), tsOrZero(d.CustomerSince), d.Lifecycle, info, d.ID)
 		if err != nil {
 			return err
 		}
@@ -448,10 +497,11 @@ func inventoryJSON(inv *api.Inventory) string {
 	return mustJSON(inv)
 }
 
-// UpdateDeviceMeta changes admin-controlled fields.
-func (s *Store) UpdateDeviceMeta(ctx context.Context, id, name, channel string, labels map[string]string) error {
+// UpdateDeviceMeta changes admin-controlled fields. customerSince is when
+// the device got its current customer (nil: from the start).
+func (s *Store) UpdateDeviceMeta(ctx context.Context, id, name, channel string, labels map[string]string, customerSince *time.Time) error {
 	defer s.devs.invalidate() // the name decides the order
-	res, err := s.db.ExecContext(ctx, `UPDATE devices SET name=?, channel=?, labels=? WHERE id=?`, name, channel, mustJSON(labels), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE devices SET name=?, channel=?, labels=?, customer_since=? WHERE id=?`, name, channel, mustJSON(labels), tsOrZero(customerSince), id)
 	if err != nil {
 		return err
 	}
@@ -736,9 +786,9 @@ func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, key
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Name, d.Channel, mustJSON(d.Labels), mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages),
-		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), attestation, boolInt(d.LicenseRevoked), "[]", d.ParentID, d.Lifecycle, lifeInfo, inventoryJSON(d.Inventory), keyHash, hwKey); err != nil {
+		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), attestation, boolInt(d.LicenseRevoked), "[]", d.ParentID, d.Lifecycle, lifeInfo, inventoryJSON(d.Inventory), tsOrZero(d.CustomerSince), keyHash, hwKey); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1979,9 +2029,9 @@ func (s *Store) UpsertPeripheral(ctx context.Context, d *api.Device) (created bo
 		return false, err
 	}
 	defer s.devs.invalidate()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Name, d.Channel, mustJSON(d.Labels), mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages),
-		"", ts(d.EnrolledAt), ts(d.LastSeenAt), "", 0, mustJSON(nonNilChecks(d.Checks)), d.ParentID, api.LifecycleActive, "", "",
+		"", ts(d.EnrolledAt), ts(d.LastSeenAt), "", 0, mustJSON(nonNilChecks(d.Checks)), d.ParentID, api.LifecycleActive, "", "", 0,
 		// Peripherals have no credentials; this placeholder can never match a key hash.
 		"peripheral:"+d.ID, "")
 	return err == nil, err
@@ -2001,4 +2051,12 @@ func (s *Store) ReleaseOfferedToGateway(ctx context.Context, releaseID, gatewayI
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM device_updates u JOIN devices d ON d.id = u.device_id
 		WHERE u.release_id=? AND (d.id=? OR d.parent_id=?)`, releaseID, gatewayID, gatewayID).Scan(&n)
 	return n > 0, err
+}
+
+// tsOrZero stores an optional time (0 for none).
+func tsOrZero(t *time.Time) int64 {
+	if t == nil {
+		return 0
+	}
+	return ts(*t)
 }

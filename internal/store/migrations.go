@@ -261,6 +261,9 @@ CREATE INDEX IF NOT EXISTS hook_outbox_status ON hook_outbox(status, updated_at)
 	{Version: 29, Name: "session step-up", SQL: `
 ALTER TABLE sessions ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0;
 `},
+	{Version: 30, Name: "device customer transfer", SQL: `
+ALTER TABLE devices ADD COLUMN customer_since INTEGER NOT NULL DEFAULT 0;
+`},
 	// Append new migrations here.
 }
 

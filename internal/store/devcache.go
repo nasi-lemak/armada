@@ -258,5 +258,9 @@ func cloneDevice(d *api.Device) *api.Device {
 		li := *d.LifecycleInfo
 		c.LifecycleInfo = &li
 	}
+	if d.CustomerSince != nil {
+		t := *d.CustomerSince
+		c.CustomerSince = &t
+	}
 	return &c
 }

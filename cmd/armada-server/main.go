@@ -99,6 +99,7 @@ func run() error {
 	flag.DurationVar(&cfg.SessionTTL, "session-ttl", envDur("ARMADA_SESSION_TTL", cfg.SessionTTL), "sign users out of the dashboard after this long without activity")
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
 	flag.DurationVar(&cfg.StepUpWindow, "step-up-window", envDur("ARMADA_STEP_UP_WINDOW", cfg.StepUpWindow), "dashboard users must have signed in or confirmed it's them this recently for sensitive operations (wipes, commands across devices, access changes); 0 turns it off")
+	flag.StringVar(&cfg.CustomerLabel, "customer-label", env("ARMADA_CUSTOMER_LABEL", cfg.CustomerLabel), "the device label that says which customer owns a device: it changes only with an audited transfer (empty: any operator may edit it)")
 	flag.IntVar(&cfg.StepUpBulkDevices, "step-up-bulk-devices", envInt("ARMADA_STEP_UP_BULK_DEVICES", cfg.StepUpBulkDevices), "bulk operations on more devices than this need a recent confirmation too (0: only always-sensitive ones)")
 	flag.IntVar(&cfg.MaxConcurrentUpdates, "max-concurrent-updates", envInt("ARMADA_MAX_CONCURRENT_UPDATES", 0), "at most this many devices updating at once across all rollouts (0: no limit)")
 	perLabel := flag.String("max-concurrent-updates-per", env("ARMADA_MAX_CONCURRENT_UPDATES_PER", ""), "at most N devices sharing a label value updating at once, e.g. site=2,customer=10")

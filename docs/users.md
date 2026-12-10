@@ -29,7 +29,10 @@ for example `customer=acme`. A scoped user:
 - can only create enrollment tokens that put new devices in their scope (the scope labels are forced
   onto the token);
 - can't move a device out of their scope by relabelling it, and can't change app licensing (that is
-  your anti-redistribution control).
+  your anti-redistribution control);
+- can't change which customer owns a device: only an admin's audited transfer does that, and the new
+  customer's accounts see only what happened after it (see
+  [Which customer owns a device](customers.md#which-customer-owns-a-device)).
 
 So a customer can watch and manage their own devices, while you decide what software they run.
 

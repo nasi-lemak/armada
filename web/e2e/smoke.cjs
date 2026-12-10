@@ -501,6 +501,24 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForTimeout(800);
   if (admin.url().includes('customer=')) fail('Show all did not clear the picker');
 
+  // Transfer: the admin moves globex's kiosk to acme from the device page;
+  // acme's account then sees it, but not globex's history on it.
+  await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
+  await admin.click('#view button:has-text("Move to another customer…")');
+  await admin.fill('#view input[aria-label="New customer"]', 'acme');
+  await admin.fill('#view input[aria-label="Reason for the move"]', 'kiosk sold to Acme');
+  await admin.click('#view form button.primary:has-text("Move device")');
+  await admin.waitForSelector('#view .card:has-text("Customer") strong:has-text("acme")', { timeout: 5000 }).catch(e => fail('device page does not show the new customer' + why(e)));
+  const moved = (await api('GET', '/api/v1/events?type=device.transferred'))[0];
+  if (!moved || !moved.message.includes('customer=globex to customer=acme: kiosk sold to Acme')) fail(`transfer event: ${JSON.stringify(moved)}`);
+  await visit(client, 'client', '#/devices', 'Devices');
+  const clientNow = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
+  if (!clientNow.some(r => r.includes('globex-kiosk'))) fail(`client does not see the transferred device: ${JSON.stringify(clientNow)}`);
+  const allEvents = await api('GET', '/api/v1/events?device_id=' + ids.globex);
+  if (!allEvents.some(e => new Date(e.time) < new Date(moved.time))) fail('the transferred device has no earlier history to hide');
+  const clientEvents = await client.evaluate(async id => (await (await fetch('/api/v1/events?device_id=' + id)).json()), ids.globex);
+  if (!Array.isArray(clientEvents) || clientEvents.some(e => e.type !== 'device.transferred' && new Date(e.time) < new Date(moved.time))) fail(`client sees history from before the transfer: ${JSON.stringify(clientEvents).slice(0, 300)}`);
+
   await browser.close();
   if (failures.length) {
     console.error(`${failures.length} failure(s)`);

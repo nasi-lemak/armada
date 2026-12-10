@@ -72,6 +72,9 @@ type Device struct {
 	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
 	// Inventory is what people record about the device (asset tag, where it is…).
 	Inventory *Inventory `json:"inventory,omitempty"`
+	// CustomerSince is when the device last moved to another customer
+	// (transfer); its owner's accounts see only what happened after it.
+	CustomerSince *time.Time `json:"customer_since,omitempty"`
 	// Lifecycle is where the device is in its life: active | spare | repair | retired.
 	Lifecycle     string         `json:"lifecycle"`
 	LifecycleInfo *LifecycleInfo `json:"lifecycle_info,omitempty"`
@@ -1490,6 +1493,20 @@ func PermissionRole(perm string) string {
 	return ""
 }
 
+// TransferRequest moves a device to another customer (Customer is the new
+// value of the server's customer label; empty removes it).
+type TransferRequest struct {
+	Customer string `json:"customer"`
+	Reason   string `json:"reason"`
+}
+
+// TransferResult is the device after a transfer.
+type TransferResult struct {
+	Device *Device `json:"device"`
+	// CancelledActions counts actions the device hadn't received yet.
+	CancelledActions int `json:"cancelled_actions"`
+}
+
 // User is a person who signs in to the dashboard or uses the CLI.
 type User struct {
 	ID    string `json:"id"`
@@ -1713,6 +1730,10 @@ type Me struct {
 // ServerFeatures are optional server features.
 type ServerFeatures struct {
 	Screenshots bool `json:"screenshots"`
+	// CustomerLabel is the device label that says which customer owns a
+	// device ("" when the server doesn't protect one). It changes only
+	// through a transfer.
+	CustomerLabel string `json:"customer_label,omitempty"`
 }
 
 // APIToken is a personal token for scripts and the CLI.

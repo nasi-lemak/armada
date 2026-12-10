@@ -19,7 +19,11 @@ type permRig struct {
 }
 
 func newPermRig(t *testing.T) *permRig {
-	s, ts := setupWith(t, func(c *Config) { c.Screenshots = true })
+	s, ts := setupWith(t, func(c *Config) {
+		c.Screenshots = true
+		// Scheduled reports need a relay to be created; nothing is sent in these tests.
+		c.SMTPRelay = api.EmailConfig{Host: "127.0.0.1", Port: 9, From: "fleet@vendor.example"}
+	})
 	r := &permRig{t: t, s: s, ts: ts}
 	r.acme, r.globex = r.enroll("acme-1", "acme", "linux"), r.enroll("globex-1", "globex", "linux")
 	return r

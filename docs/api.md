@@ -88,7 +88,8 @@ armadactl webhooks retry <id>
 | `POST /api/v1/bulk` (`operation`, `selector` or `all`, `dry_run`, `expect`) | Bulk operation: preview, then apply with the previewed count |
 | `GET /api/v1/bulk`, `GET /api/v1/bulk/{id}` | Recent bulk operations; per-device progress |
 | `POST /api/v1/devices/{id}/lifecycle` (`{"state": "spare\|repair\|active\|retired", "note": …}`) | Change a device's lifecycle state (retiring is final) |
-| `POST /api/v1/devices/{id}/replace` (`{"replacement_id": …, "old_state": "repair"}`) | Replace a device (RMA): the replacement takes over name, channel and labels |
+| `POST /api/v1/devices/{id}/replace` (`{"replacement_id": …, "old_state": "repair"}`) | Replace a device (RMA): the replacement takes over name, channel and labels (`409` if it belongs to another customer) |
+| `POST /api/v1/devices/{id}/transfer` (`{"customer": "globex", "reason": "sold to Globex"}`) | Admin, `access` permission, recent sign-in: move a device to another customer (`""`: none). Returns `{"device": …, "cancelled_actions": N}`. Label edits that would change the customer answer `409`. Devices carry `customer_since` once they've changed customer |
 | `GET/POST /api/v1/config-profiles`, `GET/PUT/DELETE /api/v1/config-profiles/{id}` | Configuration profiles (with compliance counts) |
 | `GET /api/v1/config-profiles/{id}/versions`, `GET …/versions/{n}`, `GET …/versions/{n}/diff?against=m`, `POST …/versions/{n}/restore` | [Profile history](configuration.md#history): saved versions, a unified diff between two, restoring one (also brings back a deleted profile) |
 | `GET /api/v1/config/drift` | [Configuration drift](configuration.md#drift): devices whose configuration doesn't match their profiles. Filters: `state` (drifted, failed, pending, removing; repeatable), `group`, `label`, `profile` |

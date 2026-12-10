@@ -581,8 +581,33 @@ async function viewDevice(root, id) {
     h('label', {}, 'This device becomes', replOld), h('label', {}, 'Note', replNote)),
   h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Replace'),
     h('button', { class: 'btn', type: 'button', onclick: () => replForm.classList.add('hidden') }, 'Cancel')));
+  // Customer: the protected customer label changes only by a transfer
+  // (admins with the access permission), which cancels waiting actions and
+  // hides the device's earlier history from the new customer's accounts.
+  const custKey = me && me.features && me.features.customer_label;
+  const custNow = h('div', {});
+  const custTo = h('input', { placeholder: 'e.g. globex (empty = no customer)', 'aria-label': 'New customer' });
+  const custWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. sold to Globex, contract 2291', 'aria-label': 'Reason for the move' });
+  const custForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
+    e.preventDefault();
+    const to = custTo.value.trim();
+    if (!confirm(`Move ${dev.name} ${to ? 'to ' + custKey + '=' + to : 'out of its customer'}? Waiting actions are cancelled, and the new customer's accounts see only what happens from now on.`)) return;
+    const r = await guard(() => api('POST', `/api/v1/devices/${id}/transfer`, { customer: to, reason: custWhy.value.trim() }));
+    if (!r) return;
+    toast(`${dev.name} moved${r.cancelled_actions ? ` (${r.cancelled_actions} waiting action${r.cancelled_actions === 1 ? '' : 's'} cancelled)` : ''}`);
+    custTo.value = ''; custWhy.value = ''; custForm.classList.add('hidden');
+    refresh();
+  } },
+  h('div', { class: 'form-grid' }, h('label', {}, 'New customer', custTo), h('label', { class: 'wide' }, 'Reason (kept in the activity log)', custWhy)),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Move device'),
+    h('button', { class: 'btn', type: 'button', onclick: () => custForm.classList.add('hidden') }, 'Cancel')));
+  const custBox = h('div', { class: custKey ? '' : 'hidden' }, h('h2', { class: 'mt' }, 'Customer'), custNow,
+    h('div', { class: 'btn-row need-admin' + (can('access') ? '' : ' hidden') },
+      h('button', { class: 'btn', onclick: () => { custForm.classList.remove('hidden'); custTo.focus(); } }, 'Move to another customer…')),
+    custForm);
   append(lifeCard, h('h2', {}, 'Lifecycle'), lifeNow, lifeButtons, replForm,
-    h('p', { class: 'muted' }, 'Spares get updates but no alerts. Devices in repair get neither. Retiring is final: the key is destroyed, licenses are revoked, and the record and history are kept.'));
+    h('p', { class: 'muted' }, 'Spares get updates but no alerts. Devices in repair get neither. Retiring is final: the key is destroyed, licenses are revoked, and the record and history are kept.'),
+    custBox);
   const setLife = async (state, ask) => {
     const note = prompt(ask + '\n\nNote (optional):', '');
     if (note === null) return;
@@ -622,6 +647,11 @@ async function viewDevice(root, id) {
       retired: [],
     };
     replace(lifeButtons, byState[d.lifecycle || 'active']);
+    if (custKey) {
+      const c = (d.labels || {})[custKey];
+      replace(custNow, h('p', { class: 'mb' }, c ? [h('strong', {}, c)] : h('span', { class: 'muted' }, 'No customer'),
+        d.customer_since ? h('span', { class: 'muted' }, ` since ${ago(d.customer_since)}`) : null));
+    }
     if (d.lifecycle !== 'active') replForm.classList.add('hidden');
   }
 

@@ -307,7 +307,7 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only fleet-wide accounts can change app licensing")
 		return
 	}
-	if code, err := applyPatch(principalFrom(r.Context()), d, req); err != nil {
+	if code, err := s.applyPatch(principalFrom(r.Context()), d, req); err != nil {
 		writeError(w, code, err.Error())
 		return
 	}
@@ -326,7 +326,7 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 			d.Inventory = nil
 		}
 	}
-	if err := s.store.UpdateDeviceMeta(r.Context(), d.ID, d.Name, d.Channel, d.Labels); err != nil {
+	if err := s.store.UpdateDeviceMeta(r.Context(), d.ID, d.Name, d.Channel, d.Labels, d.CustomerSince); err != nil {
 		s.internalError(w, err)
 		return
 	}
@@ -349,7 +349,7 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 // applyPatch changes a device's name, channel and labels in memory and
 // checks the caller may make the change: in particular, that it doesn't
 // move the device out of the devices they manage.
-func applyPatch(p *principal, d *api.Device, req patchDeviceRequest) (int, error) {
+func (s *Server) applyPatch(p *principal, d *api.Device, req patchDeviceRequest) (int, error) {
 	if req.Name != nil {
 		d.Name = truncate(strings.TrimSpace(*req.Name), 128)
 	}
@@ -375,10 +375,15 @@ func applyPatch(p *principal, d *api.Device, req patchDeviceRequest) (int, error
 	if err := validLabels(labels); err != nil {
 		return http.StatusBadRequest, err
 	}
+	old := d.Labels
 	d.Labels = labels
 	if api.RoleRank(p.roleFor(d)) < api.RoleRank(api.RoleOperator) {
 		return http.StatusForbidden, errors.New("this change would move the device out of the devices you can manage")
 	}
+	if code, err := s.checkCustomerChange(p, old, labels); err != nil {
+		return code, err
+	}
+	s.customerChanged(d, old)
 	return 0, nil
 }
 
@@ -407,6 +412,7 @@ func (s *Server) handleListActions(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	acts = actionsSince(acts, principalFrom(r.Context()).historyFrom(d))
 	if acts == nil {
 		acts = []*api.Action{}
 	}
@@ -1574,9 +1580,10 @@ func (s *Server) visibleAlerts(ctx context.Context, p *principal, alerts []*api.
 	if err != nil {
 		return nil
 	}
+	starts := s.historyStarts(ctx, p)
 	var out []*api.Alert
 	for _, a := range alerts {
-		if visible[a.DeviceID] {
+		if visible[a.DeviceID] && !before(starts, a.DeviceID, a.StartedAt) {
 			out = append(out, a)
 		}
 	}

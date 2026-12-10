@@ -34,6 +34,14 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 	s.decorate(d)
 	s.annotateDevices(ctx, d)
 	now := s.now()
+	// For the device's customer, nothing from before it was theirs.
+	since := principalFrom(ctx).historyFrom(d)
+	after := func(t time.Time) time.Time {
+		if since.After(t) {
+			return since
+		}
+		return t
+	}
 
 	files := []struct {
 		name  string
@@ -42,13 +50,20 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 	}{
 		{"device.json", "the device record: info, labels, packages, current health, maintenance", func() (any, error) { return d, nil }},
 		{"events.json", fmt.Sprintf("its latest %d activity log events, newest first", bundleEvents), func() (any, error) {
-			return s.store.QueryEvents(ctx, store.EventFilter{DeviceID: d.ID}, bundleEvents)
+			evs, err := s.store.QueryEvents(ctx, store.EventFilter{DeviceID: d.ID}, bundleEvents)
+			kept := []*api.Event{}
+			for _, e := range evs {
+				if since.IsZero() || e.Time.After(since) {
+					kept = append(kept, e)
+				}
+			}
+			return kept, err
 		}},
 		{"alerts.json", "alerts about it in the last 30 days", func() (any, error) {
 			all, err := s.store.ListAlertsBetween(ctx, now.Add(-bundleLookback), now.Add(time.Minute))
 			out := []*api.Alert{}
 			for _, a := range all {
-				if a.DeviceID == d.ID {
+				if a.DeviceID == d.ID && (since.IsZero() || a.StartedAt.After(since)) {
 					out = append(out, a)
 				}
 			}
@@ -57,15 +72,16 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 		{"updates.json", "its progress in every deployment", func() (any, error) { return s.store.ListDeviceUpdates(ctx, "", d.ID) }},
 		{"config.json", "the state of each configuration profile on it", func() (any, error) { return s.store.DeviceConfig(ctx, d.ID) }},
 		{"outages.json", "times it was offline in the last 30 days, with the likely cause", func() (any, error) {
-			return s.store.ListOutages(ctx, now.Add(-bundleLookback), now, d.ID)
+			return s.store.ListOutages(ctx, after(now.Add(-bundleLookback)), now, d.ID)
 		}},
 		{"health-history.json", "the last 24 hours of health samples", func() (any, error) {
-			series, _, _, err := s.store.DeviceHistory(ctx, d.ID, now.Add(-24*time.Hour), false)
+			series, _, _, err := s.store.DeviceHistory(ctx, d.ID, after(now.Add(-24*time.Hour)), false)
 			return series, err
 		}},
 		{"certificates.json", "certificates it reports", func() (any, error) { return s.store.ListDeviceCerts(ctx, d.ID) }},
 		{"actions.json", fmt.Sprintf("its latest %d actions with their output (logs, network checks, commands; screenshot images aren't included)", bundleActions), func() (any, error) {
-			return s.store.ListActions(ctx, d.ID, bundleActions)
+			acts, err := s.store.ListActions(ctx, d.ID, bundleActions)
+			return actionsSince(acts, since), err
 		}},
 	}
 

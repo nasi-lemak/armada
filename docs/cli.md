@@ -17,6 +17,7 @@ armadactl devices delete <id>
 armadactl devices lifecycle <id> active|spare|repair [--note N]
 armadactl devices retire <id> --yes [--note N]
 armadactl devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
+armadactl devices transfer <id> --customer C|--no-customer --reason R   # admin: move to another customer
 armadactl tokens create|list|revoke             (create --spare: devices join as spares)
 armadactl releases upload|list|delete
 armadactl deployments create --release <id> [--channel C] [--label K=V] [--device ID]

@@ -66,6 +66,11 @@ How it works:
 - **Permissions.** Grants can be limited to some permissions (`exec`, `wipe`, `approve`, `access`
   and others; see [users](users.md)), checked by the server on top of the role, so least privilege
   doesn't need a new role. A grant without a list keeps everything its role allows.
+- **Customer isolation.** Every API route is checked by one test that tries each customer's IDs
+  as another customer and each role below the route's own. The label saying which customer owns a
+  device (`-customer-label`) changes only by an admin's transfer with a reason, which cancels the
+  device's waiting actions; the new customer's accounts see only what happens after it. See
+  [customers](customers.md#which-customer-owns-a-device).
 - **Confirm it's you (step-up).** A dashboard session alone isn't enough for operations that do
   lasting or fleet-wide harm. The person must have signed in or confirmed who they are within
   `-step-up-window` (10 minutes); otherwise the server answers `403` with `step_up_required` and the

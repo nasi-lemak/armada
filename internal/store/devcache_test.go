@@ -187,7 +187,7 @@ func TestDeviceCacheFollowsWrites(t *testing.T) {
 		}},
 		{"inventory cleared", func() error { return s.SetDeviceInventory(ctx, "dev-a", &api.Inventory{}) }},
 		{"rename (reorders)", func() error {
-			return s.UpdateDeviceMeta(ctx, "dev-a", "zz-kiosk", "beta", map[string]string{"customer": "globex"})
+			return s.UpdateDeviceMeta(ctx, "dev-a", "zz-kiosk", "beta", map[string]string{"customer": "globex"}, nil)
 		}},
 		{"lifecycle", func() error {
 			d, err := s.GetDevice(ctx, "dev-b")
@@ -267,7 +267,7 @@ func TestDeviceCacheConcurrent(t *testing.T) {
 					s.SetDeviceHealth(ctx, id, []api.CheckResult{{Name: "cpu", Status: api.HealthOK}})
 				case 4:
 					if w%4 == 0 {
-						s.UpdateDeviceMeta(ctx, id, fmt.Sprintf("kiosk-%02d-%d", (w*7+i)%20, i), "stable", map[string]string{"w": fmt.Sprint(w)})
+						s.UpdateDeviceMeta(ctx, id, fmt.Sprintf("kiosk-%02d-%d", (w*7+i)%20, i), "stable", map[string]string{"w": fmt.Sprint(w)}, nil)
 					}
 				case 5:
 					devs, err := s.ListAllDevices(ctx)

@@ -271,7 +271,7 @@ func (s *Server) handleImportRegistrations(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	for i, d := range plan.devices {
-		if err := s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels); err != nil {
+		if err := s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels, d.CustomerSince); err != nil {
 			s.internalError(w, err)
 			return
 		}
@@ -366,7 +366,7 @@ func (s *Server) planDeviceRow(p *principal, cur *api.Device, rec importRecord, 
 	d := *cur
 	d.Labels = maps.Clone(cur.Labels)
 	req := patchDeviceRequest{Name: rec.name, Channel: rec.channel, SetLabels: rec.labels}
-	if _, err := applyPatch(p, &d, req); err != nil {
+	if _, err := s.applyPatch(p, &d, req); err != nil {
 		row.Action, row.Error = "error", err.Error()
 		return
 	}

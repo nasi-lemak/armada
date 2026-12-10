@@ -27,6 +27,7 @@
 | `-session-ttl` | `ARMADA_SESSION_TTL` | `12h` (dashboard sign-in, sliding) |
 | `-step-up-window` | `ARMADA_STEP_UP_WINDOW` | `10m`: sensitive operations need a sign-in or confirmation this recent (`0`: off) |
 | `-step-up-bulk-devices` | `ARMADA_STEP_UP_BULK_DEVICES` | `25`: bulk operations on more devices need a confirmation too |
+| `-customer-label` | `ARMADA_CUSTOMER_LABEL` | `customer`: the label that says which customer owns a device; it changes only by transfer (`""`: off; see [customers](customers.md#which-customer-owns-a-device)) |
 | `-rollout-approval` | `ARMADA_ROLLOUT_APPROVAL` | `second-person` (or `off`) |
 | `-unapproved-max-percent` | | `10` (largest first stage allowed before approval) |
 | `-trusted-proxies` | `ARMADA_TRUSTED_PROXIES` | none (comma-separated IPs/CIDRs) |

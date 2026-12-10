@@ -58,6 +58,9 @@ Commands:
   devices retire <id> --yes [--note N]       decommission for good: key destroyed, licenses revoked, history kept
   devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
                                              RMA: the replacement takes over name, channel and labels
+  devices transfer <id> --customer C|--no-customer --reason R
+                                             admin: move a device to another customer (the customer label
+                                             changes only this way; waiting actions are cancelled)
   devices action <id> reboot|restart-agent
   devices action <id> exec -- <command> [args...]
   tokens list
@@ -833,6 +836,45 @@ func (c *cli) devices(verb string, args []string) error {
 			return c.printJSON(d)
 		}
 		fmt.Fprintf(c.out, "%s (%s) now replaces %s\n", d.Name, d.ID, pos[0])
+		return nil
+	case "transfer":
+		fs := flag.NewFlagSet("devices transfer", flag.ContinueOnError)
+		to := fs.String("customer", "", "")
+		none := fs.Bool("no-customer", false, "")
+		reason := fs.String("reason", "", "")
+		pos, err := parse(fs, args)
+		if err != nil {
+			return err
+		}
+		if err := need(pos, 1, "device id"); err != nil {
+			return err
+		}
+		if (*to == "") == !*none {
+			return fmt.Errorf("say where the device goes: --customer <name>, or --no-customer to take it out of its customer")
+		}
+		if strings.TrimSpace(*reason) == "" {
+			return fmt.Errorf("say why the device moves: --reason <text> (kept in the activity log)")
+		}
+		var res api.TransferResult
+		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(pos[0])+"/transfer", api.TransferRequest{Customer: *to, Reason: *reason}, &res); err != nil {
+			return err
+		}
+		if c.json {
+			return c.printJSON(res)
+		}
+		where := "no longer belongs to a customer"
+		if *to != "" {
+			where = "now belongs to customer " + *to
+		}
+		name := pos[0]
+		if res.Device != nil {
+			name = res.Device.Name + " (" + res.Device.ID + ")"
+		}
+		fmt.Fprintf(c.out, "%s %s", name, where)
+		if res.CancelledActions > 0 {
+			fmt.Fprintf(c.out, " (%s cancelled)", plural(res.CancelledActions, "waiting action"))
+		}
+		fmt.Fprintln(c.out)
 		return nil
 	case "set", "label":
 		fs := flag.NewFlagSet("devices set", flag.ContinueOnError)

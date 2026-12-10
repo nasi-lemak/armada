@@ -135,9 +135,18 @@ func (s *Server) handleReplaceDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A replacement that belongs to another customer would move between
+	// customers without a transfer.
+	if key := s.cfg.CustomerLabel; key != "" && repl.Labels[key] != "" && repl.Labels[key] != old.Labels[key] {
+		writeError(w, http.StatusConflict, fmt.Sprintf("the replacement belongs to %s; move it with a transfer first, or pick a spare", s.customerText(repl.Labels[key])))
+		return
+	}
+
 	// The replacement takes over the old device's place in the fleet.
 	oldName := old.Name
+	replLabels, oldLabels := repl.Labels, old.Labels
 	repl.Name, repl.Channel, repl.Labels = old.Name, old.Channel, old.Labels
+	s.customerChanged(repl, replLabels)
 	repl.Lifecycle = api.LifecycleActive
 	repl.LifecycleInfo = s.lifecycleChange(ctx, repl.LifecycleInfo, req.Note)
 	repl.LifecycleInfo.Replaces = old.ID
@@ -145,6 +154,7 @@ func (s *Server) handleReplaceDevice(w http.ResponseWriter, r *http.Request) {
 	// client, rollout or configuration profile.
 	old.Name = oldName + " (replaced)"
 	old.Labels = map[string]string{}
+	s.customerChanged(old, oldLabels)
 	old.Lifecycle = req.OldState
 	old.LifecycleInfo = s.lifecycleChange(ctx, old.LifecycleInfo, req.Note)
 	old.LifecycleInfo.ReplacedBy = repl.ID

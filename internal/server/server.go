@@ -112,6 +112,9 @@ type Config struct {
 	// images are kept for ScreenshotRetention.
 	Screenshots         bool
 	ScreenshotRetention time.Duration
+	// CustomerLabel is the device label that says which customer owns a
+	// device; it changes only through a transfer ("" turns that off).
+	CustomerLabel string
 	// Version is this server's version, reported to a central server.
 	Version string
 	// MetricsToken, if set, lets a Prometheus scraper read /metrics without
@@ -199,6 +202,7 @@ func DefaultConfig() Config {
 		NotifyWorkers:          8,
 		StepUpWindow:           10 * time.Minute,
 		StepUpBulkDevices:      25,
+		CustomerLabel:          "customer",
 		NotifyMaxAttempts:      20,
 		NotifyMaxAge:           24 * time.Hour,
 		NotifyRetryBase:        10 * time.Second,
@@ -587,6 +591,7 @@ func (s *Server) Handler() http.Handler {
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
+	admin("POST /api/v1/devices/{id}/transfer", s.stepUp("move a device to another customer", s.handleTransferDevice))
 	// Bulk operations: every device is checked as if changed on its own.
 	operator(scopedOK, "POST /api/v1/bulk", s.handleBulk)
 	// Certificates: anyone sees their devices'; operators on a device

@@ -5,9 +5,33 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-3, P2-4, P2-5 and P2-11 done; next P2-6 customer isolation.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-3, P2-4, P2-5, P2-6 and P2-11 done; next P2-1 release trust (TUF-style roles).
 
 ## Log
+
+### 2026-12-10 — P2-6 customer isolation (done)
+
+- **What changed:** an authorization matrix test over every API route (`authz_matrix_test.go`); the
+  customer label (`-customer-label`, default `customer`) can no longer be changed by label edits,
+  bulk operations or imports, only by `POST /api/v1/devices/{id}/transfer` (admin, `access`
+  permission, step-up, reason). A transfer cancels actions the device hasn't received and is logged
+  as `device.transferred`. Migration 30 adds `devices.customer_since`; client accounts see a
+  device's records only from then on. CLI `armadactl devices transfer`; dashboard **Move to another
+  customer…** on the device page (`/me` now tells the dashboard the label key).
+- **Found on the way:** an RMA swap copied labels onto the replacement, so a device owned by another
+  customer could be moved in without a transfer, and a spare (perhaps a returned unit) brought its
+  earlier history to the new customer. Now a replacement owned by another customer is refused, and
+  every customer change (transfer, first customer, swap) restarts what client accounts see.
+- **Behaviour decisions:** removing a device from its customer is a transfer too (it hides the device
+  from them). Giving a customer-less device its first customer stays an operator task (enrollment
+  tokens and pre-registration usually set it). Fleet-wide staff keep the full history. The old
+  customer loses the device's history (export first; documented).
+- **Limits (documented):** aggregate data (customer reports, fleet charts) isn't split at the
+  transfer; actions already handed to the device finish and their results are fleet-staff only;
+  client scopes built on other labels (`site=`) are still editable by fleet operators; the matrix
+  checks IDs in paths and list responses, not IDs inside request bodies (handlers check those).
+- **Verified:** `go vet ./...`, `go test ./...`, the browser smoke (transfer step, client view),
+  upgrade test from 5 earlier releases, docs links; mutations listed in the backlog entry caught.
 
 ### 2026-12-10 — P2-5 granular permissions (done)
 

@@ -128,8 +128,12 @@ func (s *Server) deviceTimeline(r *http.Request, d *api.Device, want map[string]
 	all := len(want) == 0
 	n := limit + cur.skip + 1
 	var out []api.TimelineEntry
+	since := p.historyFrom(d) // not the previous customer's
 	add := func(e api.TimelineEntry) {
 		e.Time = e.Time.Truncate(time.Millisecond)
+		if !since.IsZero() && !e.Time.After(since) {
+			return
+		}
 		if cur.at.IsZero() || !e.Time.After(cur.at) {
 			out = append(out, e)
 		}

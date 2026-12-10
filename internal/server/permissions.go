@@ -54,6 +54,7 @@ var routePermissions = map[string]string{
 	"POST /api/v1/events/integrity": api.PermAudit,
 
 	"POST /api/v1/offboarding":           api.PermAccess,
+	"POST /api/v1/devices/{id}/transfer": api.PermAccess,
 	"GET /api/v1/offboarding/export":     api.PermAccess,
 	"GET /api/v1/users":                  api.PermAccess,
 	"POST /api/v1/users":                 api.PermAccess,

@@ -111,6 +111,16 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	if starts := s.historyStarts(r.Context(), p); len(starts) > 0 {
+		// Not what happened to a device under its previous customer.
+		kept := evs[:0]
+		for _, e := range evs {
+			if !before(starts, e.DeviceID, e.Time) {
+				kept = append(kept, e)
+			}
+		}
+		evs = kept
+	}
 	if evs == nil {
 		evs = []*api.Event{}
 	}
