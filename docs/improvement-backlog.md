@@ -90,11 +90,26 @@ external KMS, Terraform/OpenTofu provider. Status: todo.
 
 Pinned CI actions by commit SHA, SBOM, signed release artifacts with provenance, SECURITY.md,
 CONTRIBUTING.md, CHANGELOG.md, versioning and deprecation policy. Licensing needs the owner's
-decision (blocked: owner decision). Status: todo.
+decision (blocked: owner decision).
+
+Status: partly done.
+- Done:
+  - every workflow pins its actions to a commit;
+  - each release has an SPDX 2.3 SBOM built from the binaries' build info (`tools/release/sbom.go`,
+    tested);
+  - SLSA build provenance attestations (Sigstore keyless) for every release file and the Docker
+    image, with how to verify in `docs/security.md`;
+  - SECURITY.md, CONTRIBUTING.md and CHANGELOG.md.
+- Not verified: the attestation steps run only on a version tag, and none has been pushed.
+- Blocked on the owner: the licence, and the versioning/deprecation policy (a proposal is in
+  CHANGELOG.md).
+- Remaining: a full regression pass and the final audit.
 
 ## Needs the owner
 
 - Licence choice for the repository (no LICENSE file today).
+- Versioning and deprecation policy (a promise to users): a proposal is at the top of
+  `CHANGELOG.md`.
 - Physical hardware for validation (Android devices, Raspberry Pi, Windows/macOS machines, BLE
   peripherals). Without it, platform validation stops at "VM tested" (GitHub runners) or
   "emulator/unit tested".

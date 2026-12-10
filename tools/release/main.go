@@ -1,6 +1,7 @@
 // Command release builds an Armada release into dist/<version>/: the server,
 // agent and CLI for every supported platform, .deb packages of the agent
-// and server, a list of the Go modules in each binary, and SHA256SUMS.
+// and server, a list of the Go modules in each binary, an SPDX SBOM, and
+// SHA256SUMS.
 //
 //	go run ./tools/release -version 1.4.0
 //
@@ -114,6 +115,9 @@ func run() error {
 	fmt.Printf("built %d .deb packages\n", len(debAgent)+len(debServer))
 
 	if err := dependencies(v, *out); err != nil {
+		return err
+	}
+	if err := sbom(v, *out, mtime); err != nil {
 		return err
 	}
 	if err := checksums(*out); err != nil {

@@ -1,0 +1,59 @@
+# Changelog
+
+Notable changes, newest first.
+
+**Proposed versioning policy** (awaiting the owner's decision, as it is a promise to users):
+semantic versioning; a minor release may add API fields, flags and database migrations (applied
+automatically on start, never removed); a major release may remove something deprecated for at
+least one minor release; agents may lag the server by any number of minor releases. What the code
+does today matches it: migrations only append, and the server keeps working with older agents.
+
+## Unreleased
+
+The hardening programme in [docs/improvement-backlog.md](docs/improvement-backlog.md). Every item
+lists its tests; [docs/implementation-progress.md](docs/implementation-progress.md) records what was
+verified and how.
+
+### Deployment safety and recovery
+- Rollout stages advance on evidence (verified installs, completion, failure, rollback and offline
+  limits), not soak time alone; deployments follow an explicit state machine; freezes and
+  per-rollout concurrency limits.
+- Agent state is written transactionally; install success is durable before it is reported.
+- Remote actions have leases, acknowledgements, expiry and an agent journal: a lost response is
+  redelivered and runs once.
+- Alert notifications and event webhooks go through a durable outbox with backoff and dead letters.
+- Agent self-updates run under a supervisor with A/B slots that rolls back a release that crashes,
+  hangs or can't reach the server.
+
+### Security
+- Release trust: offline root keys with a threshold, delegated release keys, signed manifests and
+  anti-rollback checked on devices; pinned installers.
+- Dashboard sessions are `HttpOnly` cookies with CSRF tokens; step-up confirmation for wipes,
+  commands, large bulk operations, tokens, users and other sensitive changes; granular permissions
+  on grants.
+- Customer isolation tested route by route; the customer label changes only by an audited transfer.
+- Copied device keys are detected (numbered check-ins, hardware changes) and can be blocked.
+- The activity log gets hourly signed checkpoints, copies off the server, `armadactl audit verify`
+  and syslog forwarding.
+- Every request body is bounded; no HTTP client follows a redirect off TLS; the agent refuses links
+  where it writes managed files (fixes a local privilege escalation through a planted link).
+- A hardened systemd profile for the agent (`ARMADA_AGENT_PROFILE=hardened`); `armada-agent doctor`
+  reports what its sandbox blocks.
+- `-profile production` refuses to start with unsafe settings.
+- Releases carry an SPDX SBOM and signed build provenance for every file and the Docker image.
+- `go-jose` updated to 4.1.6 (GO-2026-6810, GO-2026-6812, GO-2026-6813, reachable through single
+  sign-on).
+
+### Verification
+- Fault-injection tests for the agent and server restarts mid-rollout.
+- Platforms workflow: real installs on Linux (both profiles), macOS and Windows.
+- Backups tested against a real S3-compatible service in CI.
+- `tools/loadtest`: measured capacity of one server.
+
+### Behaviour changes to note when upgrading
+- A managed certificate or config path that is a symbolic link is now refused instead of followed.
+- A notification or webhook-delivery ID that isn't a number now returns 404 instead of 500.
+- With `-backup-encrypt-to`, `GET /api/v1/backup` (`armadactl backup`) returns an age-encrypted
+  archive (`.tar.gz.age`) instead of a plain one. Restore or check it with `-backup-identity`.
+- Downloading a backup from a dashboard session needs a recent sign-in or confirmation, like other
+  sensitive operations. API tokens are unaffected.
