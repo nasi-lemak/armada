@@ -542,8 +542,12 @@ async function visit(page, who, hash, expectHeading) {
   const moved = (await api('GET', '/api/v1/events?type=device.transferred'))[0];
   if (!moved || !moved.message.includes('customer=globex to customer=acme: kiosk sold to Acme')) fail(`transfer event: ${JSON.stringify(moved)}`);
   await visit(client, 'client', '#/devices', 'Devices');
-  const clientNow = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
-  if (!clientNow.some(r => r.includes('globex-kiosk'))) fail(`client does not see the transferred device: ${JSON.stringify(clientNow)}`);
+  // A hash-only navigation keeps the previous render until the list
+  // arrives; wait for it (the page refreshes every 10 seconds at most).
+  await client.waitForSelector('#view table tbody tr:has-text("globex-kiosk")', { timeout: 15000 }).catch(async e => {
+    const rows = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
+    fail(`client does not see the transferred device: ${JSON.stringify(rows)}` + why(e));
+  });
   const allEvents = await api('GET', '/api/v1/events?device_id=' + ids.globex);
   if (!allEvents.some(e => new Date(e.time) < new Date(moved.time))) fail('the transferred device has no earlier history to hide');
   const clientEvents = await client.evaluate(async id => (await (await fetch('/api/v1/events?device_id=' + id)).json()), ids.globex);
