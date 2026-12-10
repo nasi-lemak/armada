@@ -274,7 +274,7 @@ func explainConnError(err error, cfg *Config) (status, detail, fix string) {
 // doctorLocal checks what the config needs on this device: managed-config
 // folders and the programs packages run.
 func doctorLocal(cfg *Config) []DoctorCheck {
-	var out []DoctorCheck
+	out := doctorSandbox(cfg, serviceSandbox())
 	names := sortedKeysOf(cfg.ManagedConfig)
 	for _, name := range names {
 		dir := cfg.ManagedConfig[name].Dir

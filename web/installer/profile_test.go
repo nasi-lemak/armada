@@ -1,0 +1,58 @@
+package installer
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The hardened drop-in in install.sh is the one in deploy/, and systemd
+// accepts it and scores it as a real reduction of the agent's exposure.
+func TestHardenedProfile(t *testing.T) {
+	want, err := os.ReadFile("../../deploy/armada-agent-hardened.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(Shell), "<<'DROPIN'\n")
+	got, _, ok2 := strings.Cut(rest, "DROPIN\n")
+	if !ok || !ok2 || got != string(want) {
+		t.Fatalf("install.sh's hardened drop-in differs from deploy/armada-agent-hardened.conf")
+	}
+	unit, err := os.ReadFile("../../deploy/armada-agent.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("systemd-analyze"); err != nil {
+		t.Skip("no systemd-analyze to check the units with")
+	}
+	// The unit with the drop-in applied (offline analysis doesn't read
+	// drop-ins), starting a program that exists.
+	full := regexp.MustCompile(`(?m)^ExecStart=.*$`).ReplaceAllString(string(unit), "ExecStart=/bin/true")
+	settings := regexp.MustCompile(`(?m)^(#.*|\[Service\])\n`).ReplaceAllString(string(want), "")
+	hardened := strings.Replace(full, "[Install]", settings+"\n[Install]", 1)
+
+	dir := t.TempDir()
+	score := func(name, content string) float64 {
+		path := filepath.Join(dir, name)
+		os.WriteFile(path, []byte(content), 0o644)
+		if out, _ := exec.Command("systemd-analyze", "verify", path).CombinedOutput(); len(strings.TrimSpace(string(out))) > 0 {
+			t.Errorf("systemd-analyze verify %s:\n%s", name, out)
+		}
+		out, _ := exec.Command("systemd-analyze", "security", "--offline=yes", path).CombinedOutput()
+		m := regexp.MustCompile(`Overall exposure level for \S+: ([0-9.]+)`).FindSubmatch(out)
+		if m == nil {
+			t.Fatalf("no exposure level for %s:\n%s", name, out)
+		}
+		f, _ := strconv.ParseFloat(string(m[1]), 64)
+		return f
+	}
+	f, h := score("armada-agent.service", full), score("armada-agent-hardened.service", hardened)
+	t.Logf("exposure: full profile %.1f, hardened %.1f", f, h)
+	if h > 3.5 || f-h < 5 {
+		t.Errorf("hardened profile exposure %.1f (full %.1f): it should be at most 3.5", h, f)
+	}
+}

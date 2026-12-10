@@ -7,7 +7,8 @@ After=network-online.target
 ExecStart=/usr/local/bin/armada-agent -config /etc/armada/agent.json
 Restart=always
 RestartSec=10
-# Root is needed to replace its own binary and run package install hooks.
+# Root is needed to run package install hooks and reload commands. For a
+# sandboxed agent see armada-agent-hardened.conf (docs/agent.md#service-profiles).
 User=root
 
 [Install]

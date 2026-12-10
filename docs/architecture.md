@@ -93,6 +93,40 @@ Each record: the decision, why, and what was rejected.
 - **Why:** both are currently lost or stuck on a lost response, a restart or a slow destination.
 - **Rejected:** an external broker (violates ADR-1).
 
+### ADR-7 Agent privileges: a sandbox profile now, a privileged helper later (2026-12)
+- **Decision:** the agent stays one root process. On Linux it can run in a systemd sandbox
+  ([hardened profile](agent.md#service-profiles)) that leaves it its own work but limits what it
+  and the commands it runs can write; `armada-agent doctor` reads the service's sandbox and says
+  which configured folders it blocks. The full profile stays the default because package hooks
+  are arbitrary root commands (often a package manager) that no fixed sandbox can allow.
+- **Why not split now:** most of the agent's privileged work *is* running commands the device's
+  owner configured as root (install, rollback, reload, exec). Splitting the network-facing part
+  from a root helper only helps if the helper's requests are narrower than "run this hook", and
+  for hooks they aren't. The sandbox gives most of the benefit for devices that don't need a
+  package manager, without a second process, IPC protocol and install change on three platforms.
+- **Design for the split (not built):**
+  - `armada-agent` (network, state, decisions) runs as an unprivileged `armada` user with its state
+    directory; `armada-agent-helper` runs as root, started by the service manager, listening on a
+    Unix socket (Windows: a named pipe with an ACL for the agent's service SID) that only the agent's
+    user can open (`SO_PEERCRED` checked).
+  - The helper accepts typed requests only, each checked against the device's own config, which
+    the helper reads itself (the agent can't change it): run the configured hook *N* for package
+    *P* with artifact path *A* (inside the state directory, hash checked by the helper);
+    write file *F* into managed folder *M* (name rules as today, link-safe write); write certificate
+    *C*/key for managed cert *K*; reboot (if `allow_reboot`); run `exec` (if `allow_exec`); read
+    a log in `log_files`; take a screenshot. No request names a path or command that isn't in the
+    device's config.
+  - Self-update replaces only the agent's slot binary, which the agent owns; the helper is updated
+    by installing again (as the supervisor is today), so a compromised agent can't replace it.
+  - What it buys: a remote-code-execution bug in the agent's network, JSON or TLS handling gives
+    an unprivileged user, not root; the agent's device key is no longer readable by other root
+    processes' bugs (it is, as root, today).
+  - What it doesn't: a compromised server can still ask for anything the device's config allows
+    (that is the job); hook commands still run as root.
+  - Cost: a second binary and service on Linux, macOS (launchd) and Windows, a versioned request
+    protocol both sides must accept across upgrades (agent and helper update separately), and a
+    migration for existing installs. Tracked as backlog P2-10b.
+
 ## Known structural debt
 
 - Large files mixing concerns: `internal/api/types.go` (2.4k lines), `cmd/armadactl/main.go`

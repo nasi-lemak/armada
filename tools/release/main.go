@@ -177,11 +177,14 @@ health, installs software updates (including updates to itself) and runs
 remote actions.
 
 Write /etc/armada/agent.json (see /usr/share/doc/armada-agent/), or install
-with ARMADA_SERVER_URL and ARMADA_ENROLLMENT_TOKEN set to have it written.`,
+with ARMADA_SERVER_URL and ARMADA_ENROLLMENT_TOKEN set to have it written.
+To run it in a systemd sandbox, copy /usr/share/doc/armada-agent/hardened.conf
+to /etc/systemd/system/armada-agent.service.d/.`,
 		Files: []debpkg.File{
 			{Path: "/usr/bin/armada-agent", Mode: 0o755, Data: read(filepath.Join(out, binName("armada-agent", v, "linux/"+goarch)))},
 			{Path: "/lib/systemd/system/armada-agent.service", Mode: 0o644, Data: unit("deploy/armada-agent.service")},
 			{Path: "/usr/share/doc/armada-agent/agent.example.json", Mode: 0o644, Data: read("deploy/agent.example.json")},
+			{Path: "/usr/share/doc/armada-agent/hardened.conf", Mode: 0o644, Data: read("deploy/armada-agent-hardened.conf")},
 		},
 		Dirs:    []debpkg.Dir{{Path: "/etc/armada", Mode: 0o700}, {Path: "/var/lib/armada", Mode: 0o700}},
 		Scripts: map[string]string{"postinst": agentPostinst, "prerm": stopOnRemove("armada-agent"), "postrm": agentPostrm},

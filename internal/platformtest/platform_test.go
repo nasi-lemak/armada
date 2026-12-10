@@ -12,6 +12,10 @@
 // "direct" runs the agent as a plain process instead, to check the test
 // itself anywhere (not Windows, where it needs the service).
 //
+// ARMADA_PLATFORM_PROFILE=hardened (Linux, install mode) installs the agent
+// with the hardened systemd profile and checks the sandbox holds: the agent
+// can write its state directory but not the rest of the system.
+//
 // ARMADA_PLATFORM_LEGACY_REF=<git commit> builds the first agent (1.0.0)
 // from that commit instead, to check that an agent from before the
 // supervisor (P0-5) updates into it without re-enrolling.
@@ -29,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -59,6 +64,11 @@ func TestPlatform(t *testing.T) {
 		t.Skip("direct mode can't self-update on Windows; use install")
 	}
 	e := &env{t: t, mode: mode, dir: t.TempDir(), logs: &bytes.Buffer{}}
+	if e.hardened() && os.Getenv("ARMADA_PLATFORM_LEGACY_REF") != "" {
+		// Before the supervisor, an agent replaced its own binary in
+		// /usr/local/bin, which the sandbox doesn't allow.
+		t.Skip("the hardened profile needs an agent with the supervisor; not tested with a legacy agent")
+	}
 	server := e.build("armada-server", "")
 	legacy := os.Getenv("ARMADA_PLATFORM_LEGACY_REF")
 	var v1 string
@@ -91,6 +101,9 @@ func TestPlatform(t *testing.T) {
 	})
 	t.Logf("enrolled %s in %s", e.device, time.Since(start).Round(time.Second))
 	pid := e.servicePID()
+	if e.hardened() {
+		e.checkSandbox(pid)
+	}
 
 	// 2. Restart it from the dashboard.
 	var act struct{ ID string }
@@ -385,7 +398,8 @@ func (e *env) install(bin, token string) func() {
 			t.Fatal("install.ps1 didn't check the pinned checksum")
 		}
 	default:
-		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s sh", e.url, e.url, token, sum)
+		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s ARMADA_AGENT_PROFILE=%s sh",
+			e.url, e.url, token, sum, map[bool]string{true: "hardened", false: "full"}[e.hardened()])
 		out := sudo(t, "sh", "-c", sh)
 		t.Log(out)
 		if !strings.Contains(out, "against the pinned SHA-256") {
@@ -393,6 +407,45 @@ func (e *env) install(bin, token string) func() {
 		}
 	}
 	return func() {}
+}
+
+// hardened reports whether the agent is installed with the hardened profile.
+func (e *env) hardened() bool {
+	p := os.Getenv("ARMADA_PLATFORM_PROFILE")
+	if p != "" && p != "hardened" && p != "full" {
+		e.t.Fatalf("ARMADA_PLATFORM_PROFILE=%s: use hardened or full", p)
+	}
+	return p == "hardened" && e.mode == "install" && runtime.GOOS == "linux"
+}
+
+// checkSandbox checks the running agent is in the hardened sandbox and it
+// holds: inside the agent's mount namespace the state directory is
+// writable and the rest of the system isn't.
+func (e *env) checkSandbox(pid string) {
+	t := e.t
+	if v := strings.TrimSpace(run(t, "systemctl", "show", "-p", "ProtectSystem", "--value", "armada-agent")); v != "strict" {
+		t.Fatalf("ProtectSystem=%s; the hardened profile wasn't applied", v)
+	}
+	if st := sudo(t, "cat", "/proc/"+pid+"/status"); !regexp.MustCompile(`NoNewPrivs:\s+1`).MatchString(st) {
+		t.Errorf("the agent runs without NoNewPrivs:\n%s", st)
+	}
+	inside := func(script string) error {
+		return exec.Command("sudo", "-n", "nsenter", "-t", pid, "-m", "sh", "-c", script).Run()
+	}
+	if err := inside("touch /var/lib/armada/.sandbox-probe && rm /var/lib/armada/.sandbox-probe"); err != nil {
+		t.Errorf("the agent can't write its state directory in the sandbox: %v", err)
+	}
+	for _, path := range []string{"/usr/local/bin/.sandbox-probe", "/etc/.sandbox-probe", "/root/.sandbox-probe"} {
+		if err := inside("touch " + path); err == nil {
+			sudo(t, "rm", "-f", path)
+			t.Errorf("the sandbox let the agent write %s", path)
+		}
+	}
+	out, _ := exec.Command("sudo", "-n", installedBinary(), "doctor").CombinedOutput()
+	if !strings.Contains(string(out), "Sandboxed (ProtectSystem=strict)") {
+		t.Errorf("armada-agent doctor doesn't report the sandbox:\n%s", out)
+	}
+	t.Log("sandbox checked: state directory writable, /usr/local/bin, /etc and /root not")
 }
 
 func (e *env) uninstall() {

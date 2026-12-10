@@ -162,6 +162,50 @@ health check fails, the update is reported as rolled back. See [`examples/os-ima
 `version_command` must print exactly the version string you upload (for example `2.1.0`).
 Without it, the agent reports the last version it installed.
 
+## Service profiles
+
+On Linux the agent runs as a systemd service as root, because it runs the commands its config
+names (package install, rollback and health commands, reload commands, `exec` actions) and those
+usually need root. Two profiles:
+
+| | **full** (default) | **hardened** |
+|---|---|---|
+| Install | `install.sh`, the `.deb` | `ARMADA_AGENT_PROFILE=hardened` with `install.sh`, or copy [`deploy/armada-agent-hardened.conf`](../deploy/armada-agent-hardened.conf) (in the `.deb`: `/usr/share/doc/armada-agent/hardened.conf`) to `/etc/systemd/system/armada-agent.service.d/` |
+| Writes | anywhere | the state directory and folders you add with `ReadWritePaths` |
+| `systemd-analyze security` | 9.4 (unsafe) | 3.1 (OK) |
+| Enrollment, check-ins, self-update with rollback, restart, reboot, logs, health and network checks, BLE | ✅ | ✅ |
+| `managed_config`, `managed_certs` | ✅ | ✅ for folders in `ReadWritePaths` |
+| Package hooks | ✅ | only if they write inside `ReadWritePaths`; **not** a package manager (apt, dnf, snap) |
+| `exec` actions | ✅ | run inside the sandbox; `sudo` refuses to run (`NoNewPrivileges`) |
+| Screenshots | ✅ | ✗ (`PrivateTmp` hides the display's socket) |
+| SMART on NVMe | ✅ | may need `CAP_SYS_ADMIN` (not granted) |
+
+The hardened profile also turns on `NoNewPrivileges`, a private `/tmp`, read-only home folders,
+protected kernel settings, modules, logs and clock, a system call filter and a reduced set of
+capabilities (reading root's files, `chown` for certificates, `ping`, raw disk access for SMART).
+
+Add the folders the config manages in a second drop-in, so installing again doesn't overwrite it:
+
+```ini
+# /etc/systemd/system/armada-agent.service.d/paths.conf
+[Service]
+ReadWritePaths=/etc/kiosk /etc/mosquitto/certs
+```
+
+then `systemctl daemon-reload && systemctl restart armada-agent`. A folder in `ReadWritePaths` must
+exist when the service starts (prefix it with `-` to skip missing ones).
+
+`armada-agent doctor` runs outside the sandbox, so it reads the service's settings and lists every
+`managed_config`, `managed_certs` or state folder the sandbox blocks, with the line to add. It also
+warns about `sudo` in hooks and screenshots under the hardened profile. A write the sandbox blocks
+fails with "read-only for the agent … add it to ReadWritePaths" in the device's config status.
+
+The hardened profile is tested on a real systemd machine in the Platforms workflow (install,
+enroll, restart, self-update, rollback of a crashing release, and that the agent can't write
+`/usr/local/bin`, `/etc` or `/root`). macOS and Windows have only the full profile. Splitting the
+agent into an unprivileged process and a root helper is designed but not built
+([ADR-7](architecture.md#adr-7-agent-privileges-a-sandbox-profile-now-a-privileged-helper-later-2026-12)).
+
 ## Self-update safety
 
 The binary the service manager starts (`/usr/local/bin/armada-agent`, or

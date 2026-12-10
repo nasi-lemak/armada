@@ -18,6 +18,10 @@
 # Other settings:
 #   ARMADA_DOWNLOAD_ONLY=FILE  download and verify, save to FILE, install nothing
 #   ARMADA_ALLOW_HTTP=1        allow an http:// server URL (test networks only)
+#   ARMADA_AGENT_PROFILE=hardened  Linux: run the agent in a systemd sandbox
+#                          that can write only its state directory (and
+#                          folders you add); package managers need "full",
+#                          the default. See docs/agent.md#service-profiles.
 set -eu
 
 fail() { echo "armada install: $*" >&2; exit 1; }
@@ -28,6 +32,11 @@ download_only=${ARMADA_DOWNLOAD_ONLY:-}
 [ -n "$download_only" ] || : "${ARMADA_ENROLLMENT_TOKEN:?set ARMADA_ENROLLMENT_TOKEN to an enrollment token}"
 case "$ARMADA_SERVER_URL${ARMADA_ENROLLMENT_TOKEN:-}" in
   *'"'*|*'\'*) fail "ARMADA_SERVER_URL and ARMADA_ENROLLMENT_TOKEN can't contain quotes or backslashes" ;;
+esac
+profile=${ARMADA_AGENT_PROFILE:-full}
+case "$profile" in
+  full|hardened) ;;
+  *) fail "ARMADA_AGENT_PROFILE must be full or hardened, not $profile" ;;
 esac
 BIN=/usr/local/bin/armada-agent
 CONF_DIR=/etc/armada
@@ -67,7 +76,7 @@ command -v curl >/dev/null || fail "curl is required"
 os=$(uname -s | tr 'A-Z' 'a-z')
 case "$os" in
   linux) [ -n "$download_only" ] || command -v systemctl >/dev/null || fail "systemd is required (or install the agent manually)" ;;
-  darwin) ;;
+  darwin) [ "$profile" = full ] || fail "ARMADA_AGENT_PROFILE=hardened needs systemd (Linux)" ;;
   *) fail "unsupported system $os (install the agent manually)" ;;
 esac
 case "$(uname -m)" in
@@ -205,6 +214,60 @@ User=root
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+dropin_dir=/etc/systemd/system/armada-agent.service.d
+if [ "$profile" = hardened ]; then
+  mkdir -p "$dropin_dir"
+  cat > "$dropin_dir/hardened.conf" <<'DROPIN'
+# Hardened service profile for armada-agent (docs/agent.md#service-profiles).
+# Install as /etc/systemd/system/armada-agent.service.d/hardened.conf (or
+# ARMADA_AGENT_PROFILE=hardened with install.sh), then systemctl daemon-reload
+# and systemctl restart armada-agent.
+#
+# The agent keeps everything it does itself: enrollment, check-ins,
+# self-updates with rollback, restarts, reboots, logs, health checks,
+# network checks and BLE. It can write only to its state directory and the
+# folders you add, and so can the commands it runs (package install,
+# rollback and health commands, reload commands, exec actions). Package
+# managers such as apt need the full profile. Run armada-agent doctor after
+# changing the config: it lists folders the sandbox blocks.
+#
+# Add the folders of managed_config and managed_certs, and whatever your
+# install commands write, in another drop-in (paths.conf):
+#   [Service]
+#   ReadWritePaths=/etc/kiosk /etc/mosquitto/certs
+[Service]
+ProtectSystem=strict
+ReadWritePaths=/var/lib/armada
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# AF_NETLINK for network interface details; BLE goes through BlueZ over D-Bus (AF_UNIX).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Reading root's files and logs, chown of certificates, ping, SMART (raw disk I/O).
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_NET_RAW CAP_SYS_RAWIO
+UMask=0077
+DROPIN
+  echo "Using the hardened service profile: the agent can write only to $STATE_DIR and folders added"
+  echo "with ReadWritePaths in $dropin_dir. Check with: sudo armada-agent doctor"
+else
+  # Installing again with the full profile removes the hardened one.
+  rm -f "$dropin_dir/hardened.conf"
+fi
 
 systemctl daemon-reload
 systemctl enable armada-agent >/dev/null

@@ -36,7 +36,7 @@ func writeFileSafe(path string, b []byte, mode fs.FileMode, uid, gid int) error 
 	tmp := "." + name + ".armada-" + hex.EncodeToString(rnd[:])
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode&0o777)
 	if err != nil {
-		return err
+		return explainReadOnly(err, filepath.Dir(path))
 	}
 	fail := func(err error) error {
 		f.Close()
