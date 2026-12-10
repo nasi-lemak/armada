@@ -60,6 +60,34 @@ jobs:
       - name: Old releases' data, opened by this build
         run: scripts/ci.sh upgrade
 
+  s3:
+    # Backups to S3-compatible storage, against a real implementation
+    # (VersityGW, an open-source S3 gateway) rather than the test fake.
+    name: S3-compatible storage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Start an S3 gateway
+        run: |
+          mkdir -p "$RUNNER_TEMP/s3"
+          docker run -d --name s3 -p 7070:7070 -v "$RUNNER_TEMP/s3:/data" \
+            -e ROOT_ACCESS_KEY=armada-ci -e ROOT_SECRET_KEY=armada-ci-secret-key \
+            versity/versitygw:v1.11.0 --port :7070 posix /data
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:7070/ && exit 0; sleep 1; done
+          docker logs s3; exit 1
+      - name: Upload, list, delete, refuse a wrong key and a corrupted body
+        env:
+          ARMADA_S3_TEST_URL: http://127.0.0.1:7070/armada-ci/backups/
+          ARMADA_S3_TEST_ACCESS_KEY: armada-ci
+          ARMADA_S3_TEST_SECRET_KEY: armada-ci-secret-key
+        run: go test -count=1 -v -run TestAgainstS3 ./internal/s3
+      - name: Gateway log
+        if: failure()
+        run: docker logs s3
+
   dashboard:
     name: Dashboard (browser)
     runs-on: ubuntu-latest
