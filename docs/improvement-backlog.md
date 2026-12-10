@@ -1,0 +1,98 @@
+# Improvement backlog
+
+Prioritised work to make Armada trustworthy under real-world failure. Each item has acceptance
+criteria; an item is **done** only when they are met by code and tests, not by documentation.
+Progress and test results are logged in [implementation-progress.md](implementation-progress.md).
+
+Status: `todo` · `in progress` · `done` · `blocked (reason)`.
+
+Baseline (2026-12-10, `main` @ `bfcd906`): `make ci` passes all six jobs locally (Go 1.26 and
+1.27, govulncheck, upgrade from older releases, browser smoke + a11y, Android build/test/lint), and
+the same jobs pass on GitHub. The Platforms workflow installs, enrolls, restarts and self-updates a
+real agent on GitHub-hosted Ubuntu, macOS and Windows VMs (passed on `1f84391`).
+
+## Verified findings that drive P0
+
+| Finding | Where | Verified |
+|---|---|---|
+| A stage advances on soak time alone; an empty or all-offline canary promotes the release | `rollout.Evaluate` | Yes: `Advance` depends only on `AutoAdvance` and elapsed time. |
+| Manual "advance" ignores cohort evidence | `deploymentOp` `advance` | Yes. |
+| Agent state is mutated in memory before persistence; failed writes leave memory ≠ disk | `stateFile.update` | Yes. |
+| Install success is reported even if recording it failed; old rollback artifact deleted inside the mutation, before the write | `installPackage` (`_ = a.state.update`) | Yes. |
+| Rollback reuses the install context, which may be cancelled | `installPackage.fail` | Yes. |
+| Corrupt `state.json` stops the agent from starting; no known-good copy; no directory fsync | `loadState`, `saveLocked` | Yes. |
+| Self-update recovery runs inside the candidate binary; a candidate that crashes early is never rolled back; the binary is swapped before the pending record is written | `selfUpdate`, `checkSelfUpdateOnStart` | Yes. |
+| An action marked "sent" whose heartbeat response is lost is never redelivered; no ack, lease or expiry | `ClaimQueuedActions` | Yes. |
+| Notifications: in-memory channel (1000), dropped when full, lost on restart, single worker with in-line sleeps (head-of-line blocking) | `notifyLoop`, `enqueueNotification` | Yes. |
+
+## P0 — Deployment safety and recovery
+
+| ID | Item | Acceptance criteria | Status |
+|---|---|---|---|
+| P0-1 | Evidence-based rollout progression | `Evaluate` never advances without: soak time elapsed **and** `min_successes` verified successes in the current cohort (default 1) **and** completion ≥ `min_completion_percent` of reached devices **and** failure, rollback and stuck/unresolved rates within limits. Empty cohort → `blocked` with a reason, never advance. Manual advance enforces the same gates unless `override=true` with a written justification; override audited as `deployment.override`. Small-fleet minimum cohort that never exceeds `max_stage_devices`. Per-device outcome breakdown (waiting, installing, awaiting reboot, succeeded, failed, rolled back, unknown/stuck, offline). Unit tests for every gate, server tests for engine + manual advance + override. | in progress |
+| P0-2 | Transactional agent state | Copy-on-write commit: mutation applied to a copy, written durably (file fsync, rename, directory fsync), only then published in memory. Failed write leaves memory unchanged and returns the error. `state.json.bak` known-good copy; corrupt primary falls back to it, and if both are bad the agent starts from a fresh state *keeping* `state.json.corrupt` for diagnosis, and re-enrolls only if no device key is recoverable. Schema version field. Install success reported only after the success record is durable; artifact cleanup after commit. Rollback uses an independent bounded context. Tests inject write failures and corruption. | todo |
+| P0-3 | Durable remote actions | Claimed actions get a lease (`dispatched_at`, `attempts`); agent acknowledges receipt; unacknowledged actions are redelivered after the lease; actions expire (`expires_at`) to `expired`. Agent keeps a journal of executed action IDs and never runs the same ID twice; a re-delivered action already started but without a result is reported `unknown` (not re-run) for non-idempotent kinds (exec, wipe, reboot); idempotent kinds (logs, netcheck, screenshot, check-in) may re-run. Tests: lost response, duplicate delivery, expiry, restart mid-action. | todo |
+| P0-4 | Durable notification outbox | `notifications` table written in the same place alerts are raised; per-channel worker pool so one slow channel cannot delay another; exponential backoff with jitter; attempts history; dead-letter after max age/attempts; manual retry API/CLI/dashboard; dedupe key; metrics for depth and oldest age; survives restart. Tests: restart redelivery, blocked email doesn't delay webhook, dead-lettering, retry. | todo |
+| P0-5 | Crash-safe agent self-update | Supervisor (launcher) that is not replaced by ordinary self-update starts the active slot; pending activation record written durably **before** activation; boot-attempt counter and health deadline enforced by the supervisor; rollback to known-good slot after N failed starts or missing confirmation; works when the candidate crashes immediately. Migration from existing single-binary installs without re-enrollment. Linux/macOS/Windows. Tests with deliberately broken candidate binaries. | todo |
+| P0-6 | Deployment state machine | Explicit transition table enforced server-side for all ops and engine moves; stale/late reports can't overwrite terminal device states; idempotent ops. | todo |
+| P0-7 | Fleet-wide and scoped deployment freeze; concurrency limits | Emergency pause of all rollouts; per-customer/site freeze; global/per-customer/per-site max concurrently-updating devices enforced in `decideUpdate`. | todo |
+
+## P1 — Verification of P0 (fault injection)
+
+| ID | Item | Acceptance criteria | Status |
+|---|---|---|---|
+| P1-1 | Agent failpoints | Deterministic injection points around download, verify, stage, activate, persist, restart, rollback; tests assert recovery invariants. | todo |
+| P1-2 | Server restart during deployment | Test that a restart mid-stage neither advances nor loses progress. | todo |
+
+## P2 — Security hardening
+
+| ID | Item | Acceptance criteria | Status |
+|---|---|---|---|
+| P2-1 | Release trust (TUF-inspired roles) | Offline root key signs delegations to an online release key with expiry; signed manifest binds package, version, digest, size, os, arch, schema, role, security version; agents enforce anti-rollback by security version; key rotation without re-enrolling devices; compatibility with existing signatures. | todo |
+| P2-2 | Installer trust | Installers verify a signature with an independently distributed key, enforce HTTPS outside dev mode, package-based install docs. | todo |
+| P2-3 | Cookie sessions + CSRF | HttpOnly/Secure/SameSite cookies for the dashboard, CSRF tokens, rotation on login, idle timeout, session list/revoke; bearer tokens kept for CLI/API. | todo |
+| P2-4 | Step-up authentication | Fresh auth (passkey/TOTP/password) within N minutes for wipe, fleet-wide exec, large bulk ops, offboarding, security settings. | todo |
+| P2-5 | Granular capabilities | Capabilities (logs, screenshots, exec, reboot, release publish/approve, deploy create/approve, certs, security admin, audit) assignable per scope; least privilege defaults; changes audited. | todo |
+| P2-6 | Customer isolation | Immutable customer id on devices; authorised, audited transfer; authorization matrix test over every route. | todo |
+| P2-7 | Device identity | mTLS option with per-device certificates; TPM/Keychain/CNG-backed keys where available; clone detection. | todo |
+| P2-8 | Audit integrity | Signed periodic checkpoints exported to an external store; truncation detection with anchors; SIEM forwarding. | todo |
+| P2-9 | Input/resource audit | Body/response limits, archive extraction, symlinks, redirects across all endpoints with tests. | todo |
+| P2-10 | Agent privilege separation | systemd hardening profile and documented compatibility profiles; privileged helper design. | todo |
+
+## P3 — Production verification
+
+Upgrade tests (exists), backup restore rehearsal (exists for folder backups), MinIO-backed S3 test,
+performance benchmarks at 100…50,000 simulated devices with documented hardware, setup-check
+production profile. Status: todo.
+
+## P4 — Operational experience
+
+Dashboard information architecture, deployment progress breakdown (depends on P0-1 outcome data),
+device detail consolidation, incident grouping, remote support (SSH/RDP over authorised tunnels),
+Windows first-class features (MSI/EXE installers, Event Log, BitLocker/Defender status, cert store),
+macOS/Linux/Android improvements, splitting large files by domain. Status: todo.
+
+## P5 — Advanced operations
+
+Structured deployment workflows over hooks, device config snapshots and replacement restore,
+site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
+trends, declarative configuration (plan/apply). Status: todo.
+
+## P6 — Scale and enterprise
+
+Optional PostgreSQL backend, leader election and multi-replica operation (see `docs/scaling.md`),
+external KMS, Terraform/OpenTofu provider. Status: todo.
+
+## P7 — Release preparation
+
+Pinned CI actions by commit SHA, SBOM, signed release artifacts with provenance, SECURITY.md,
+CONTRIBUTING.md, CHANGELOG.md, versioning and deprecation policy. Licensing needs the owner's
+decision (blocked: owner decision). Status: todo.
+
+## Needs the owner
+
+- Licence choice for the repository (no LICENSE file today).
+- Physical hardware for validation (Android devices, Raspberry Pi, Windows/macOS machines, BLE
+  peripherals). Without it, platform validation stops at "VM tested" (GitHub runners) or
+  "emulator/unit tested".
+- Production signing keys and an offline root key ceremony for P2-1.

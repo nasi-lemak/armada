@@ -1,0 +1,56 @@
+# Compatibility and validation matrix
+
+What has actually been validated, and how. Levels, weakest to strongest:
+
+1. **Compiled** — cross-compiles in CI or `make agents`.
+2. **Unit tested** — package tests run on that platform (or on Linux for portable code).
+3. **Integration tested** — real agent ↔ real server in one process tree (`internal/agent/e2e_test.go`).
+4. **Emulator tested** — Android emulator.
+5. **VM tested** — real install, enroll, restart, update on a hosted VM (GitHub Actions
+   `Platforms` workflow, `internal/platformtest`).
+6. **Physically tested** — on real hardware by the maintainers.
+7. **Production validated** — in a real fleet over time.
+
+Nothing is listed above the level it reached. Last updated 2026-12-10.
+
+## Agent platforms
+
+| Platform | Build | Unit | Integration | VM (install, service, self-update) | Physical | Notes |
+|---|---|---|---|---|---|---|
+| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest | — | Reference platform. |
+| Linux arm64 | ✅ | — | — | — | — | Same code as amd64; no ARM runner yet. |
+| Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
+| Linux 386, riscv64 | ✅ | — | — | — | — | |
+| macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64) | — | Intel not run in CI. |
+| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | |
+| Windows arm64 | ✅ | — | — | — | — | |
+| FreeBSD | ✅ | — | — | — | — | Health subset only. |
+| Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests (5) | — | — | — | Lint passes; no emulator job; no physical device validation recorded. |
+
+## Server
+
+| Mode | Validation | Notes |
+|---|---|---|
+| Linux, SQLite, single process | Unit + integration + upgrade-from-old-releases + browser tests | Reference deployment. |
+| Docker image (`linux/amd64`, `linux/arm64`) | Built on release | No container-level test job. |
+| macOS / Windows server | Compiled | Not a supported production target yet. |
+| PostgreSQL | Not implemented | Backlog P6. |
+| Multiple replicas / HA | Not implemented | Design in `docs/scaling.md`; backlog P6. |
+| Air-gapped | Documented (`docs/operations.md`), offline check | Signed offline bundles: backlog P5. |
+| S3-compatible backups | Unit tests against an in-process fake | No MinIO job yet (backlog P3). |
+
+## Peripherals
+
+| Feature | Validation |
+|---|---|
+| BLE via BlueZ (Linux gateway) | Unit tests with fake D-Bus; no physical peripheral validation recorded. |
+| Serial number / SMART | Unit tests; hosted-VM runs where available. |
+
+## Agent ↔ server protocol
+
+- Agents and servers exchange JSON over HTTPS with additive fields only; unknown fields are ignored.
+- The upgrade test builds old server releases from history, fills them with data, and upgrades to
+  the current server.
+- Capability negotiation: new instructions introduced by the P0 work (action acknowledgements,
+  supervisor activation) are only sent to agents that advertise support in their heartbeat; older
+  agents keep the previous behaviour. See [implementation-progress.md](implementation-progress.md).

@@ -1,0 +1,72 @@
+# Threat model
+
+Armada can run code as root/SYSTEM on every managed device. Treat the control plane, its signing
+key and its operator accounts as privileged infrastructure. This document states what is
+protected, against whom, how, and what is **not** protected today. Gaps link to
+[improvement-backlog.md](improvement-backlog.md).
+
+Last reviewed: 2026-12-10, against `main` at `bfcd906`.
+
+## Assets
+
+| Asset | Where | Impact if compromised |
+|---|---|---|
+| Release-signing key (`signing.key`, ed25519) | Server data directory, also in backups | Attacker-signed code runs on every device that trusts it. |
+| Device keys | Agent `state.json` (0600, state dir 0700); server stores SHA-256 only | Impersonate that device: read its offers, spoof its reports. |
+| Operator credentials (passwords, sessions, tokens, TOTP, passkeys) | Server DB (hashes, TOTP encrypted with `secrets.key`) | Everything that role/scope allows. |
+| Admin token | Server data dir (hash) | Full control, bypasses SSO/2FA (can be disabled). |
+| `secrets.key` (AES-GCM) | Server data dir, backups | Decrypts TOTP secrets and other stored secrets. |
+| License key (Android licensing) | Server data dir | Forge app licenses. |
+| Customer data (inventory, logs, screenshots, support bundles) | Server DB and files | Cross-customer disclosure. |
+| Backups (age-encrypted when a recipient is configured) | Folder / S3 | Everything above, if unencrypted or the age identity leaks. |
+| Activity log | Server DB, hash-chained | Cover tracks after misuse. |
+
+## Actors and trust boundaries
+
+```
+ [operators] --HTTPS--> [armada-server] --HTTPS--> [agents on devices]
+   roles+scopes          holds keys,              trust: server-signed releases,
+   SSO/2FA/passkeys      decides rollouts         own device key, pinned signing pubkey
+ [customers' client accounts] --> scoped views/actions on their devices only
+ [sites] --site token--> central server (summaries only)
+```
+
+Boundaries: Internet ↔ server; server ↔ device; operator role ↔ operator role; customer ↔
+customer; device ↔ device.
+
+## Threats, mitigations and gaps
+
+Status: ✅ mitigated · ◐ partially · ✗ open.
+
+| # | Threat | Mitigation today | Status | Gap / backlog |
+|---|---|---|---|---|
+| T1 | Malicious artifact injected in transit or on disk | Agent verifies ed25519 signature over (package, version, sha256) with a pinned public key; size/hash checked after download | ✅ | — |
+| T2 | Compromised server/signing key pushes malware | Second-person rollout approval; unapproved rollouts capped at the first small stage | ◐ | Key lives on the online server. No offline root, delegation, threshold, expiry or rotation with device trust update. **P2-1** (TUF-style roles). |
+| T3 | Downgrade / rollback attack (old vulnerable signed release) | `Decide` never offers older versions unless `allow_downgrade` | ◐ | Not enforced on the device; signature doesn't carry a security version. **P2-1**. |
+| T4 | Compromised operator account | Roles, client scopes, 2FA/passkeys/SSO, throttling, approval for rollouts | ◐ | No step-up auth for wipe/exec/bulk/offboarding; no fine-grained capabilities. **P2-4, P2-5**. |
+| T5 | Cross-customer data access | Server-side scope check per request; tests for scoped access | ◐ | Scope is a mutable label selector; an operator who can edit labels can move a device across customers. No exhaustive authorization matrix test. **P2-6**. |
+| T6 | Stolen enrollment token | Expiry, use limits, revocation; enrollments logged | ◐ | No per-token IP/serial binding by default (pre-registration by serial exists). |
+| T7 | Cloned / stolen device credential | Key rotation; Android hardware attestation | ◐ | Desktop keys are software keys in a file; no mTLS, no TPM binding, no clone detection (two devices using one key). **P2-7**. |
+| T8 | XSS steals dashboard session | Strict CSP, all device text rendered as text | ◐ | Session in `localStorage` is readable by any script that does run. **P2-3** (HttpOnly cookies + CSRF). |
+| T9 | CSRF | Bearer header auth (no ambient cookies) | ✅ | Must be re-addressed when moving to cookies (P2-3). |
+| T10 | SSRF via client webhooks | Client channels: public HTTPS only, checked at connect time (DNS rebinding safe) | ◐ | Staff-configured webhooks may target internal hosts by design; document. |
+| T11 | Lost alerts during outages | 3 in-process retries | ✗ | In-memory queue: dropped when full, lost on restart, head-of-line blocking. **P0-4**. |
+| T12 | Stale/replayed remote actions | Actions bound to device; results bound to device id | ◐ | No ack/lease/expiry; a lost response strands an action as "sent". **P0-3**. |
+| T13 | Tampering with the activity log | Hash chain, daily verification, event webhooks for external copy | ◐ | A local chain detects edits but not truncation/rewrite by someone with DB access; no signed external checkpoints. **P2-8**. Do not call it tamper-proof. |
+| T14 | Stolen backup | age encryption to a configured recipient | ◐ | Encryption is optional; backups include `signing.key`. **P3**: refuse unencrypted off-host backups in production profile. |
+| T15 | Installer tampering (`curl | sh`) | HTTPS; install script checks `X-Armada-SHA256` from the same server | ◐ | Checksum comes from the same source as the binary. **P2-2**: signature verified against an independently distributed key; package-based install. |
+| T16 | Defective agent release bricks remote management | Smoke test (`-version`) + new binary rolls itself back after 3 failed starts | ✗ | Recovery code runs inside the candidate. **P0-5** supervisor. |
+| T17 | Power loss during update corrupts state | Atomic rename + fsync of file | ◐ | No directory fsync, no known-good copy, corrupt state stops the agent. **P0-2**. |
+| T18 | Resource exhaustion (oversized bodies, decompression bombs) | Body size limits on device endpoints, gzip limits, fuzz tests | ◐ | Systematic audit pending (**P2-9**). |
+| T19 | Path traversal in config/artifacts | `safeFileName`, config file name validation | ◐ | Symlink-following when writing managed config dirs not fully audited (**P0-2** follow-up). |
+| T20 | Physical access to a device | State dir 0700/0600; Android Device Owner | ◐ | No disk-encryption enforcement; hardware-backed keys optional (P2-7). |
+
+## Explicit non-goals and limits
+
+- Artifact signing does not protect against a compromised control plane that holds the signing key
+  (T2). Until P2-1 lands, protect the server host like a code-signing system.
+- Exactly-once execution of arbitrary remote commands cannot be guaranteed; Armada aims for
+  at-least-once delivery with duplicate suppression on the device, and reports *unknown* outcomes
+  instead of retrying non-idempotent actions blindly (P0-3).
+- The hash-chained activity log is tamper-*evident* locally, not tamper-proof.
+- Nothing here is post-quantum. Algorithm agility for long-lived devices is tracked in P2-1.

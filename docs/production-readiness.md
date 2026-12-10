@@ -1,0 +1,35 @@
+# Production readiness
+
+An honest verdict per area, updated as backlog items land. "Pilot-ready" means usable on a small
+supervised fleet with the stated precautions; "production-ready" means safe to rely on for a large
+unattended fleet. Last updated 2026-12-10.
+
+## Verdicts
+
+| Area | Verdict | Why / precautions |
+|---|---|---|
+| Server, Linux, SQLite, single host | **Pilot-ready** | Well tested; backups and restore tested. Run nightly encrypted backups off-host, `-disable-admin-token`, second-person approval. |
+| Agent, Linux amd64 | **Pilot-ready** | VM-validated install/update. Until P0-5 lands, test every agent release on a canary group by hand before a wide rollout: a crashing agent build can leave devices unmanaged. |
+| Agent, macOS / Windows | **Pilot-ready (VM only)** | Validated on hosted VMs, not physical machines. |
+| Agent, Linux ARM (Raspberry Pi, gateways) | **Experimental** | Compiles; not yet run in CI or on hardware. |
+| Android agent | **Experimental** | Builds and unit tests pass; no recorded physical-device validation. |
+| BLE peripherals | **Experimental** | No physical peripheral validation. |
+| Staged rollouts | **Pilot-ready → being hardened** | P0-1 replaces time-only stage advancement with evidence gates. Until then use manual advance and watch the canary. |
+| Remote actions | **Pilot-ready with caveat** | P0-3: an action whose response was lost stays "sent"; re-issue by hand. |
+| Alert delivery | **Not production-ready** | P0-4: notifications are lost on restart and can be delayed by a broken channel. Use a second alerting path (Prometheus `/metrics`) for critical paging. |
+| Multi-customer isolation | **Pilot-ready** | Enforced server-side per request; label-based (P2-6). Restrict who may edit `client` labels. |
+| Release signing | **Pilot-ready** | Single online key (P2-1). Protect the server host and its backups like a signing system. |
+| PostgreSQL / HA | **Not available** | Backlog P6. |
+| Air-gapped | **Pilot-ready (manual)** | Documented manual import; signed bundles are P5. |
+
+## Production deployment checklist (today)
+
+1. HTTPS with `-public-url`; `-trusted-proxies` behind a proxy.
+2. Admin users with passkeys/TOTP/SSO, then `-disable-admin-token`.
+3. `-rollout-approval second-person` (default).
+4. Automatic backups to a second location with an age recipient; rehearse a restore
+   (`docs/operations.md`).
+5. Scrape `/metrics`; alert on engine tick failures, notification queue length and backup age.
+6. Agents: `allow_exec` only where needed; keep `allow_logs` defaults; per-device maintenance
+   windows.
+7. Run the **Setup check** page (`#/setup`) or `armadactl doctor` and clear every failure.

@@ -6,3 +6,6 @@
 *.db-wal
 !internal/store/testdata/*.db
 /web/e2e/node_modules/
+/armada-agent
+/armadactl
+/armada-server
