@@ -49,7 +49,7 @@ func (a *Agent) applyConfig(ctx context.Context, sync *api.ConfigSync) {
 			if err := a.removeConfig(ctx, key, ac); err != nil {
 				a.log.Warn("removing configuration failed", "key", key, "err", err)
 			}
-			_ = a.state.update(func(s *State) { delete(s.Config, key) })
+			a.saveState("forget removed configuration", func(s *State) { delete(s.Config, key) })
 			changed = true
 		}
 	}
@@ -60,7 +60,7 @@ func (a *Agent) applyConfig(ctx context.Context, sync *api.ConfigSync) {
 		prev, had := a.state.get().Config[it.Key]
 		if had && prev.Hash == it.Hash && prev.Status == api.ConfigApplied && unverified(prev) {
 			if hashes, ok := a.filesMatch(it); ok {
-				_ = a.state.update(func(s *State) {
+				a.saveState("record configuration hashes", func(s *State) {
 					c := s.Config[it.Key]
 					c.FileHashes = hashes
 					s.Config[it.Key] = c
@@ -101,7 +101,7 @@ func (a *Agent) applyConfig(ctx context.Context, sync *api.ConfigSync) {
 		} else {
 			a.log.Info("configuration applied", "key", it.Key)
 		}
-		_ = a.state.update(func(s *State) {
+		a.saveState("record configuration", func(s *State) {
 			if s.Config == nil {
 				s.Config = map[string]AppliedConfig{}
 			}
@@ -358,7 +358,7 @@ func (a *Agent) checkDrift() {
 		if status == api.ConfigDrifted {
 			a.log.Warn("managed configuration changed on the device", "key", key, "files", strings.Join(changed, ", "))
 		}
-		_ = a.state.update(func(s *State) {
+		a.saveState("record configuration drift", func(s *State) {
 			c := s.Config[key]
 			c.Status, c.Message, c.UpdatedAt = status, msg, now.UTC()
 			s.Config[key] = c

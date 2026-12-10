@@ -70,7 +70,7 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	st, err := loadState(cfg.StateDir)
+	st, err := loadState(cfg.StateDir, log)
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
 	}
@@ -398,8 +398,22 @@ func (a *Agent) report(ctx context.Context, rep api.UpdateReport) {
 	}
 	// Server unreachable: keep the report and deliver it on a later check-in.
 	if api.IsTerminalUpdateStatus(rep.Status) {
-		_ = a.state.update(func(s *State) { s.Outbox = append(s.Outbox, rep) })
+		a.saveState("queue update report", func(s *State) { s.Outbox = append(s.Outbox, rep) })
 	}
+}
+
+// stateRetryDelay spaces the retries of an install's success record.
+var stateRetryDelay = time.Second
+
+// saveState is state.update for best-effort records: a failed write is
+// logged and the change dropped (memory stays as on disk), to be redone on
+// a later pass.
+func (a *Agent) saveState(what string, fn func(*State)) bool {
+	if err := a.state.update(fn); err != nil {
+		a.log.Error("could not save agent state", "change", what, "err", err)
+		return false
+	}
+	return true
 }
 
 func (a *Agent) flushOutbox(ctx context.Context) {
@@ -407,15 +421,36 @@ func (a *Agent) flushOutbox(ctx context.Context) {
 	if len(pending) == 0 {
 		return
 	}
-	var keep []api.UpdateReport
+	var sent []api.UpdateReport
 	for _, rep := range pending {
 		err := a.client.do(ctx, "POST", "/api/v1/agent/updates", rep, nil)
 		var he *HTTPError
-		if err != nil && !(errors.As(err, &he) && he.Status < 500) {
-			keep = append(keep, rep)
+		if err == nil || errors.As(err, &he) && he.Status < 500 {
+			sent = append(sent, rep)
 		}
 	}
-	_ = a.state.update(func(s *State) { s.Outbox = keep })
+	if len(sent) == 0 {
+		return
+	}
+	// Remove what was delivered; reports queued meanwhile stay.
+	a.saveState("clear delivered update reports", func(s *State) { s.Outbox = withoutReports(s.Outbox, sent) })
+}
+
+// withoutReports removes one occurrence of each of done from q.
+func withoutReports(q, done []api.UpdateReport) []api.UpdateReport {
+	left := map[api.UpdateReport]int{}
+	for _, r := range done {
+		left[r]++
+	}
+	var out []api.UpdateReport
+	for _, r := range q {
+		if left[r] > 0 {
+			left[r]--
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // ---- updates ----
@@ -594,7 +629,9 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		if prevVersion == "" {
 			return api.UpdateFailed, why + "; no previous version to roll back to"
 		}
-		cctx, cancel := context.WithTimeout(ctx, timeout)
+		// The rollback runs even if the install was interrupted (agent
+		// stopping, context cancelled): it gets its own time limit.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		out, code, err := runCommand(cctx, pc.RollbackCommand, env)
 		if err != nil || code != 0 {
@@ -621,7 +658,7 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		a.report(ctx, api.UpdateReport{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Status: api.UpdateInstalling, Message: "rebooting to activate " + u.Version})
 		a.log.Info("rebooting to activate update", "package", u.Package, "version", u.Version)
 		if err := a.Reboot(ctx); err != nil {
-			_ = a.state.update(func(s *State) { s.PendingReboot = nil })
+			a.saveState("clear pending reboot", func(s *State) { s.PendingReboot = nil })
 			return fail("reboot failed: " + err.Error())
 		}
 		return "", "" // reported after the reboot
@@ -629,17 +666,37 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if ok, last := a.runHealth(ctx, pc, env); !ok {
 		return fail(fmt.Sprintf("health check failed after %d attempts: %s", pc.HealthRetries, last))
 	}
-	_ = a.state.update(func(s *State) {
+	// Success is reported only once it is recorded: the record is what the
+	// next update's rollback relies on.
+	var stale string
+	record := func(s *State) {
 		old := s.Installed[u.Package]
 		s.Installed[u.Package] = InstalledPackage{
 			Version: u.Version, Artifact: artifact,
 			PreviousVersion: prevVersion, PreviousArtifact: old.Artifact,
 		}
 		// Keep the current and previous artifacts for rollback scripts; drop older ones.
+		stale = ""
 		if old.PreviousArtifact != "" && old.PreviousArtifact != artifact && old.PreviousArtifact != old.Artifact {
-			os.Remove(old.PreviousArtifact)
+			stale = old.PreviousArtifact
 		}
-	})
+	}
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * stateRetryDelay)
+		}
+		if err = a.state.update(record); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		a.log.Error("installed but could not record it", "package", u.Package, "version", u.Version, "err", err)
+		return api.UpdateFailed, fmt.Sprintf("installed %s but the agent could not record it (%v); "+
+			"the next update may not be able to roll back to it: free disk space in the state directory and retry", u.Version, err)
+	}
+	if stale != "" {
+		os.Remove(stale) // only once the new record no longer needs it
+	}
 	return api.UpdateSucceeded, "installed " + u.Version
 }
 
@@ -678,20 +735,26 @@ func (a *Agent) finishRebootUpdate(ctx context.Context) {
 		return
 	}
 	pc, ok := a.cfg.Packages[p.Package]
-	report := func(status, msg string) {
+	// The outcome, the installed record and clearing the pending update are
+	// one commit. If it can't be saved, the pending record stays and the
+	// next start checks again.
+	report := func(status, msg string, installed bool) {
 		a.log.Info("reboot update "+status, "package", p.Package, "version", p.Version, "msg", msg)
-		_ = a.state.update(func(s *State) {
+		a.saveState("finish reboot update", func(s *State) {
+			if installed {
+				s.Installed[p.Package] = InstalledPackage{Version: p.Version, Artifact: p.Artifact, PreviousVersion: p.PreviousVersion, PreviousArtifact: p.PreviousArtifact}
+			}
 			s.PendingReboot = nil
 			s.Outbox = append(s.Outbox, api.UpdateReport{DeploymentID: p.DeploymentID, ReleaseID: p.ReleaseID, Status: status, Message: msg})
 		})
 	}
 	if !ok {
-		report(api.UpdateFailed, "package "+p.Package+" is no longer configured")
+		report(api.UpdateFailed, "package "+p.Package+" is no longer configured", false)
 		return
 	}
 	cur := a.packageVersions(ctx)[p.Package]
 	if cur != p.Version {
-		report(api.UpdateRolledBack, fmt.Sprintf("device booted %s instead of %s (the bootloader fell back to the previous image)", orUnknown(cur), p.Version))
+		report(api.UpdateRolledBack, fmt.Sprintf("device booted %s instead of %s (the bootloader fell back to the previous image)", orUnknown(cur), p.Version), false)
 		return
 	}
 	env := []string{"ARMADA_PACKAGE=" + p.Package, "ARMADA_VERSION=" + p.Version, "ARMADA_ARTIFACT=" + p.Artifact,
@@ -699,17 +762,17 @@ func (a *Agent) finishRebootUpdate(ctx context.Context) {
 	if healthy, last := a.runHealth(ctx, pc, env); !healthy {
 		msg := fmt.Sprintf("health check failed after reboot: %s", last)
 		if len(pc.RollbackCommand) > 0 {
-			cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.CommandTimeout.Duration)
 			out, code, err := runCommand(cctx, pc.RollbackCommand, env)
 			cancel()
 			if err != nil || code != 0 {
-				report(api.UpdateFailed, msg+"; rollback failed: "+describeRun(out, code, err))
+				report(api.UpdateFailed, msg+"; rollback failed: "+describeRun(out, code, err), false)
 				return
 			}
-			report(api.UpdateRolledBack, msg+"; rolling back to "+orUnknown(p.PreviousVersion))
+			report(api.UpdateRolledBack, msg+"; rolling back to "+orUnknown(p.PreviousVersion), false)
 			return
 		}
-		report(api.UpdateFailed, msg)
+		report(api.UpdateFailed, msg, false)
 		return
 	}
 	if len(pc.ConfirmCommand) > 0 {
@@ -717,14 +780,11 @@ func (a *Agent) finishRebootUpdate(ctx context.Context) {
 		out, code, err := runCommand(cctx, pc.ConfirmCommand, env)
 		cancel()
 		if err != nil || code != 0 {
-			report(api.UpdateFailed, "could not confirm the new image (it may be reverted on the next boot): "+describeRun(out, code, err))
+			report(api.UpdateFailed, "could not confirm the new image (it may be reverted on the next boot): "+describeRun(out, code, err), false)
 			return
 		}
 	}
-	_ = a.state.update(func(s *State) {
-		s.Installed[p.Package] = InstalledPackage{Version: p.Version, Artifact: p.Artifact, PreviousVersion: p.PreviousVersion, PreviousArtifact: p.PreviousArtifact}
-	})
-	report(api.UpdateSucceeded, "booted and confirmed "+p.Version)
+	report(api.UpdateSucceeded, "booted and confirmed "+p.Version, true)
 }
 
 func orUnknown(s string) string {
@@ -794,7 +854,7 @@ func (a *Agent) selfUpdate(ctx context.Context, u api.UpdateInstruction, downloa
 	if err := a.Reexec(exe); err != nil {
 		// Couldn't restart: put the old binary back.
 		_ = os.Rename(backup, exe)
-		_ = a.state.update(func(s *State) { s.SelfUpdate = nil })
+		a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
 		return fmt.Errorf("restart into new agent: %w", err)
 	}
 	return nil
@@ -844,7 +904,7 @@ func (a *Agent) confirmSelfUpdate() {
 		return
 	}
 	a.log.Info("self-update confirmed", "version", Version)
-	_ = a.state.update(func(s *State) {
+	a.saveState("confirm self-update", func(s *State) {
 		s.SelfUpdate = nil
 		s.Outbox = append(s.Outbox, api.UpdateReport{DeploymentID: p.DeploymentID, ReleaseID: p.ReleaseID, Status: api.UpdateSucceeded,
 			Message: "agent updated from " + p.FromVersion})

@@ -105,6 +105,22 @@ which halves the upload. To use less on metered links:
   Actions still arrive at once over the push connection.
 - **Delta updates** (on by default) download only the parts of a release that changed.
 
+## The state file
+
+`state_dir/state.json` holds the device identity and what the agent installed, applied and still
+has to report. Every change is written to a temporary file, flushed to disk, renamed over
+`state.json` and the directory flushed, so after a power cut the file is either the old or the new
+version. A change counts only once it is on disk: an update whose success can't be recorded (a full
+disk, say) is reported as failed, not succeeded.
+
+- `state.json.bak` is a copy of the last good state. If `state.json` is damaged, the agent restores
+  it from the copy and keeps the damaged file as `state.json.corrupt-<time>`.
+- If both are damaged, the agent starts with a fresh state, keeping both files. It recovers the
+  device identity from them if it can still be read; otherwise it enrolls again (it needs an
+  enrollment token).
+- Removing `state.json` makes the device enroll again; the copy is not used then.
+- `armada-agent doctor` reports a damaged state file and whether the copy can restore it.
+
 ## Package hooks
 
 Hooks are argv arrays run **without a shell**. They receive:

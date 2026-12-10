@@ -148,8 +148,16 @@ func doctorStateDir(dir string, add func(status, title, detail, fix string)) (St
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "state.json")); err == nil {
 		if err := json.Unmarshal(b, &st); err != nil {
-			add(DoctorFail, title, "state.json is damaged: "+err.Error()+".", "Restore it from a backup, or move it aside and enroll again.")
-			return st, false
+			bak, berr := os.ReadFile(filepath.Join(dir, "state.json.bak"))
+			if berr == nil && json.Unmarshal(bak, &st) == nil {
+				add(DoctorWarn, title, "state.json is damaged ("+err.Error()+"); the agent restores it from state.json.bak when it starts.",
+					"Restart the agent. If this keeps happening, check the disk.")
+				return st, true
+			} else {
+				add(DoctorFail, title, "state.json and its backup are damaged: "+err.Error()+". The agent starts fresh (keeping the device identity if it can be read) and keeps the damaged files as state.json.corrupt-*.",
+					"Restart the agent; if it can't recover its identity, start it with an enrollment token.")
+				return st, false
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		add(DoctorFail, title, "Can't read state.json: "+err.Error()+".", "Run the agent (and this check) as the directory's owner.")

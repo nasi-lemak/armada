@@ -5,10 +5,29 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-2 transactional agent state, then P0-3 durable actions, P0-4 notification outbox, P0-5 agent
-supervisor.
+P0-3 durable actions, then P0-4 notification outbox, P0-5 agent supervisor.
 
 ## Log
+
+### 2026-12-10 — P0-2 transactional agent state (done)
+
+- **State store** (`internal/agent/state.go`): `update` mutates a deep copy and publishes it only
+  after `writeFileDurable` (tmp + fsync + rename + directory fsync; Windows skips the directory
+  sync, filesystems that can't sync a directory are tolerated). `state.json.bak` refreshed after
+  each commit. Corrupt primary → backup → fresh state with salvaged identity; damaged files kept.
+  Unreadable (I/O, permission) is still a hard error. `schema` field; unknown top-level fields kept.
+- **Install path:** success recorded before it is reported (retried; failure reported honestly);
+  stale artifact removed after the commit; rollback in `installPackage` and after a reboot update
+  use `context.WithoutCancel` + their own timeout. Reboot-update completion is one commit
+  (installed record + clear pending + outbox), retried at the next start if it fails.
+- **Found on the way:** `flushOutbox` replaced the outbox with the undelivered snapshot, dropping
+  any report queued while it was sending; it now removes only what was delivered.
+- **Decision:** a missing `state.json` is not restored from the backup — deleting it is the
+  documented way to re-enroll a device.
+- **Tests:** `internal/agent/state_test.go` (write failure leaves memory and disk unchanged,
+  corrupt variants, both-corrupt salvage, unreadable is an error, unknown fields kept, outbox
+  removal, install success needs a durable record, rollback under a cancelled context — verified
+  to fail on the old code), doctor test for damaged state.
 
 ### 2026-12-10 — P0-1 evidence-based rollout progression (done)
 
