@@ -42,7 +42,7 @@ real agent on GitHub-hosted Ubuntu, macOS and Windows VMs (passed on `1f84391`).
 | ID | Item | Acceptance criteria | Status |
 |---|---|---|---|
 | P1-1 | Agent failpoints | Deterministic injection points around download, verify, stage, activate, persist, restart, rollback; tests assert recovery invariants. | todo |
-| P1-2 | Server restart during deployment | Test that a restart mid-stage neither advances nor loses progress. | todo |
+| P1-2 | Server restart during deployment | Test that a restart mid-stage neither advances nor loses progress. **Done as:** `internal/server/restart_test.go` (file-backed server closed and reopened mid-canary: same stage and soak start, same device progress, same canary devices, in-progress offer kept, advances on the new server once the evidence is in; race ×10). | done |
 
 ## P2 — Security hardening
 
