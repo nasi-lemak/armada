@@ -275,6 +275,7 @@ func (s *Server) handleSSOExchange(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "this sign-in has expired; sign in again")
 		return
 	}
+	deliverSession(w, r, &t.resp)
 	writeJSON(w, http.StatusOK, t.resp)
 }
 

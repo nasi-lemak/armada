@@ -4,6 +4,28 @@
 // ---------- my account ----------
 
 // Two-factor sign-in: set up with an authenticator app, recovery codes, turn off.
+// Your signed-in dashboard sessions, to sign out a lost or shared device.
+function sessionsCard() {
+  const card = h('div', { class: 'card' });
+  const how = { password: 'password', passkey: 'passkey', sso: 'single sign-on' };
+  async function refresh() {
+    const list = await api('GET', '/api/v1/me/sessions');
+    const end = async (id, msg) => { if (await guard(() => api('DELETE', '/api/v1/me/sessions/' + id), msg)) guard(refresh); };
+    replace(card, h('h2', {}, 'Signed-in sessions'),
+      h('p', { class: 'muted' }, 'Where you are signed in to this dashboard. Sessions end after a period without use.'),
+      table(['Signed in', 'With', 'Ends if unused', ''], list.map(x => h('tr', {},
+        h('td', { class: 'nowrap' }, ago(x.created_at), x.current ? h('span', { class: 'badge ok' }, ' this browser') : null),
+        h('td', {}, how[x.method] || x.method),
+        h('td', { class: 'nowrap' }, new Date(x.expires_at).toLocaleString()),
+        h('td', {}, x.current ? null : h('button', { class: 'btn small', onclick: () => end(x.id, 'Signed out') }, 'Sign out')))),
+      'No sessions.'),
+      list.length > 1 ? h('div', { class: 'btn-row mt' }, h('button', { class: 'btn', onclick: () =>
+        confirm('Sign out every other session?') && end('others', 'Other sessions signed out') }, 'Sign out everywhere else')) : null);
+  }
+  guard(refresh);
+  return card;
+}
+
 function twoFactorCard() {
   const card = h('div', { class: 'card' });
   const codeInput = label => h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '11', placeholder: '123456', 'aria-label': label });
@@ -106,11 +128,12 @@ async function viewAccount(root) {
           e.preventDefault();
           if (await guard(() => api('POST', '/api/v1/me/password', { current: cur.value, new: nw.value })) === undefined) return;
           // Changing the password signs out every session, including this one.
-          token = ''; me = null; store.del('armada.token');
+          token = ''; csrf = ''; me = null; tabStore.del('armada.token');
           showLogin('Password changed. Sign in again with the new password.');
         } },
         h('label', {}, 'Current password', cur), h('label', {}, 'New password (10+ characters)', nw),
         h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Change password')))),
+      me.user ? sessionsCard() : null,
       h('div', { class: 'card' }, h('h2', {}, 'Personal API tokens'),
         h('p', { class: 'muted' }, 'For scripts and armadactl (--token). A token acts as you, with your role and scope. See the ', h('a', { href: '#/api' }, 'API reference'), '.'),
         h('form', { class: 'inline', onsubmit: async e => {

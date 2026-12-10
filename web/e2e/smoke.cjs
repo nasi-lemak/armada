@@ -259,6 +259,19 @@ async function visit(page, who, hash, expectHeading) {
   await client.fill('#login-password', 'smoke-test-password');
   await client.click('#login-form button[type=submit]');
   await client.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
+  // The session is an HttpOnly cookie: no session token where page script
+  // can read it, and a change without the CSRF token is refused.
+  const stored = await client.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  if (stored.includes('st_')) fail('a session token is in browser storage');
+  const sess = (await client.context().cookies()).find(c => c.name === 'armada_session');
+  if (!sess || !sess.httpOnly || sess.sameSite !== 'Strict') fail(`session cookie: ${JSON.stringify(sess)}`);
+  if (await client.evaluate(() => document.cookie.includes('armada_session'))) fail('page script can read the session cookie');
+  const forged = await client.evaluate(() => fetch('/api/v1/me/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"forged"}' }).then(r => r.status));
+  if (forged !== 403) fail(`a change without the CSRF token got ${forged}`);
+  await client.reload();
+  await client.waitForSelector('#app:not(.hidden)', { timeout: 10000 }).catch(e => fail('reloading the page signed the client out' + why(e)));
+  await visit(client, 'client', '#/account', 'account');
+  await client.waitForSelector('#view td:has-text("this browser")', { timeout: 5000 }).catch(e => fail('the account page does not list this session' + why(e)));
   const nav = await client.$$eval('#nav a', as => as.filter(a => getComputedStyle(a).display !== 'none').map(a => a.textContent.trim()));
   for (const hidden of ['Deployments', 'Releases', 'Config', 'Users']) if (nav.includes(hidden)) fail(`client sees ${hidden} in the navigation`);
   await visit(client, 'client', '#/devices', 'Devices');

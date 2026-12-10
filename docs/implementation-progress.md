@@ -9,6 +9,23 @@ Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
 
 ## Log
 
+### 2026-12-10 — P2-3 cookie sessions and CSRF (done)
+
+- **Before:** the dashboard kept its session token in `localStorage`; an XSS could copy it and use
+  it elsewhere until it expired. No way to list or end your own sessions.
+- **Design:** sign-ins (password, 2FA, passkey, SSO exchange) that send
+  `X-Armada-Session: cookie` get the session in an `HttpOnly`, `SameSite=Strict`, `Path=/` cookie
+  (`Secure` when the request came over HTTPS) and a CSRF token in the body instead of the token.
+  The CSRF token is `sha256("armada-csrf\0" + session hash)`: stable for the session and across
+  restarts, no new storage. `authenticate` falls back to the cookie when there is no bearer header
+  (only `st_` session tokens); `guard` requires the CSRF header for cookie-authenticated
+  non-GET/HEAD/OPTIONS requests. The dashboard keeps no session token; a typed-in token is kept in
+  `sessionStorage` for the tab. Sessions are browser-session cookies (no expiry): the server's idle
+  timeout still applies. `armadactl` and other bearer clients are unchanged.
+- **Also:** `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id|others}`, account card.
+- **Limits:** script running in the page can still make requests as the user (it can read the
+  CSRF token from memory); the change stops token theft, not XSS itself (the CSP is the defence).
+
 ### 2026-12-10 — P1-1 agent failpoints (done)
 
 - `internal/agent/failpoint.go`: `fault(point)` calls a test hook stored in an

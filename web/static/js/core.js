@@ -12,7 +12,19 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
-let token = store.get('armada.token') || '';
+// The dashboard session is an HttpOnly cookie that script here can't read;
+// requests that change something send its CSRF token (from sign-in or
+// /api/v1/me). A token typed into "Sign in with a token" is sent as a bearer
+// token and kept for this tab only.
+const tabStore = {
+  get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } },
+  del(k) { try { sessionStorage.removeItem(k); } catch { /* ignore */ } },
+};
+store.del('armada.token'); // where older versions kept the session token
+let token = tabStore.get('armada.token') || '';
+let csrf = '';
+const signedInNow = () => !!(token || csrf);
 // Who is signed in (GET /api/v1/me). Role and scope only hide UI; the server
 // enforces both on every request.
 let me = null;
@@ -22,7 +34,9 @@ let view = {};
 let groupings = null;
 const viewText = () => sortedEntries(view).map(([k, v]) => k + '=' + v).join(';');
 function authHeaders(extra) {
-  const hd = { Authorization: 'Bearer ' + token, ...(extra || {}) };
+  const hd = { ...(extra || {}) };
+  if (token) hd.Authorization = 'Bearer ' + token;
+  else if (csrf) hd['X-CSRF-Token'] = csrf;
   if (Object.keys(view).length) hd['X-Armada-View'] = viewText();
   return hd;
 }
@@ -46,7 +60,7 @@ async function api(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
-  if (res.status === 401) { me = null; showLogin('Your session expired or the token is invalid.'); throw new APIError(401, 'unauthorized'); }
+  if (res.status === 401) { me = null; csrf = ''; showLogin('Your session expired or the token is invalid.'); throw new APIError(401, 'unauthorized'); }
   if (!res.ok) {
     let msg = res.statusText, body = null;
     try { body = await res.json(); msg = body.error || msg; } catch { /* not JSON */ }

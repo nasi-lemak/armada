@@ -55,8 +55,14 @@ How it works:
   - `-disable-admin-token` turns it off once an enabled admin user exists (the server refuses to start
     otherwise, so you can't lock yourself out);
   - `-rotate-admin-token` replaces the generated token.
-- Dashboard sessions are kept in the browser's localStorage. The strict Content-Security-Policy
-  below is the protection against scripts reading them.
+- Dashboard sessions are an `HttpOnly`, `SameSite=Strict` cookie (`armada_session`, `Secure` over
+  HTTPS or behind a proxy that sends `X-Forwarded-Proto: https`), so script in the page can't read
+  them. Requests that change something and are signed in by the cookie must also send the
+  session's CSRF token (`X-CSRF-Token`), which the dashboard gets when it signs in and from
+  `GET /api/v1/me`. Bearer tokens (`armadactl`, scripts, the admin token) are not sent by the browser
+  on its own and need no CSRF token. A token pasted into "Sign in with a token" is kept for that
+  browser tab only (`sessionStorage`). Each sign-in is a new session; **My account → Signed-in
+  sessions** lists them and signs any (or all others) out.
 - The dashboard sends a strict Content-Security-Policy and renders all device-supplied
   text as text.
 

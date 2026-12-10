@@ -552,6 +552,8 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "POST /api/v1/auth/logout", s.handleLogout)
 	viewer(scopedOK, "GET /api/v1/me", s.handleMe)
 	viewer(scopedOK, "POST /api/v1/me/password", s.handleChangePassword)
+	viewer(scopedOK, "GET /api/v1/me/sessions", s.handleListMySessions)
+	viewer(scopedOK, "DELETE /api/v1/me/sessions/{id}", s.handleEndMySession)
 	viewer(scopedOK, "GET /api/v1/me/tokens", s.handleListMyTokens)
 	viewer(scopedOK, "POST /api/v1/me/tokens", s.handleCreateMyToken)
 	viewer(scopedOK, "DELETE /api/v1/me/tokens/{id}", s.handleDeleteMyToken)

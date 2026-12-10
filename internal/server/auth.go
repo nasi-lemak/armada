@@ -26,6 +26,9 @@ type principal struct {
 	grants []api.Grant
 	// sessionHash is set when signed in with a dashboard session.
 	sessionHash string
+	// viaCookie: the session came in the session cookie (not a bearer
+	// token), so state-changing requests must carry the CSRF token.
+	viaCookie bool
 	// method is how they signed in: password, passkey, sso, token or admin-token.
 	method string
 	// signedInAt is when the dashboard session started.
@@ -122,7 +125,13 @@ func principalFrom(ctx context.Context) *principal {
 // authenticate resolves the bearer token: the server's admin token, a
 // dashboard session (st_…) or a personal API token (ut_…).
 func (s *Server) authenticate(r *http.Request) (*principal, error) {
-	tok := bearer(r)
+	tok, viaCookie := bearer(r), false
+	if tok == "" {
+		// The dashboard's session cookie carries only dashboard sessions.
+		if c, err := r.Cookie(sessionCookie); err == nil && strings.HasPrefix(c.Value, "st_") {
+			tok, viaCookie = c.Value, true
+		}
+	}
 	if tok == "" {
 		return nil, errors.New("sign in or pass a token")
 	}
@@ -134,7 +143,7 @@ func (s *Server) authenticate(r *http.Request) (*principal, error) {
 	}
 	var u *api.User
 	var err error
-	p := &principal{}
+	p := &principal{viaCookie: viaCookie}
 	switch {
 	case strings.HasPrefix(tok, "st_"):
 		p.sessionHash = hashSecret(tok)
@@ -175,7 +184,14 @@ func (s *Server) guard(minRole string, scopedOK bool, next http.HandlerFunc) htt
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.authenticate(r)
 		if err != nil {
+			if c, cerr := r.Cookie(sessionCookie); cerr == nil && c.Value != "" {
+				clearSessionCookie(w, r) // expired or ended: don't keep sending it
+			}
 			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if p.viaCookie && !safeMethod(r.Method) && !validCSRF(r.Header.Get(csrfHeader), p.sessionHash) {
+			writeError(w, http.StatusForbidden, "missing or invalid CSRF token; reload the page")
 			return
 		}
 		if p.setupRequired && !allowedDuringSetup(r.URL.Path) {
@@ -334,6 +350,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if p := principalFrom(r.Context()); p != nil && p.sessionHash != "" {
 		_ = s.store.DeleteSession(r.Context(), p.sessionHash)
 	}
+	clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -342,6 +359,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	me := api.Me{User: p.user, Name: p.name, Role: p.role, Scopes: p.scopes(), Scoped: p.scoped(),
 		Grants: p.grants, FleetRole: p.fleetRole(), SignInMethod: p.method, TwoFactorSetupRequired: p.setupRequired,
 		Features: api.ServerFeatures{Screenshots: s.cfg.Screenshots}}
+	if p.viaCookie {
+		me.CSRFToken = csrfFor(p.sessionHash)
+	}
 	if sc := p.scopes(); len(sc) > 0 {
 		me.Scope = sc[0]
 	}

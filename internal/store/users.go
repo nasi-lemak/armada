@@ -181,6 +181,45 @@ func (s *Store) DeleteUserSessions(ctx context.Context, userID string) error {
 	return err
 }
 
+// UserSession is one of a user's dashboard sessions.
+type UserSession struct {
+	ID        string
+	TokenHash string
+	Method    string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+// ListUserSessions returns a user's unexpired sessions, newest first.
+func (s *Store) ListUserSessions(ctx context.Context, userID string, now time.Time) ([]UserSession, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, token_hash, method, created_at, expires_at FROM sessions
+		WHERE user_id=? AND expires_at >= ? ORDER BY created_at DESC, id`, userID, ts(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserSession
+	for rows.Next() {
+		var u UserSession
+		var c, e int64
+		if err := rows.Scan(&u.ID, &u.TokenHash, &u.Method, &c, &e); err != nil {
+			return nil, err
+		}
+		u.CreatedAt, u.ExpiresAt = fromTS(c), fromTS(e)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// DeleteUserSession ends one of a user's sessions by its ID.
+func (s *Store) DeleteUserSession(ctx context.Context, userID, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=? AND id=?`, userID, id)
+	if err != nil {
+		return err
+	}
+	return expectOne(res)
+}
+
 // DeleteSession ends a session.
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, tokenHash)

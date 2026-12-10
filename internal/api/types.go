@@ -1593,6 +1593,11 @@ type LoginResponse struct {
 	Challenge         string `json:"challenge,omitempty"`
 	// TwoFactorMethods lists what the user can use: "code" and/or "passkey".
 	TwoFactorMethods []string `json:"two_factor_methods,omitempty"`
+	// CSRFToken is set instead of Token when the sign-in asked for a
+	// cookie session (header X-Armada-Session: cookie): the session is in
+	// an HttpOnly cookie, and state-changing requests send this in
+	// X-CSRF-Token.
+	CSRFToken string `json:"csrf_token,omitempty"`
 }
 
 // TwoFactorLoginRequest completes a sign-in with an authenticator or recovery code.
@@ -1623,8 +1628,21 @@ type RecoveryCodes struct {
 }
 
 // Me describes the signed-in principal.
+// Session is one of your dashboard sessions.
+type Session struct {
+	ID        string    `json:"id"`
+	Method    string    `json:"method"` // password, passkey, sso
+	CreatedAt time.Time `json:"created_at"`
+	// ExpiresAt moves forward while the session is used.
+	ExpiresAt time.Time `json:"expires_at"`
+	Current   bool      `json:"current"` // the session making this request
+}
+
 type Me struct {
 	User *User `json:"user,omitempty"` // nil for the server's admin token
+	// CSRFToken is the session's CSRF token when signed in with the
+	// dashboard's session cookie (send it in X-CSRF-Token).
+	CSRFToken string `json:"csrf_token,omitempty"`
 	// Name is who actions are attributed to.
 	Name   string   `json:"name"`
 	Role   string   `json:"role"`

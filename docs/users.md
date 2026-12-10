@@ -62,7 +62,10 @@ stops working when it is revoked or the user is disabled or deleted. Pass it to 
 or `ARMADA_TOKEN`.
 
 **Sessions and safety.**
-- Dashboard sessions last 12 hours without activity (`-session-ttl`).
+- Dashboard sessions last 12 hours without activity (`-session-ttl`). They are kept in an
+  `HttpOnly` cookie that page script can't read; see [security](security.md). **My account →
+  Signed-in sessions** lists yours and signs a lost or shared browser out
+  (`GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id}` or `/others`).
 - Changing or resetting a password signs that user out everywhere.
 - Disabling a user takes effect on their next request.
 - Five failed sign-ins for an email lock that email for 15 minutes; twenty from one address lock the

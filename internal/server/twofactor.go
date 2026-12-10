@@ -205,7 +205,9 @@ func (s *Server) completeLogin(w http.ResponseWriter, r *http.Request, u *api.Us
 		msg += " (password + " + factor + ")"
 	}
 	s.logEvent(context.WithValue(ctx, principalKey{}, &principal{user: u, name: u.Email, role: u.Role}), "user.login", "", "", msg)
-	writeJSON(w, http.StatusOK, api.LoginResponse{Token: tok, ExpiresAt: exp, User: *u})
+	lr := api.LoginResponse{Token: tok, ExpiresAt: exp, User: *u}
+	deliverSession(w, r, &lr)
+	writeJSON(w, http.StatusOK, lr)
 }
 
 // startSession creates a dashboard session and records the sign-in time.

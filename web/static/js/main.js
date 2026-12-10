@@ -35,7 +35,7 @@ const routes = [
 const allowed = need => !need || (need === 'fleet' ? fleetWide() : atLeast(need));
 
 async function route() {
-  if (!token) return showLogin();
+  if (!signedInNow()) return showLogin();
   if (!me && await guard(loadMe) === undefined) return;
   if (!groupings) await loadGroupings();
   clearInterval(refreshTimer);
@@ -71,5 +71,11 @@ if (location.hash.startsWith('#/sso')) {
   $('#app').classList.remove('hidden');
   route();
 } else {
-  showLogin();
+  // Still signed in with the session cookie?
+  fetch('/api/v1/me').then(r => r.ok ? r.json() : null).catch(() => null).then(m => {
+    if (!m || !m.csrf_token) return showLogin();
+    csrf = m.csrf_token;
+    $('#app').classList.remove('hidden');
+    route();
+  });
 }

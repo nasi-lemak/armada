@@ -5,6 +5,7 @@
 
 async function loadMe() {
   me = await api('GET', '/api/v1/me');
+  if (me.csrf_token) csrf = me.csrf_token;
   document.body.dataset.role = me.role;
   document.body.dataset.scoped = String(!!me.scoped);
   document.body.dataset.fleetRole = me.fleet_role || '';
@@ -116,14 +117,18 @@ function showLogin(msg) {
   (challenge ? $('#login-code') : tokenMode ? $('#login-token') : $('#login-email')).focus();
 }
 
-// Finish signing in with a session or API token.
-async function signedIn(candidate) {
-  const res = await fetch('/api/v1/me', { headers: { Authorization: 'Bearer ' + candidate } }).catch(() => null);
+// Finish signing in: lr is a sign-in response (a cookie session's CSRF
+// token) or {token} typed in by hand.
+async function signedIn(lr) {
+  const t = lr.token || '';
+  const res = await fetch('/api/v1/me', { headers: t ? { Authorization: 'Bearer ' + t } : {} }).catch(() => null);
   if (!res || !res.ok) return showLogin(res ? 'That token was not accepted.' : 'Could not reach the server.');
-  token = candidate;
+  const m = await res.json().catch(() => ({}));
+  token = t;
+  csrf = t ? '' : (m.csrf_token || lr.csrf_token || '');
   challenge = '';
   challengeMethods = [];
-  store.set('armada.token', token);
+  if (token) tabStore.set('armada.token', token); else tabStore.del('armada.token');
   $('#login-token').value = $('#login-password').value = $('#login-code').value = '';
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -134,7 +139,7 @@ async function signedIn(candidate) {
 
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
-  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Armada-Session': 'cookie' }, body: JSON.stringify(body) }).catch(() => null);
   if (challenge) {
     const code = $('#login-code').value.trim();
     if (!code) return showLogin('Enter the code from your authenticator app.');
@@ -146,12 +151,12 @@ $('#login-form').addEventListener('submit', async e => {
       $('#login-code').value = '';
       return showLogin('That code is not valid. Codes change every 30 seconds.');
     }
-    return signedIn((await res.json()).token);
+    return signedIn(await res.json());
   }
   if (tokenMode) {
     const t = $('#login-token').value.trim();
     if (!t) return showLogin('Enter a token.');
-    return signedIn(t);
+    return signedIn({ token: t });
   }
   const email = $('#login-email').value.trim(), password = $('#login-password').value;
   if (!email || !password) return showLogin('Enter your email and password.');
@@ -167,7 +172,7 @@ $('#login-form').addEventListener('submit', async e => {
     $('#login-password').value = '';
     return showLogin();
   }
-  signedIn(lr.token);
+  signedIn(lr);
 });
 
 // ---------- passkeys (WebAuthn) ----------
@@ -207,7 +212,7 @@ function passkeyError(e) {
   return (e && e.message) || String(e);
 }
 async function postJSON(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Armada-Session': 'cookie' }, body: JSON.stringify(body || {}) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new APIError(res.status, data.error || res.statusText);
   return data;
@@ -217,7 +222,7 @@ $('#login-passkey').addEventListener('click', async () => {
     const cr = await postJSON('/api/v1/auth/passkey/begin');
     const cred = await navigator.credentials.get(requestOptions(cr.options));
     const lr = await postJSON('/api/v1/auth/passkey/finish', { ceremony: cr.ceremony, credential: credentialJSON(cred) });
-    signedIn(lr.token);
+    signedIn(lr);
   } catch (e) { showLogin(e instanceof APIError ? e.message : passkeyError(e)); }
 });
 $('#login-2fa-passkey').addEventListener('click', async () => {
@@ -225,7 +230,7 @@ $('#login-2fa-passkey').addEventListener('click', async () => {
     const cr = await postJSON('/api/v1/auth/2fa/passkey/begin', { challenge });
     const cred = await navigator.credentials.get(requestOptions(cr.options));
     const lr = await postJSON('/api/v1/auth/2fa/passkey/finish', { challenge, ceremony: cr.ceremony, credential: credentialJSON(cred) });
-    signedIn(lr.token);
+    signedIn(lr);
   } catch (e) {
     if (e instanceof APIError && e.message.includes('expired')) { challenge = ''; challengeMethods = []; }
     showLogin(e instanceof APIError ? e.message : passkeyError(e));
@@ -290,18 +295,20 @@ async function finishSSO() {
   const q = new URLSearchParams(location.hash.replace(/^#\/sso\??/, ''));
   history.replaceState(null, '', location.pathname + '#/');
   if (q.get('error')) return showLogin(q.get('error'));
-  const res = await fetch('/api/v1/auth/sso/exchange', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket: q.get('ticket') || '' }) }).catch(() => null);
+  const res = await fetch('/api/v1/auth/sso/exchange', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Armada-Session': 'cookie' }, body: JSON.stringify({ ticket: q.get('ticket') || '' }) }).catch(() => null);
   if (!res || !res.ok) return showLogin('Single sign-on did not complete. Try again.');
-  signedIn((await res.json()).token);
+  signedIn(await res.json());
 }
 
 $('#logout').addEventListener('click', () => {
   challenge = '';
-  // Sessions are ended server-side too; tokens just stop being remembered here.
-  if (token.startsWith('st_')) fetch('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
+  // Sessions are ended server-side (which also clears the cookie); other
+  // tokens just stop being remembered here.
+  if (csrf || token.startsWith('st_')) fetch('/api/v1/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
   token = '';
+  csrf = '';
   me = null;
   groupings = null;
-  store.del('armada.token');
+  tabStore.del('armada.token');
   showLogin();
 });

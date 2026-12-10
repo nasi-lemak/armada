@@ -95,7 +95,7 @@ Each record: the decision, why, and what was rejected.
   (2.2k), `internal/store/store.go` (1.8k), `internal/server/admin_handlers.go` (1.4k),
   `internal/server/alerts.go` (1.2k), `internal/agent/agent.go` (1.1k). Splitting is planned by
   domain (backlog P4), not by line count, and only alongside functional work in that area.
-- Dashboard sessions live in `localStorage` (mitigated by a strict CSP; cookie sessions are backlog
-  P2).
+- Dashboard sessions are `HttpOnly` cookies with a per-session CSRF token
+  (`internal/server/sessions.go`); the API also takes bearer tokens.
 - Client isolation is by label selectors (`client_scope`), which are mutable device metadata
   (backlog P2: immutable customer identifier).

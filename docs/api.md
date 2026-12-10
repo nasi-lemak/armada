@@ -3,7 +3,9 @@
 Admin endpoints need `Authorization: Bearer <token>`: the admin token, a dashboard session from
 `POST /api/v1/auth/login`, or a personal API token. Each endpoint requires a minimum role, and
 client accounts get `403` on fleet-wide endpoints and `404` for devices outside their scope. Agent
-endpoints use the per-device key issued at enrollment.
+endpoints use the per-device key issued at enrollment. The dashboard instead signs in with `X-Armada-Session: cookie`
+and is authenticated by an `HttpOnly` session cookie; requests it makes that change something carry
+`X-CSRF-Token` (see [security](security.md)). Bearer requests need no CSRF token.
 
 **API reference:** the server generates an OpenAPI 3.1 document from its own route table, so it
 always matches the running version.
@@ -134,6 +136,7 @@ armadactl webhooks list
 | `POST /api/v1/auth/2fa/passkey/{begin,finish}` | Passkey as the second step after a password |
 | `GET /api/v1/me/passkeys`, `POST …/register/{begin,finish}`, `DELETE …/{id}` | Manage your passkeys |
 | `GET /api/v1/me`, `POST /api/v1/me/password` | Who is signed in (role, scope); change password |
+| `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id}` | Your dashboard sessions; `{id}` = `others` signs out all but the current one |
 | `GET/POST /api/v1/me/tokens`, `DELETE /api/v1/me/tokens/{id}` | Personal API tokens |
 | `GET/POST /api/v1/users`, `PATCH/DELETE /api/v1/users/{id}` | Users (admin); `grants` sets per-client roles |
 | `GET/POST /api/v1/scim/tokens`, `DELETE …/{id}` | SCIM tokens (admin) |
