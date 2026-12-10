@@ -429,7 +429,7 @@ func (s *Server) Close() error {
 		s.push.close()
 		s.bg.Wait()
 		s.stopOutbox()
-		close(s.hooks.done)
+		s.stopEventHooks()
 		err = s.store.Close()
 	})
 	return err
@@ -611,6 +611,10 @@ func (s *Server) Handler() http.Handler {
 	operator(scopedOK, "PUT /api/v1/event-hooks/{id}", s.handleUpdateHook)
 	operator(scopedOK, "DELETE /api/v1/event-hooks/{id}", s.handleDeleteHook)
 	operator(scopedOK, "POST /api/v1/event-hooks/{id}/test", s.handleTestHook)
+	viewer(scopedOK, "GET /api/v1/event-hooks/{id}/deliveries", s.handleListHookDeliveries)
+	viewer(scopedOK, "GET /api/v1/event-hooks/{id}/deliveries/{delivery}", s.handleGetHookDelivery)
+	operator(scopedOK, "POST /api/v1/event-hooks/{id}/deliveries/retry", s.handleRetryHookDeliveries)
+	operator(scopedOK, "POST /api/v1/event-hooks/{id}/deliveries/{delivery}/retry", s.handleRetryHookDelivery)
 	viewer(scopedOK, "GET /api/v1/scheduled-actions", s.handleListSchedules)
 	operator(scopedOK, "POST /api/v1/scheduled-actions", s.handleCreateSchedule)
 	operator(scopedOK, "PUT /api/v1/scheduled-actions/{id}", s.handleUpdateSchedule)
@@ -845,6 +849,9 @@ func (s *Server) Run(ctx context.Context) {
 			}
 			if err := s.store.PruneNotificationOutbox(ctx, time.Now().Add(-outboxDeliveredRetention), time.Now().Add(-outboxDeadRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune notification outbox failed", "err", err)
+			}
+			if err := s.store.PruneHookOutbox(ctx, time.Now().Add(-hookDeliveredRetention), time.Now().Add(-outboxDeadRetention)); err != nil && ctx.Err() == nil {
+				s.log.Error("prune webhook outbox failed", "err", err)
 			}
 			if err := s.pruneFreezes(ctx, s.now()); err != nil && ctx.Err() == nil {
 				s.log.Error("prune rollout freezes failed", "err", err)

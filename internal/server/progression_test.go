@@ -123,26 +123,36 @@ func TestCanaryNeedsVerifiedSuccess(t *testing.T) {
 	var d api.Deployment
 	call(t, ts, admin, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: rel.ID, Strategy: &api.Strategy{
 		Stages: []int{1, 100}, StageDurationSeconds: 60, AutoAdvance: true, MaxFailureRate: 0.5, MinStageDevices: 2, ObserveSeconds: 600}}, &d)
-	// A 1% stage of four devices still gets two (MinStageDevices).
+	// A 1% stage of four devices still gets two (MinStageDevices): at
+	// least two, and more only when devices share the cutoff's bucket (the
+	// stage widens to whole buckets), never everyone.
 	var canary []string
 	for _, k := range keys {
 		if hb(k, "1.0") != nil {
 			canary = append(canary, k)
 		}
 	}
-	if len(canary) != 2 {
-		t.Fatalf("canary of %d devices, want 2", len(canary))
+	if len(canary) < 2 || len(canary) == len(keys) {
+		t.Fatalf("canary of %d devices, want 2 (more only on a bucket tie, never all %d)", len(canary), len(keys))
+	}
+	// canary[0] and any tied extras install and are observed together;
+	// canary[1] is the one that ends up failing.
+	installed := append([]string{canary[0]}, canary[2:]...)
+	hbAll := func(v string) {
+		for _, k := range installed {
+			hb(k, v)
+		}
 	}
 	status := func() *api.Deployment {
 		var det deploymentDetail
 		call(t, ts, admin, "GET", "/api/v1/deployments/"+d.ID, nil, &det)
 		return det.Deployment
 	}
-	// One installs and is observed for 10 minutes; the soak time is up but
+	// One (with any tied extras) installs and is observed for 10 minutes; the soak time is up but
 	// it isn't verified yet.
-	hb(canary[0], "2.0.0")
+	hbAll("2.0.0")
 	clock = clock.Add(5 * time.Minute)
-	hb(canary[0], "2.0.0")
+	hbAll("2.0.0")
 	s.Tick(context.Background())
 	if got := status(); got.StageIndex != 0 || !strings.HasPrefix(got.StatusReason, "blocked: successes: 0 of 1") {
 		t.Fatalf("advanced before the success was verified: %d %q", got.StageIndex, got.StatusReason)
@@ -150,7 +160,7 @@ func TestCanaryNeedsVerifiedSuccess(t *testing.T) {
 	// Observation over, but the other canary device is still installing:
 	// the default allows no unresolved devices.
 	clock = clock.Add(6 * time.Minute)
-	hb(canary[0], "2.0.0")
+	hbAll("2.0.0")
 	report := func(k, status, msg string) {
 		if c := call(t, ts, k, "POST", "/api/v1/agent/updates", api.UpdateReport{DeploymentID: d.ID, ReleaseID: rel.ID, Status: status, Message: msg}, nil); c/100 != 2 {
 			t.Fatalf("report %s: %d", status, c)
@@ -161,7 +171,8 @@ func TestCanaryNeedsVerifiedSuccess(t *testing.T) {
 	if got := status(); got.StageIndex != 0 || !strings.HasPrefix(got.StatusReason, "blocked: unresolved:") {
 		t.Fatalf("advanced with a device mid-install: %d %q", got.StageIndex, got.StatusReason)
 	}
-	// It fails: that resolves it, and 1 failure in 2 is within the 50% limit.
+	// It fails: that resolves it, and 1 failure in 2 (or more) is within the
+	// 50% limit.
 	report(canary[1], api.UpdateFailed, "postinst exited 1")
 	s.Tick(context.Background())
 	if got := status(); got.StageIndex != 1 || got.StatusReason != "" {

@@ -396,6 +396,12 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForSelector('#view .secret', { timeout: 5000 }).catch(e => fail('webhook secret not shown' + why(e)));
   if (!(await admin.textContent('#view .secret')).startsWith('whsec_')) fail('webhook secret format');
   await admin.waitForSelector('#view td:has-text("Smoke SIEM")', { timeout: 5000 }).catch(e => fail('webhook not listed' + why(e)));
+  // A device event is queued for it (the .invalid host never answers);
+  // its deliveries show the retry state.
+  await api('POST', `/api/v1/devices/${ids.acme}/rotate-key`);
+  await admin.click('#view tr:has-text("Smoke SIEM") button:has-text("Deliveries")');
+  await admin.waitForSelector('#view h2:has-text("Deliveries to Smoke SIEM")', { timeout: 5000 }).catch(e => fail('webhook deliveries not shown' + why(e)));
+  await admin.waitForSelector('#view td:has-text("device.key_rotation_requested")', { timeout: 5000 }).catch(e => fail('queued webhook delivery not listed' + why(e)));
 
   // API reference: generated from the server's routes, filterable.
   await visit(admin, 'admin', '#/api', 'API reference');

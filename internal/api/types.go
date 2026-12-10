@@ -2186,6 +2186,31 @@ type HookDelivery struct {
 	Error     string    `json:"error,omitempty"`
 }
 
+// EventHookDelivery is one event waiting for, or sent to, an event webhook
+// (the webhook outbox). Statuses are those of NotificationDelivery.
+type EventHookDelivery struct {
+	ID            int64             `json:"id"` // also the X-Armada-Delivery header
+	HookID        string            `json:"hook_id"`
+	HookName      string            `json:"hook_name,omitempty"`
+	EventID       int64             `json:"event_id"`
+	EventType     string            `json:"event_type"`
+	Status        string            `json:"status"`
+	Attempts      int               `json:"attempts"`
+	CreatedAt     time.Time         `json:"created_at"`
+	NextAttemptAt *time.Time        `json:"next_attempt_at,omitempty"` // pending only
+	DeliveredAt   *time.Time        `json:"delivered_at,omitempty"`
+	GiveUpAt      time.Time         `json:"give_up_at"`
+	LastError     string            `json:"last_error,omitempty"`
+	History       []DeliveryAttempt `json:"history"`
+	// Payload is the body sent (only when reading one delivery).
+	Payload *EventHookPayload `json:"payload,omitempty"`
+}
+
+// HookRetryResult is the outcome of retrying a webhook's dead letters.
+type HookRetryResult struct {
+	Retried int `json:"retried"`
+}
+
 // EventHookPayload is the JSON body an event webhook receives.
 type EventHookPayload struct {
 	Version      string      `json:"version"` // "1"

@@ -237,6 +237,27 @@ CREATE TABLE IF NOT EXISTS rollout_freezes (
 	created_at INTEGER NOT NULL
 );
 `},
+	{Version: 28, Name: "event webhook outbox", SQL: `
+CREATE TABLE IF NOT EXISTS hook_outbox (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	hook_id TEXT NOT NULL,
+	event_id INTEGER NOT NULL,
+	event_type TEXT NOT NULL,
+	body TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	next_attempt_at INTEGER NOT NULL DEFAULT 0,
+	give_up_at INTEGER NOT NULL DEFAULT 0,
+	delivered_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL,
+	last_error TEXT NOT NULL DEFAULT '',
+	history TEXT NOT NULL DEFAULT '[]'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS hook_outbox_event ON hook_outbox(hook_id, event_id);
+CREATE INDEX IF NOT EXISTS hook_outbox_hook ON hook_outbox(hook_id, status, id);
+CREATE INDEX IF NOT EXISTS hook_outbox_status ON hook_outbox(status, updated_at);
+`},
 	// Append new migrations here.
 }
 

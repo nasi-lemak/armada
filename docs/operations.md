@@ -88,7 +88,8 @@ scrape_configs:
 | `armada_notification_dead_letters`, `armada_notification_attempts_total{result}` | Alert notifications given up on (kept 30 days), and send attempts by result (`delivered`, `retry`, `dead`) |
 | `armada_rollout_fleet_frozen`, `armada_rollout_freezes_active` | Whether every rollout is frozen, and how many freezes are in force |
 | `armada_updates_in_flight` | Devices updating now, as the [concurrency limits](server.md#rollout-freezes-and-concurrency-limits) count them |
-| `armada_webhook_queue_length` | Event webhook deliveries waiting to be sent |
+| `armada_webhook_queue_length`, `armada_webhook_oldest_pending_seconds` | Event webhook deliveries waiting to be sent or retried, and how long the oldest has waited |
+| `armada_webhook_dead_letters`, `armada_webhook_attempts_total{result}` | Event webhook deliveries given up on (kept 30 days), and send attempts by result |
 | `armada_database_size_bytes` | The database with its write-ahead log |
 | `armada_backup_enabled`, `armada_backup_last_success_time_seconds`, `armada_backup_last_failed` | Automatic backups |
 | `armada_tls_cert_expiry_time_seconds` | The `-tls-cert` certificate's expiry |

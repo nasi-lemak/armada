@@ -11,10 +11,10 @@
 | `-update-timeout` | `ARMADA_UPDATE_TIMEOUT` | `1h` (stuck installs become failures) |
 | `-action-ttl` | `ARMADA_ACTION_TTL` | `168h` (remote actions not delivered by then expire; per action: `expires_in_seconds`) |
 | `-action-result-timeout` | `ARMADA_ACTION_RESULT_TIMEOUT` | `6h` (an action received with no result by then is marked `unknown`) |
-| `-notify-workers` | `ARMADA_NOTIFY_WORKERS` | `8` (alert notification channels sending at once; see [alert delivery](alerts.md#delivery)) |
+| `-notify-workers` | `ARMADA_NOTIFY_WORKERS` | `8` (alert notification channels sending at once, and separately event webhooks; see [alert delivery](alerts.md#delivery)) |
 | `-max-concurrent-updates` | `ARMADA_MAX_CONCURRENT_UPDATES` | `0` (no limit): devices updating at once across all rollouts; see [freezes and limits](#rollout-freezes-and-concurrency-limits) |
 | `-max-concurrent-updates-per` | `ARMADA_MAX_CONCURRENT_UPDATES_PER` | none; e.g. `site=2,customer=10`: devices sharing a label value updating at once |
-| `-notify-max-attempts`, `-notify-max-age` | `ARMADA_NOTIFY_MAX_ATTEMPTS`, `ARMADA_NOTIFY_MAX_AGE` | `20`, `24h` (an alert notification is given up on after either) |
+| `-notify-max-attempts`, `-notify-max-age` | `ARMADA_NOTIFY_MAX_ATTEMPTS`, `ARMADA_NOTIFY_MAX_AGE` | `20`, `24h` (an alert notification or [event webhook](api.md#event-webhooks) delivery is given up on after either) |
 | `-default-stages` | `ARMADA_DEFAULT_STAGES` | `5,25,50,100` |
 | `-default-stage-duration` | `ARMADA_DEFAULT_STAGE_DURATION` | `15m` |
 | `-default-max-failure-rate` | | `0.2` |

@@ -23,48 +23,62 @@ import (
 	"github.com/nasi-lemak/armada/internal/store"
 )
 
-// Event webhooks: every activity-log event, as it's recorded, goes to the
-// webhooks whose type filter matches, signed with the webhook's secret.
-// A client's webhook gets only events about that client's devices (what
-// its activity log shows) and may only reach public HTTPS addresses.
-// Delivery is in the background with retries; a webhook that keeps
-// failing is disabled.
+// Event webhooks: every activity-log event goes to the webhooks whose type
+// filter matches, signed with the webhook's secret. A client's webhook gets
+// only events about that client's devices (what its activity log shows)
+// and may only reach public HTTPS addresses.
+//
+// Delivery is durable (the webhook outbox, like the notification outbox):
+// a fan-out reads the activity log after a cursor and, in one transaction,
+// queues a delivery per event per matching webhook and moves the cursor,
+// so each event is queued exactly once even across a crash. Each webhook
+// receives its events in order, one at a time; webhooks don't wait for each
+// other. Failed sends are retried with backoff until NotifyMaxAttempts or
+// NotifyMaxAge, then dead-lettered (kept 30 days, retryable). A webhook
+// whose deliveries are dead-lettered hookMaxFailures times in a row is
+// turned off. Delivery is at least once: X-Armada-Delivery and the event
+// ID in the body let receivers drop repeats.
 
 const (
 	maxEventHooks     = 50
-	hookAttempts      = 4
-	hookMaxFailures   = 20 // deliveries in a row (each after retries)
-	hookQueueSize     = 2000
+	hookMaxFailures   = 20      // dead letters in a row before a webhook is turned off
+	hookFanoutBatch   = 500     // events read per fan-out pass
 	hookEventsSkipped = "hook." // a webhook's own events never go to webhooks (no loops)
+	// Delivered webhook events are kept for the record for less time than
+	// notifications: there are many more of them.
+	hookDeliveredRetention = 3 * 24 * time.Hour
 )
 
 var hookTypeRe = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*(\.\*|\*)?$|^\*$`)
 
-type hookJob struct {
-	hookID  string
-	eventID int64
-	typ     string
-	body    []byte
-}
-
-// eventHookState caches the enabled webhooks, so recording an event
-// doesn't read them from the database each time.
+// eventHookState caches the webhooks, so fanning out an event doesn't read
+// them from the database each time, and runs the webhook outbox.
 type eventHookState struct {
 	mu     sync.Mutex
 	loaded bool
-	hooks  []*api.EventHook
-	queue  chan hookJob
-	done   chan struct{} // closed by Close; the queue stays open so senders never panic
-	// retryDelay is how long to wait before attempt n (tests shorten it).
-	retryDelay func(attempt int) time.Duration
-	statusMu   sync.Mutex // serializes delivery-status writes
+	all    []*api.EventHook
+	q      outboxState
+	// cursor is the last event fanned out (owned by the outbox loop; -1
+	// until read from the database).
+	cursor   int64
+	statusMu sync.Mutex // serializes delivery-status writes
 }
 
 func (s *Server) startEventHooks() {
-	s.hooks.queue = make(chan hookJob, hookQueueSize)
-	s.hooks.done = make(chan struct{})
-	s.hooks.retryDelay = func(n int) time.Duration { return time.Duration(n*n) * 3 * time.Second }
-	go s.hookLoop()
+	s.hooks.cursor = -1
+	s.hooks.q.start(func() {
+		s.fanoutHooks()
+		s.dispatchHooks()
+	})
+}
+
+func (s *Server) stopEventHooks() { s.hooks.q.shutdown() }
+
+// wakeHooks makes the outbox loop look for new events and due deliveries now.
+func (s *Server) wakeHooks() {
+	if s.hooks.q.wake != nil {
+		s.hooks.q.poke()
+	}
 }
 
 func (s *Server) invalidateHooks() {
@@ -73,24 +87,18 @@ func (s *Server) invalidateHooks() {
 	s.hooks.mu.Unlock()
 }
 
-func (s *Server) activeHooks(ctx context.Context) []*api.EventHook {
+// loadHooks returns every webhook (cached).
+func (s *Server) loadHooks(ctx context.Context) ([]*api.EventHook, error) {
 	s.hooks.mu.Lock()
 	defer s.hooks.mu.Unlock()
 	if !s.hooks.loaded {
 		all, err := s.store.ListEventHooks(ctx)
 		if err != nil {
-			s.log.Error("load event webhooks", "err", err)
-			return nil
+			return nil, err
 		}
-		s.hooks.hooks = s.hooks.hooks[:0]
-		for _, h := range all {
-			if h.Enabled {
-				s.hooks.hooks = append(s.hooks.hooks, h)
-			}
-		}
-		s.hooks.loaded = true
+		s.hooks.all, s.hooks.loaded = all, true
 	}
-	return s.hooks.hooks
+	return s.hooks.all, nil
 }
 
 func hookWants(h *api.EventHook, typ string) bool {
@@ -108,38 +116,82 @@ func hookWants(h *api.EventHook, typ string) bool {
 	return false
 }
 
-// fanoutEvent queues an event for the webhooks that want it.
-func (s *Server) fanoutEvent(ctx context.Context, e *api.Event) {
-	if s.hooks.queue == nil || strings.HasPrefix(e.Type, hookEventsSkipped) {
-		return
-	}
-	hooks := s.activeHooks(ctx)
-	if len(hooks) == 0 {
-		return
-	}
-	var dev *api.Device
-	if e.DeviceID != "" {
-		if d, err := s.store.GetDevice(ctx, e.DeviceID); err == nil {
-			dev = d
+// fanoutHooks queues the events recorded since the last pass for the
+// webhooks that want them.
+func (s *Server) fanoutHooks() {
+	ctx := s.hooks.q.ctx
+	fail := func(what string, err error) {
+		if ctx.Err() == nil {
+			s.log.Error("event webhooks: "+what, "err", err)
 		}
 	}
-	for _, h := range hooks {
-		if !hookWants(h, e.Type) {
-			continue
-		}
-		if !scopeEmpty(h.ClientScope) && (dev == nil || !rollout.Matches(h.ClientScope, dev)) {
-			continue // clients get events about their own devices only
-		}
-		body, err := json.Marshal(hookPayload(h, e, dev))
+	if s.hooks.cursor < 0 {
+		c, err := s.store.HookFanoutCursor(ctx)
 		if err != nil {
-			continue
+			fail("could not read the fan-out position", err)
+			return
 		}
-		select {
-		case s.hooks.queue <- hookJob{hookID: h.ID, eventID: e.ID, typ: e.Type, body: body}:
-		default:
-			s.log.Error("event webhook queue full; dropping", "hook", h.Name, "event", e.ID)
+		s.hooks.cursor = c
+	}
+	for ctx.Err() == nil {
+		events, err := s.store.EventsAfter(ctx, s.hooks.cursor, hookFanoutBatch)
+		if err != nil {
+			fail("could not read new events", err)
+			return
+		}
+		if len(events) == 0 {
+			return
+		}
+		all, err := s.loadHooks(ctx)
+		if err != nil {
+			fail("could not load webhooks", err)
+			return
+		}
+		jobs := s.hookJobs(ctx, all, events)
+		now := time.Now()
+		through := events[len(events)-1].ID
+		if err := s.store.QueueHookDeliveries(ctx, jobs, through, now, now.Add(s.cfg.NotifyMaxAge)); err != nil {
+			fail("could not queue deliveries", err)
+			return
+		}
+		s.hooks.cursor = through
+		if len(events) < hookFanoutBatch {
+			return
 		}
 	}
+}
+
+// hookJobs works out which enabled webhooks get which events, with the
+// body each is sent.
+func (s *Server) hookJobs(ctx context.Context, all []*api.EventHook, events []*api.Event) []store.HookJob {
+	var jobs []store.HookJob
+	devices := map[string]*api.Device{}
+	for _, e := range events {
+		if strings.HasPrefix(e.Type, hookEventsSkipped) {
+			continue
+		}
+		for _, h := range all {
+			if !h.Enabled || !hookWants(h, e.Type) {
+				continue
+			}
+			dev, seen := devices[e.DeviceID]
+			if !seen && e.DeviceID != "" {
+				if d, err := s.store.GetDevice(ctx, e.DeviceID); err == nil {
+					dev = d
+				}
+				devices[e.DeviceID] = dev
+			}
+			if !scopeEmpty(h.ClientScope) && (dev == nil || !rollout.Matches(h.ClientScope, dev)) {
+				continue // clients get events about their own devices only
+			}
+			body, err := json.Marshal(hookPayload(h, e, dev))
+			if err != nil {
+				continue
+			}
+			jobs = append(jobs, store.HookJob{HookID: h.ID, EventID: e.ID, EventType: e.Type, Body: body})
+		}
+	}
+	return jobs
 }
 
 func hookPayload(h *api.EventHook, e *api.Event, dev *api.Device) api.EventHookPayload {
@@ -154,51 +206,95 @@ func hookPayload(h *api.EventHook, e *api.Event, dev *api.Device) api.EventHookP
 	return p
 }
 
-func (s *Server) hookLoop() {
-	for {
-		var j hookJob
-		select {
-		case <-s.hooks.done:
-			return
-		case j = <-s.hooks.queue:
+// dispatchHooks starts a send for each enabled webhook that is idle and has
+// a delivery due. A turned-off webhook's deliveries wait.
+func (s *Server) dispatchHooks() {
+	q := &s.hooks.q
+	free, skip := q.idle(s.cfg.NotifyWorkers)
+	if free <= 0 {
+		return
+	}
+	all, err := s.loadHooks(q.ctx)
+	if err != nil {
+		return
+	}
+	for _, h := range all {
+		if !h.Enabled {
+			skip[h.ID] = true
 		}
-		h, err := s.store.GetEventHook(context.Background(), j.hookID)
-		if err != nil || !h.Enabled {
-			continue // deleted or disabled since
+	}
+	due, err := s.store.DueHookDeliveries(q.ctx, time.Now(), skip, free)
+	if err != nil {
+		if q.ctx.Err() == nil {
+			s.log.Error("could not read the webhook outbox", "err", err)
 		}
-		d := api.HookDelivery{EventID: j.eventID, EventType: j.typ}
-		for d.Attempts = 1; d.Attempts <= hookAttempts; d.Attempts++ {
-			if d.Attempts > 1 {
-				select {
-				case <-s.hooks.done:
-					return
-				case <-time.After(s.hooks.retryDelay(d.Attempts - 1)):
-				}
-				// Deleted, turned off or pointed elsewhere meanwhile: stop.
-				cur, gerr := s.store.GetEventHook(context.Background(), j.hookID)
-				if gerr != nil || !cur.Enabled || cur.URL != h.URL || cur.Secret != h.Secret {
-					break
-				}
-			}
-			if err = s.deliverHook(h, j.typ, j.body); err == nil {
-				break
-			}
-		}
-		if d.Attempts > hookAttempts {
-			d.Attempts = hookAttempts
-		}
-		d.At, d.OK = s.now(), err == nil
-		if err != nil {
-			d.Error = err.Error()
-		}
-		s.recordDelivery(h.ID, d)
+		return
+	}
+	for _, d := range due {
+		q.launch(d.HookID, func() time.Time { return s.attemptHook(d) })
 	}
 }
 
-// deliverHook makes one signed POST.
-func (s *Server) deliverHook(h *api.EventHook, typ string, body []byte) (err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *Server) attemptHook(d store.DueHookDelivery) (retryAt time.Time) {
+	q := &s.hooks.q
+	start := time.Now()
+	var sendErr error
+	final := false
+	h, err := s.store.GetEventHook(q.ctx, d.HookID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		sendErr, final = errors.New("the webhook was deleted"), true
+	case err != nil:
+		return retryAt // try again on the next pass
+	case !h.Enabled:
+		return retryAt // turned off meanwhile: waits
+	default:
+		ctx, cancel := context.WithTimeout(q.ctx, notifySendTimeout)
+		sendErr = s.deliverHook(ctx, h, d.EventType, d.Body, d.ID)
+		cancel()
+	}
+	if q.ctx.Err() != nil {
+		return retryAt // shutting down: not an attempt; sent again after the restart
+	}
+	now := time.Now()
+	a := api.DeliveryAttempt{At: now, DurationMS: now.Sub(start).Milliseconds()}
+	status, next := api.DeliveryDelivered, time.Time{}
+	if sendErr != nil {
+		a.Error = truncate(sendErr.Error(), 500)
+		status, next = s.retryPlan(now, d.Attempts+1, d.GiveUpAt, final)
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if err := s.store.RecordHookAttempt(rctx, d.ID, a, status, next); err != nil {
+		if !errors.Is(err, store.ErrNotFound) { // deleted with its webhook
+			s.log.Error("webhook outbox: could not record a delivery attempt", "id", d.ID, "err", err)
+		}
+		return retryAt
+	}
+	switch status {
+	case api.DeliveryDelivered:
+		q.delivered.Add(1)
+	case api.DeliveryPending:
+		q.retried.Add(1)
+		s.log.Warn("event webhook delivery failed; will retry", "hook", h.Name, "event", d.EventID,
+			"attempt", d.Attempts+1, "retry_at", next.Format(time.RFC3339), "err", sendErr)
+		return next
+	case api.DeliveryDead:
+		q.dead.Add(1)
+	}
+	if h != nil {
+		out := api.HookDelivery{At: now, EventID: d.EventID, EventType: d.EventType, OK: sendErr == nil, Attempts: d.Attempts + 1}
+		if sendErr != nil {
+			out.Error = a.Error
+		}
+		s.recordDelivery(h.ID, d.ID, out)
+	}
+	return next
+}
+
+// deliverHook makes one signed POST. delivery is the outbox entry's ID
+// (0 for a test).
+func (s *Server) deliverHook(ctx context.Context, h *api.EventHook, typ string, body []byte, delivery int64) (err error) {
 	if !scopeEmpty(h.ClientScope) {
 		ctx = withClientChannel(ctx)
 		defer func() { err = clientSafe(err) }()
@@ -211,6 +307,9 @@ func (s *Server) deliverHook(h *api.EventHook, typ string, body []byte) (err err
 	req.Header.Set("User-Agent", "armada-server")
 	req.Header.Set("X-Armada-Event", typ)
 	req.Header.Set("X-Armada-Hook", h.ID)
+	if delivery != 0 {
+		req.Header.Set("X-Armada-Delivery", strconv.FormatInt(delivery, 10))
+	}
 	if h.Secret != "" {
 		secret, err := s.secrets.open(h.Secret)
 		if err != nil {
@@ -226,9 +325,9 @@ func (s *Server) deliverHook(h *api.EventHook, typ string, body []byte) (err err
 	return s.doNotifyRequest(req)
 }
 
-// recordDelivery saves a delivery's outcome; too many failures in a row
-// disable the webhook.
-func (s *Server) recordDelivery(id string, d api.HookDelivery) {
+// recordDelivery saves the outcome of a delivery (delivered, or given up
+// on); too many given up on in a row turn the webhook off.
+func (s *Server) recordDelivery(id string, delivery int64, d api.HookDelivery) {
 	s.hooks.statusMu.Lock()
 	defer s.hooks.statusMu.Unlock()
 	ctx := context.Background()
@@ -241,18 +340,18 @@ func (s *Server) recordDelivery(id string, d api.HookDelivery) {
 		h.Failures = 0
 	} else {
 		h.Failures++
+		s.logEvent(ctx, "hook.delivery_failed", "", "", fmt.Sprintf("event webhook %q gave up delivering %s #%d after %d attempt(s): %s (delivery %d; retry it from the webhook's deliveries)",
+			h.Name, d.EventType, d.EventID, d.Attempts, d.Error, delivery))
 		if h.Failures >= hookMaxFailures && h.Enabled {
 			h.Enabled = false
-			h.DisabledReason = fmt.Sprintf("disabled after %d failed deliveries in a row; last error: %s", h.Failures, d.Error)
+			h.DisabledReason = fmt.Sprintf("turned off after %d deliveries in a row were given up on; last error: %s", h.Failures, d.Error)
 			s.logEvent(ctx, "hook.disabled", "", "", fmt.Sprintf("event webhook %q %s", h.Name, h.DisabledReason))
-			s.invalidateHooks()
-		} else {
-			s.logEvent(ctx, "hook.delivery_failed", "", "", fmt.Sprintf("event webhook %q could not deliver %s #%d: %s", h.Name, d.EventType, d.EventID, d.Error))
 		}
 	}
 	if err := s.store.PutEventHook(ctx, h); err != nil {
 		s.log.Error("save webhook delivery", "hook", id, "err", err)
 	}
+	s.invalidateHooks()
 }
 
 // ---- API ----
@@ -415,6 +514,16 @@ func (s *Server) handleUpdateHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateHooks()
+	if h.Enabled && !old.Enabled {
+		// Deliveries that waited past their deadline while it was off are
+		// given up on (they can still be retried), not sent all at once.
+		if n, err := s.store.ExpireHookDeliveries(ctx, h.ID, time.Now(), "expired while the webhook was off"); err != nil {
+			s.log.Error("expire webhook deliveries", "hook", h.ID, "err", err)
+		} else if n > 0 {
+			s.logEvent(ctx, "hook.deliveries_expired", "", "", fmt.Sprintf("event webhook %q: %s expired while it was off", h.Name, countOf(n, "delivery", "deliveries")))
+		}
+		s.wakeHooks()
+	}
 	s.logEvent(ctx, "hook.updated", "", "", fmt.Sprintf("event webhook %q updated", h.Name))
 	out := redactHook(&h)
 	out.Secret = plain
@@ -430,6 +539,9 @@ func (s *Server) handleDeleteHook(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	if err := s.store.DeleteHookDeliveries(r.Context(), h.ID); err != nil {
+		s.log.Error("delete webhook deliveries", "hook", h.ID, "err", err)
+	}
 	s.invalidateHooks()
 	s.logEvent(r.Context(), "hook.deleted", "", "", fmt.Sprintf("event webhook %q deleted", h.Name))
 	w.WriteHeader(http.StatusNoContent)
@@ -443,10 +555,138 @@ func (s *Server) handleTestHook(w http.ResponseWriter, r *http.Request) {
 	}
 	e := &api.Event{Time: s.now(), Type: "hook.test", Message: "test delivery for event webhook " + h.Name, Actor: principalFrom(r.Context()).name}
 	body, _ := json.Marshal(hookPayload(h, e, nil))
-	err := s.deliverHook(h, e.Type, body)
+	ctx, cancel := context.WithTimeout(r.Context(), notifySendTimeout)
+	defer cancel()
+	err := s.deliverHook(ctx, h, e.Type, body, 0)
 	res := map[string]any{"ok": err == nil}
 	if err != nil {
 		res["error"] = err.Error()
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// ---- deliveries (the webhook outbox) ----
+
+func (s *Server) handleListHookDeliveries(w http.ResponseWriter, r *http.Request) {
+	h, ok := s.loadHook(w, r, false)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	status := q.Get("status")
+	switch status {
+	case "", api.DeliveryPending, api.DeliveryDelivered, api.DeliveryDead:
+	default:
+		writeError(w, http.StatusBadRequest, "status must be pending, delivered or dead")
+		return
+	}
+	limit := 200
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1000 {
+			writeError(w, http.StatusBadRequest, "limit must be 1 to 1000")
+			return
+		}
+		limit = n
+	}
+	list, err := s.store.ListHookDeliveries(r.Context(), store.HookDeliveryFilter{HookID: h.ID, Status: status, Limit: limit})
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	for _, d := range list {
+		d.HookName = h.Name
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// hookDelivery loads a delivery of the webhook in the path.
+func (s *Server) hookDelivery(w http.ResponseWriter, r *http.Request, h *api.EventHook) (*api.EventHookDelivery, []byte, bool) {
+	id, err := strconv.ParseInt(r.PathValue("delivery"), 10, 64)
+	var d *api.EventHookDelivery
+	var body []byte
+	if err == nil {
+		d, body, err = s.store.GetHookDelivery(r.Context(), id)
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internalError(w, err)
+		return nil, nil, false
+	}
+	if d == nil || d.HookID != h.ID {
+		writeError(w, http.StatusNotFound, "delivery not found")
+		return nil, nil, false
+	}
+	d.HookName = h.Name
+	return d, body, true
+}
+
+func (s *Server) handleGetHookDelivery(w http.ResponseWriter, r *http.Request) {
+	h, ok := s.loadHook(w, r, false)
+	if !ok {
+		return
+	}
+	d, body, ok := s.hookDelivery(w, r, h)
+	if !ok {
+		return
+	}
+	var p api.EventHookPayload
+	if json.Unmarshal(body, &p) == nil {
+		d.Payload = &p
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// handleRetryHookDeliveries retries all of a webhook's dead letters.
+func (s *Server) handleRetryHookDeliveries(w http.ResponseWriter, r *http.Request) {
+	if h, ok := s.loadHook(w, r, true); ok {
+		s.retryHookDeliveries(w, r, h, 0)
+	}
+}
+
+// handleRetryHookDelivery retries one delivery, dead or waiting.
+func (s *Server) handleRetryHookDelivery(w http.ResponseWriter, r *http.Request) {
+	h, ok := s.loadHook(w, r, true)
+	if !ok {
+		return
+	}
+	if d, _, ok := s.hookDelivery(w, r, h); ok {
+		s.retryHookDeliveries(w, r, h, d.ID)
+	}
+}
+
+func (s *Server) retryHookDeliveries(w http.ResponseWriter, r *http.Request, h *api.EventHook, id int64) {
+	p := principalFrom(r.Context())
+	now := time.Now()
+	n, err := s.store.RetryHookDeliveries(r.Context(), h.ID, id, now, now.Add(s.cfg.NotifyMaxAge), "retry requested by "+p.name)
+	switch {
+	case errors.Is(err, store.ErrInUse):
+		writeError(w, http.StatusConflict, "this event was already delivered")
+		return
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "delivery not found")
+		return
+	case err != nil:
+		s.internalError(w, err)
+		return
+	}
+	if n > 0 {
+		what := countOf(n, "failed delivery", "failed deliveries")
+		if id != 0 {
+			what = fmt.Sprintf("delivery %d", id)
+		}
+		s.logEvent(r.Context(), "hook.delivery_retry", "", "", fmt.Sprintf("event webhook %q: retry of %s", h.Name, what))
+		s.wakeHooks()
+	}
+	if !h.Enabled {
+		w.Header().Set("Warning", `199 - "the webhook is off; retried deliveries wait until it is turned on"`)
+	}
+	writeJSON(w, http.StatusOK, api.HookRetryResult{Retried: n})
+}
+
+// countOf writes "1 delivery" or "3 deliveries".
+func countOf(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

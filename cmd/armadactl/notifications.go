@@ -43,7 +43,7 @@ func (c *cli) notifications(verb string, args []string) error {
 		var rows [][]string
 		for _, d := range ds {
 			rows = append(rows, []string{fmt.Sprint(d.ID), d.ChannelName, d.Notification.Status + " " + d.Notification.Rule,
-				deliveryState(d), ago(d.CreatedAt), d.LastError})
+				deliveryState(d.Status, d.Attempts, d.NextAttemptAt), ago(d.CreatedAt), d.LastError})
 		}
 		c.table("ID\tCHANNEL\tNOTIFICATION\tSTATE\tQUEUED\tLAST ERROR", rows)
 		return nil
@@ -58,19 +58,10 @@ func (c *cli) notifications(verb string, args []string) error {
 		if c.json {
 			return c.printJSON(d)
 		}
-		fmt.Fprintf(c.out, "notification %d to %s: %s\n", d.ID, d.ChannelName, deliveryState(d))
+		fmt.Fprintf(c.out, "notification %d to %s: %s\n", d.ID, d.ChannelName, deliveryState(d.Status, d.Attempts, d.NextAttemptAt))
 		fmt.Fprintf(c.out, "  %s %s: %s\n", d.Notification.Status, d.Notification.Rule, d.Notification.Summary)
 		fmt.Fprintf(c.out, "  queued %s, gives up %s\n", d.CreatedAt.Local().Format(time.DateTime), d.GiveUpAt.Local().Format(time.DateTime))
-		for _, h := range d.History {
-			what := "delivered"
-			switch {
-			case h.Note != "":
-				what = h.Note
-			case h.Error != "":
-				what = "failed: " + h.Error
-			}
-			fmt.Fprintf(c.out, "  %s  %5dms  %s\n", h.At.Local().Format(time.DateTime), h.DurationMS, what)
-		}
+		c.printAttempts(d.History)
 		return nil
 	case "retry":
 		if len(args) != 1 {
@@ -89,19 +80,34 @@ func (c *cli) notifications(verb string, args []string) error {
 	return fmt.Errorf("unknown notifications command %q", verb)
 }
 
-func deliveryState(d api.NotificationDelivery) string {
-	switch d.Status {
+func (c *cli) printAttempts(history []api.DeliveryAttempt) {
+	for _, h := range history {
+		what := "delivered"
+		switch {
+		case h.Note != "":
+			what = h.Note
+		case h.Error != "":
+			what = "failed: " + h.Error
+		}
+		fmt.Fprintf(c.out, "  %s  %5dms  %s\n", h.At.Local().Format(time.DateTime), h.DurationMS, what)
+	}
+}
+
+// deliveryState describes an outbox entry (a notification or a webhook
+// delivery).
+func deliveryState(status string, attempts int, next *time.Time) string {
+	switch status {
 	case api.DeliveryPending:
-		if d.Attempts == 0 {
+		if attempts == 0 {
 			return "waiting"
 		}
-		s := fmt.Sprintf("retrying (%d failed)", d.Attempts)
-		if d.NextAttemptAt != nil {
-			s += ", next " + d.NextAttemptAt.Local().Format(time.TimeOnly)
+		s := fmt.Sprintf("retrying (%d failed)", attempts)
+		if next != nil {
+			s += ", next " + next.Local().Format(time.TimeOnly)
 		}
 		return s
 	case api.DeliveryDead:
-		return fmt.Sprintf("GAVE UP after %d attempt(s)", d.Attempts)
+		return fmt.Sprintf("GAVE UP after %d attempt(s)", attempts)
 	}
-	return d.Status
+	return status
 }

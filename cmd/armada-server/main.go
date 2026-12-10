@@ -100,9 +100,9 @@ func run() error {
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
 	flag.IntVar(&cfg.MaxConcurrentUpdates, "max-concurrent-updates", envInt("ARMADA_MAX_CONCURRENT_UPDATES", 0), "at most this many devices updating at once across all rollouts (0: no limit)")
 	perLabel := flag.String("max-concurrent-updates-per", env("ARMADA_MAX_CONCURRENT_UPDATES_PER", ""), "at most N devices sharing a label value updating at once, e.g. site=2,customer=10")
-	flag.IntVar(&cfg.NotifyWorkers, "notify-workers", envInt("ARMADA_NOTIFY_WORKERS", cfg.NotifyWorkers), "alert notifications sent at once (one per channel at a time)")
-	flag.IntVar(&cfg.NotifyMaxAttempts, "notify-max-attempts", envInt("ARMADA_NOTIFY_MAX_ATTEMPTS", cfg.NotifyMaxAttempts), "give up on an alert notification after this many failed attempts")
-	flag.DurationVar(&cfg.NotifyMaxAge, "notify-max-age", envDur("ARMADA_NOTIFY_MAX_AGE", cfg.NotifyMaxAge), "give up on an alert notification not delivered within this long")
+	flag.IntVar(&cfg.NotifyWorkers, "notify-workers", envInt("ARMADA_NOTIFY_WORKERS", cfg.NotifyWorkers), "alert notifications sent at once (one per channel at a time); the same again for event webhook deliveries")
+	flag.IntVar(&cfg.NotifyMaxAttempts, "notify-max-attempts", envInt("ARMADA_NOTIFY_MAX_ATTEMPTS", cfg.NotifyMaxAttempts), "give up on an alert notification or event webhook delivery after this many failed attempts")
+	flag.DurationVar(&cfg.NotifyMaxAge, "notify-max-age", envDur("ARMADA_NOTIFY_MAX_AGE", cfg.NotifyMaxAge), "give up on an alert notification or event webhook delivery not made within this long")
 	flag.DurationVar(&cfg.ActionTTL, "action-ttl", envDur("ARMADA_ACTION_TTL", cfg.ActionTTL), "expire remote actions not delivered to their device within this long")
 	flag.DurationVar(&cfg.ActionResultTimeout, "action-result-timeout", envDur("ARMADA_ACTION_RESULT_TIMEOUT", cfg.ActionResultTimeout), "mark remote actions unknown when a device received them this long ago and sent no result")
 	var stageDur time.Duration

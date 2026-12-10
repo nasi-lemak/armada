@@ -209,13 +209,17 @@ type OutboxStats struct {
 
 // NotificationOutboxStats reports how the outbox is doing.
 func (s *Store) NotificationOutboxStats(ctx context.Context) (OutboxStats, error) {
+	return s.outboxStats(ctx, "notification_outbox")
+}
+
+func (s *Store) outboxStats(ctx context.Context, table string) (OutboxStats, error) {
 	var st OutboxStats
 	var oldest, lastDead sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM notification_outbox WHERE status = ?`,
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM `+table+` WHERE status = ?`,
 		api.DeliveryPending).Scan(&st.Pending, &oldest); err != nil {
 		return st, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(updated_at) FROM notification_outbox WHERE status = ?`,
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(updated_at) FROM `+table+` WHERE status = ?`,
 		api.DeliveryDead).Scan(&st.Dead, &lastDead); err != nil {
 		return st, err
 	}

@@ -256,7 +256,19 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	e.sample("armada_notification_attempts_total", float64(s.outbox.delivered.Load()), "result", "delivered")
 	e.sample("armada_notification_attempts_total", float64(s.outbox.retried.Load()), "result", "retry")
 	e.sample("armada_notification_attempts_total", float64(s.outbox.dead.Load()), "result", "dead")
-	e.gauge("armada_webhook_queue_length", "Event webhook deliveries waiting to be sent.", float64(len(s.hooks.queue)))
+	if st, err := s.store.HookOutboxStats(ctx); err == nil {
+		e.gauge("armada_webhook_queue_length", "Event webhook deliveries waiting to be sent (or retried).", float64(st.Pending))
+		oldest := 0.0
+		if !st.OldestPending.IsZero() {
+			oldest = time.Since(st.OldestPending).Seconds()
+		}
+		e.gauge("armada_webhook_oldest_pending_seconds", "Age of the oldest event webhook delivery not yet made.", oldest)
+		e.gauge("armada_webhook_dead_letters", "Event webhook deliveries given up on, kept for 30 days for retry.", float64(st.Dead))
+	}
+	e.family("armada_webhook_attempts_total", "counter", "Event webhook send attempts since the server started, by result.")
+	e.sample("armada_webhook_attempts_total", float64(s.hooks.q.delivered.Load()), "result", "delivered")
+	e.sample("armada_webhook_attempts_total", float64(s.hooks.q.retried.Load()), "result", "retry")
+	e.sample("armada_webhook_attempts_total", float64(s.hooks.q.dead.Load()), "result", "dead")
 
 	// Rollout freezes and devices updating (what concurrency limits count).
 	if fz, err := s.activeFreezes(ctx, s.now()); err == nil {

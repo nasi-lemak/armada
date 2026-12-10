@@ -26,7 +26,7 @@ operator ──dashboard / armadactl (session or token)──▶ role + scope ch
 engine tick (every -engine-interval) ──▶ scheduled starts, stale updates, rollout evaluation,
                                         alerts, retention, backups
 alerts ──▶ notification outbox (database) ──▶ per-channel workers ──▶ webhook / Slack / email
-events ──▶ activity log (hash chained) ──▶ event webhooks
+events ──▶ activity log (hash chained) ──▶ fan-out (cursor) ──▶ webhook outbox (database) ──▶ per-webhook workers
 ```
 
 ## Trust model in one paragraph

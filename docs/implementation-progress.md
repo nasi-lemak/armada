@@ -9,6 +9,40 @@ Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
 
 ## Log
 
+### 2026-12-10 — P2-11 durable event webhooks (done)
+
+- **What changed:** event webhooks no longer use an in-memory channel (2000 entries, dropped when
+  full or on restart, 4 quick retries). Events go through a database outbox like alert
+  notifications. A fan-out reads new activity-log events after a stored cursor and, in one
+  transaction, queues a delivery per matching enabled webhook and moves the cursor, so nothing is
+  lost between recording an event and queuing it, and nothing is queued twice. Deliveries are
+  per-webhook FIFO with one send in flight, retried with the `-notify-*` backoff and limits,
+  dead-lettered and retryable. The notification outbox's dispatch loop was turned into a small
+  shared runner (`outboxState.start/idle/launch`) used by both; it now also wakes at a retry time
+  under a second instead of waiting for the next one-second tick.
+- **Behaviour decisions:** the cursor starts at the newest event on upgrade (history is not
+  replayed); a turned-off webhook gets no new events and holds waiting ones, and on re-enable those
+  past their deadline are given up on rather than sent in a burst; auto-disable now counts
+  deliveries given up on (each after its full retry allowance) rather than short retry bursts;
+  vendor webhooks' deliveries are visible to admins only, like vendor channels.
+- **Interfaces:** migration 28 (`hook_outbox`); API deliveries list/get/retry; `armadactl webhooks
+  deliveries|retry`; dashboard Deliveries panel with Retry; metrics
+  `armada_webhook_{queue_length,oldest_pending_seconds,dead_letters,attempts_total}`; setup check
+  "Event webhooks"; `-notify-*` flag help covers webhooks.
+- **Tests:** `hookoutbox_test.go` (restart + crash-window event, ordering/isolation, dead letters
+  and retry with access checks, turned-off webhook, upgrade cursor) and the updated
+  `TestEventHooks`; race detector on webhook and outbox tests; dashboard smoke shows a queued
+  delivery retrying; manual run of the CLI against a live server (retry, dead letter, manual retry,
+  404, metrics). Mutation: selecting every pending row instead of each webhook's oldest was caught
+  (two requests in flight to one webhook).
+- **Found on the way:** `TestCanaryNeedsVerifiedSuccess` flaked once (canary of 3: devices sharing
+  the cutoff bucket widen the stage, as noted under P1-2). Fixed without loosening the gates: it now
+  accepts 2 or more canary devices (never all), and any tied extras install alongside the first, so
+  every gate message is still checked exactly. Verified with a forced 3-device canary and 30 runs.
+- **Limits:** single server process (same as the notification outbox). Delivered rows are kept 3
+  days, which at high event rates × many webhooks is the main growth of this table; pruning is
+  hourly.
+
 ### 2026-12-10 — P2-3 cookie sessions and CSRF (done)
 
 - **Before:** the dashboard kept its session token in `localStorage`; an XSS could copy it and use
@@ -174,7 +208,7 @@ Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
   now waits for the failing smoke channel's notification to show as retrying and clicks Retry now.
 - **Found on the way:** `api.HeartbeatRequest` wasn't gofmt-formatted after P0-3; fixed.
 - **Limits:** single server process only (no lease across servers; see scaling.md). Event
-  webhooks keep their own in-memory queue (P2). Scheduled report emails are sent directly.
+  webhooks kept their own in-memory queue until P2-11. Scheduled report emails are sent directly.
 
 ### 2026-12-10 — P0-3 durable remote actions (done)
 

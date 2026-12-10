@@ -180,6 +180,9 @@ Maintenance (alerts held and updates paused for the covered devices):
   schedules list | schedules run|pause|resume|delete ID
   webhooks list | webhooks create --name N --url URL [--types device.*,alert.*] [--secret S]
   webhooks test|enable|disable|rotate-secret|delete ID
+  webhooks deliveries ID [DELIVERY] [--status pending|delivered|dead] [--limit 50]
+                                             a webhook's outbox: waiting, retrying, delivered or given up on
+  webhooks retry ID [DELIVERY]               send one delivery, or all given up on, again now
   openapi                                    print the API's OpenAPI document (JSON)
   sites list | sites add NAME [NOTE] | sites token|delete ID | sites import ID FILE   (on a central server)
   site status | site export [-o FILE]        (on a site server: its reports to the central one)

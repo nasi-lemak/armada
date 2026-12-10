@@ -19,7 +19,7 @@ always matches the running version.
 ## Event webhooks
 
 Event webhooks send activity-log events to another system as they happen: a SIEM, a ticketing tool,
-or your own service. Set them up under **Activity → Webhooks**, or with `armadactl webhooks`.
+or your own service. Set them up on the **Event webhooks** page (`#/webhooks`, linked from Activity), or with `armadactl webhooks`.
 
 - **Which events:** all of them, or chosen types (`device.enrolled`), or prefixes (`alert.*`).
 - **The delivery:** a JSON `POST`:
@@ -28,16 +28,26 @@ or your own service. Set them up under **Activity → Webhooks**, or with `armad
    "actor":"","device":{"id":"dev_…","name":"till-7","channel":"stable","labels":{"customer":"acme"}},"hook":"SIEM"}
   ```
 - **Signing:**
-  - each delivery carries `X-Armada-Event`, `X-Armada-Timestamp` and
+  - each delivery carries `X-Armada-Event`, `X-Armada-Delivery`, `X-Armada-Timestamp` and
     `X-Armada-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>`;
   - the secret is shown once, when the webhook is created or its secret rotated, and is stored
     encrypted;
   - check the signature, and reject old timestamps.
-- **Retries:**
-  - each delivery is retried up to 4 times with backoff;
-  - `id` is unique, so drop duplicates;
-  - after 20 failed deliveries in a row the webhook turns itself off, and the activity log says why;
-  - turning it back on resets the count.
+- **Delivery and retries:**
+  - deliveries are queued in the database (the webhook outbox) when the event is recorded, so they
+    survive restarts and crashes;
+  - each webhook gets its events in order, one at a time; a slow or failing webhook doesn't hold up
+    the others;
+  - a failed delivery is retried with growing delays (10 s doubling to 30 min, with jitter) until
+    `-notify-max-attempts` (20) or `-notify-max-age` (a day), then given up on: logged as
+    `hook.delivery_failed` and kept 30 days for a retry (delivered ones are kept 3 days);
+  - delivery is at least once: `X-Armada-Delivery` is the same on every attempt and `id` is unique per
+    event, so drop duplicates;
+  - after 20 deliveries in a row are given up on the webhook turns itself off, and the activity log
+    says why. While it is off, new events aren't queued for it and waiting ones are held; turning it
+    back on resets the count and gives up on (doesn't send) those that waited past their deadline;
+  - look at a webhook's deliveries and retry them under **Deliveries** on the webhooks page or with
+    `armadactl webhooks deliveries` and `armadactl webhooks retry`.
 - **Client accounts:**
   - their operators can add webhooks of their own;
   - those get only events about that client's devices (the same as their activity log), without
@@ -56,6 +66,14 @@ armadactl webhooks test <id>
 
 ```bash
 armadactl webhooks list
+```
+
+```bash
+armadactl webhooks deliveries <id> --status dead
+```
+
+```bash
+armadactl webhooks retry <id>
 ```
 
 | Method & path | Purpose |
@@ -86,6 +104,8 @@ armadactl webhooks list
 | `GET /api/v1/events/types` | Event types recorded, for filter menus |
 | `GET /api/v1/events/integrity`, `POST` to check now | The activity log's hash chain: intact or where it breaks, and the newest event's hash (admin) |
 | `GET/POST /api/v1/event-hooks`, `PUT/DELETE /api/v1/event-hooks/{id}`, `POST /api/v1/event-hooks/{id}/test` | Event webhooks |
+| `GET /api/v1/event-hooks/{id}/deliveries` (`?status=pending\|delivered\|dead&limit=`), `GET …/deliveries/{delivery}` | A webhook's outbox: what is waiting, retrying, sent or given up on, with attempts (and the payload, for one) |
+| `POST /api/v1/event-hooks/{id}/deliveries/{delivery}/retry`, `POST /api/v1/event-hooks/{id}/deliveries/retry` | Send one delivery, or every one given up on, again now (`{"retried": n}`) |
 | `GET /api/v1/backup`, `GET /api/v1/backup/status`, `POST /api/v1/backup/run` | Download a backup; automatic backups' status; make one now (admins) |
 | `GET /api/v1/setup-check` | The setup check: what the server is missing before it runs a real fleet, with fixes (admins) |
 | `GET/POST /api/v1/sites`, `DELETE /api/v1/sites/{id}`, `POST /api/v1/sites/{id}/token`, `POST /api/v1/sites/{id}/import` | Sites reporting to this central server (admins) |

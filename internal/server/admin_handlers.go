@@ -1524,7 +1524,7 @@ func (s *Server) logEvent(ctx context.Context, typ, deviceID, deploymentID, msg 
 		s.log.Error("record event", "err", err)
 		return
 	}
-	s.fanoutEvent(context.WithoutCancel(ctx), e)
+	s.wakeHooks() // the webhook fan-out picks it up from the log
 }
 
 // visibleDeviceIDs is the set of devices a principal may see (in its view).

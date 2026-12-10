@@ -48,53 +48,87 @@ type outboxState struct {
 	delivered, retried, dead atomic.Int64
 }
 
-func (s *Server) startOutbox() {
-	o := &s.outbox
+// A delivery queue (the notification outbox, the webhook outbox) runs one
+// loop that starts sends; each key (a channel, a webhook) has at most one
+// send in flight.
+
+func (o *outboxState) start(tick func()) {
 	o.busy = map[string]bool{}
 	o.wake = make(chan struct{}, 1)
 	o.ctx, o.stop = context.WithCancel(context.Background())
 	o.wg.Add(1)
-	go s.outboxLoop()
+	go func() {
+		defer o.wg.Done()
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			tick()
+			select {
+			case <-o.ctx.Done():
+				return
+			case <-o.wake:
+			case <-t.C:
+			}
+		}
+	}()
 }
 
-// stopOutbox abandons sends in flight (they are retried after a restart)
-// and waits for the workers to finish.
-func (s *Server) stopOutbox() {
-	s.outbox.stop()
-	s.outbox.wg.Wait()
+// shutdown abandons sends in flight (they are retried after a restart)
+// and waits for them to finish.
+func (o *outboxState) shutdown() {
+	if o.stop != nil {
+		o.stop()
+		o.wg.Wait()
+	}
 }
 
-func (s *Server) wakeOutbox() {
+func (o *outboxState) poke() {
 	select {
-	case s.outbox.wake <- struct{}{}:
+	case o.wake <- struct{}{}:
 	default:
 	}
 }
 
-func (s *Server) outboxLoop() {
-	o := &s.outbox
-	defer o.wg.Done()
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		s.dispatchOutbox()
-		select {
-		case <-o.ctx.Done():
-			return
-		case <-o.wake:
-		case <-t.C:
-		}
-	}
+// idle reports how many more sends may start (of workers) and the keys
+// with one in flight.
+func (o *outboxState) idle(workers int) (int, map[string]bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return workers - len(o.busy), maps.Clone(o.busy)
 }
+
+// launch runs send for key in the background, marking key busy meanwhile.
+// send returns when to retry, if it failed; the loop looks again then
+// (it otherwise looks once a second).
+func (o *outboxState) launch(key string, send func() (retryAt time.Time)) {
+	o.mu.Lock()
+	o.busy[key] = true
+	o.mu.Unlock()
+	o.wg.Add(1)
+	go func() {
+		defer o.wg.Done()
+		retryAt := send()
+		o.mu.Lock()
+		delete(o.busy, key)
+		o.mu.Unlock()
+		o.poke()
+		if wait := time.Until(retryAt); wait > 0 && wait < time.Second {
+			time.AfterFunc(wait, o.poke)
+		}
+	}()
+}
+
+func (s *Server) startOutbox() { s.outbox.start(s.dispatchOutbox) }
+
+func (s *Server) stopOutbox() { s.outbox.shutdown() }
+
+func (s *Server) wakeOutbox() { s.outbox.poke() }
 
 // dispatchOutbox starts a send for each channel that is idle and has a
 // notification due, up to NotifyWorkers at once.
 func (s *Server) dispatchOutbox() {
 	o := &s.outbox
-	o.mu.Lock()
-	free := s.cfg.NotifyWorkers - len(o.busy)
-	busy := maps.Clone(o.busy)
-	o.mu.Unlock()
+	free, busy := o.idle(s.cfg.NotifyWorkers)
 	if free <= 0 {
 		return
 	}
@@ -106,19 +140,21 @@ func (s *Server) dispatchOutbox() {
 		return
 	}
 	for _, d := range due {
-		o.mu.Lock()
-		o.busy[d.ChannelID] = true
-		o.mu.Unlock()
-		o.wg.Add(1)
-		go func() {
-			defer o.wg.Done()
-			s.attemptDelivery(d)
-			o.mu.Lock()
-			delete(o.busy, d.ChannelID)
-			o.mu.Unlock()
-			s.wakeOutbox()
-		}()
+		o.launch(d.ChannelID, func() time.Time { return s.attemptDelivery(d) })
 	}
+}
+
+// retryPlan decides what follows a failed attempt: dead-letter it (final,
+// out of attempts, or past its deadline) or retry it at next.
+func (s *Server) retryPlan(now time.Time, attempts int, giveUpAt time.Time, final bool) (status string, next time.Time) {
+	if final || attempts >= s.cfg.NotifyMaxAttempts || !now.Before(giveUpAt) {
+		return api.DeliveryDead, time.Time{}
+	}
+	next = now.Add(s.notifyBackoff(attempts))
+	if next.After(giveUpAt) {
+		next = giveUpAt // one last try at the deadline
+	}
+	return api.DeliveryPending, next
 }
 
 // notifyBackoff is how long to wait after the n-th failed attempt:
@@ -140,7 +176,7 @@ func deliveryID(ctx context.Context) (int64, bool) {
 	return id, ok
 }
 
-func (s *Server) attemptDelivery(d *api.NotificationDelivery) {
+func (s *Server) attemptDelivery(d *api.NotificationDelivery) (retryAt time.Time) {
 	o := &s.outbox
 	start := time.Now()
 	var sendErr error
@@ -153,36 +189,27 @@ func (s *Server) attemptDelivery(d *api.NotificationDelivery) {
 		if o.ctx.Err() == nil {
 			s.log.Error("notification outbox: could not read channel", "channel", d.ChannelID, "err", err)
 		}
-		return // try again on the next pass
+		return retryAt // try again on the next pass
 	default:
 		ctx, cancel := context.WithTimeout(context.WithValue(o.ctx, deliveryIDKey{}, d.ID), notifySendTimeout)
 		sendErr = s.sendNotification(ctx, ch, d.Notification)
 		cancel()
 	}
 	if o.ctx.Err() != nil {
-		return // shutting down: not an attempt; sent again after the restart
+		return retryAt // shutting down: not an attempt; sent again after the restart
 	}
 	now := time.Now()
 	a := api.DeliveryAttempt{At: now, DurationMS: now.Sub(start).Milliseconds()}
 	status, next := api.DeliveryDelivered, time.Time{}
 	if sendErr != nil {
 		a.Error = truncate(sendErr.Error(), 500)
-		attempts := d.Attempts + 1
-		if final || attempts >= s.cfg.NotifyMaxAttempts || !now.Before(d.GiveUpAt) {
-			status = api.DeliveryDead
-		} else {
-			status = api.DeliveryPending
-			next = now.Add(s.notifyBackoff(attempts))
-			if next.After(d.GiveUpAt) {
-				next = d.GiveUpAt // one last try at the deadline
-			}
-		}
+		status, next = s.retryPlan(now, d.Attempts+1, d.GiveUpAt, final)
 	}
 	rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := s.store.RecordDeliveryAttempt(rctx, d.ID, a, status, next); err != nil {
 		s.log.Error("notification outbox: could not record a delivery attempt", "id", d.ID, "err", err)
-		return
+		return retryAt
 	}
 	name := d.ChannelID
 	if ch != nil {
@@ -203,6 +230,7 @@ func (s *Server) attemptDelivery(d *api.NotificationDelivery) {
 			fmt.Sprintf("gave up notifying %s about %q after %d attempt(s): %v (notification %d; retry it from the channel's deliveries)",
 				name, d.Notification.Rule, d.Attempts+1, sendErr, d.ID))
 	}
+	return next
 }
 
 // notificationKey identifies a notification for a channel, so the same one

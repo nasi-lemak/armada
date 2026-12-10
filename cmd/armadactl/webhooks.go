@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 )
@@ -70,6 +71,71 @@ func (c *cli) webhooks(verb string, args []string) error {
 			return c.printJSON(out)
 		}
 		fmt.Fprintf(c.out, "created %s\nsigning secret (shown once): %s\n", out.ID, out.Secret)
+		return nil
+	case "deliveries":
+		fs := flag.NewFlagSet("webhooks deliveries", flag.ContinueOnError)
+		status := fs.String("status", "", "")
+		limit := fs.Int("limit", 50, "")
+		rest, err := parse(fs, args)
+		if err != nil {
+			return err
+		}
+		if len(rest) < 1 || len(rest) > 2 {
+			return errors.New("usage: webhooks deliveries ID [DELIVERY] [--status pending|delivered|dead] [--limit 50]")
+		}
+		base := "/api/v1/event-hooks/" + url.PathEscape(rest[0]) + "/deliveries"
+		if len(rest) == 2 {
+			var d api.EventHookDelivery
+			if err := c.do("GET", base+"/"+url.PathEscape(rest[1]), nil, &d); err != nil {
+				return err
+			}
+			if c.json {
+				return c.printJSON(d)
+			}
+			fmt.Fprintf(c.out, "delivery %d of event %d (%s) to %s: %s\n", d.ID, d.EventID, d.EventType, d.HookName,
+				deliveryState(d.Status, d.Attempts, d.NextAttemptAt))
+			fmt.Fprintf(c.out, "  queued %s, gives up %s\n", d.CreatedAt.Local().Format(time.DateTime), d.GiveUpAt.Local().Format(time.DateTime))
+			c.printAttempts(d.History)
+			return nil
+		}
+		q := url.Values{"limit": {fmt.Sprint(*limit)}}
+		if *status != "" {
+			q.Set("status", *status)
+		}
+		var ds []api.EventHookDelivery
+		if err := c.do("GET", base+"?"+q.Encode(), nil, &ds); err != nil {
+			return err
+		}
+		if c.json {
+			return c.printJSON(ds)
+		}
+		if len(ds) == 0 {
+			fmt.Fprintln(c.out, "no deliveries")
+			return nil
+		}
+		var rows [][]string
+		for _, d := range ds {
+			rows = append(rows, []string{fmt.Sprint(d.ID), fmt.Sprint(d.EventID), d.EventType,
+				deliveryState(d.Status, d.Attempts, d.NextAttemptAt), ago(d.CreatedAt), d.LastError})
+		}
+		c.table("ID\tEVENT\tTYPE\tSTATE\tQUEUED\tLAST ERROR", rows)
+		return nil
+	case "retry":
+		if len(args) < 1 || len(args) > 2 {
+			return errors.New("usage: webhooks retry ID [DELIVERY]   (without DELIVERY: every delivery given up on)")
+		}
+		path := "/api/v1/event-hooks/" + url.PathEscape(args[0]) + "/deliveries/retry"
+		if len(args) == 2 {
+			path = "/api/v1/event-hooks/" + url.PathEscape(args[0]) + "/deliveries/" + url.PathEscape(args[1]) + "/retry"
+		}
+		var res api.HookRetryResult
+		if err := c.do("POST", path, nil, &res); err != nil {
+			return err
+		}
+		if c.json {
+			return c.printJSON(res)
+		}
+		fmt.Fprintf(c.out, "%d delivery(s) will be sent again now\n", res.Retried)
 		return nil
 	case "test", "delete", "rm", "enable", "disable", "rotate-secret":
 		if len(args) != 1 {

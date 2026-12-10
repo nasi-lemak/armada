@@ -72,6 +72,14 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	hooks, err := s.store.ListEventHooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hookOutbox, err := s.store.HookOutboxStats(ctx)
+	if err != nil {
+		return nil, err
+	}
 	certSt := s.serverCertStatus(ctx)
 	checks := []api.SetupCheck{
 		s.checkAdminToken(users),
@@ -80,6 +88,7 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		s.checkBackups(ctx),
 		checkAlertRules(rules, channels, certSt != nil),
 		checkChannels(channels, failures, outbox, time.Now()),
+		checkEventHooks(hooks, hookOutbox, time.Now()),
 		s.checkActivityLog(),
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
@@ -304,6 +313,34 @@ func checkChannels(channels []*api.NotificationChannel, failures []*api.Event, o
 			"See which channel and why under Monitoring → Notification delivery, and fix its settings.", "#/monitoring")
 	}
 	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%s; no failed deliveries in the last day.", plural(fleet, "channel")), "", "")
+}
+
+// checkEventHooks reports event webhooks that were turned off after
+// failing, dead letters and a delivery backlog.
+func checkEventHooks(hooks []*api.EventHook, outbox store.OutboxStats, now time.Time) api.SetupCheck {
+	const id, title = "event-hooks", "Event webhooks"
+	if len(hooks) == 0 {
+		return setupCheck(id, title, api.SetupInfo, "No event webhooks; the activity log isn't sent anywhere.",
+			"To feed a SIEM or ticketing tool, add one on the Event webhooks page.", "")
+	}
+	for _, h := range hooks {
+		if !h.Enabled && h.DisabledReason != "" {
+			return setupCheck(id, title, api.SetupWarn, fmt.Sprintf("Event webhook %q was %s.", h.Name, h.DisabledReason),
+				"Fix the receiver, turn the webhook back on and retry its failed deliveries (Event webhooks page).", "#/webhooks")
+		}
+	}
+	if !outbox.LastDead.IsZero() && now.Sub(outbox.LastDead) < 24*time.Hour {
+		return setupCheck(id, title, api.SetupWarn, fmt.Sprintf("%s given up on and kept for retry; the latest %s.",
+			countOf(outbox.Dead, "webhook delivery", "webhook deliveries"), ago(now, outbox.LastDead)),
+			"See which webhook and why (Event webhooks → Deliveries), fix it, then retry them.", "#/webhooks")
+	}
+	if !outbox.OldestPending.IsZero() && now.Sub(outbox.OldestPending) > notifyBacklogWarn {
+		return setupCheck(id, title, api.SetupWarn,
+			fmt.Sprintf("%s waiting to be sent; the oldest for %s, so a webhook is failing and being retried.",
+				countOf(outbox.Pending, "webhook delivery", "webhook deliveries"), now.Sub(outbox.OldestPending).Round(time.Minute)),
+			"See which webhook and why (Event webhooks → Deliveries).", "#/webhooks")
+	}
+	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%s; nothing given up on in the last day.", countOf(len(hooks), "webhook", "webhooks")), "", "")
 }
 
 func (s *Server) checkActivityLog() api.SetupCheck {
