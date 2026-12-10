@@ -86,7 +86,8 @@ object NetCheck {
                 val c = URL(serverUrl.trimEnd('/') + "/healthz").openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 10_000; c.readTimeout = 10_000
                 status = c.responseCode
-                c.inputStream.use { it.readBytes() }
+                // Read the body to the end; its content is not needed.
+                c.inputStream.use { s -> val buf = ByteArray(8192); while (s.read(buf) >= 0) { } }
                 if (i == 0 && c is HttpsURLConnection) {
                     val cert = c.serverCertificates.firstOrNull() as? X509Certificate
                     val days = cert?.let { (it.notAfter.time - System.currentTimeMillis()) / 86_400_000 }
