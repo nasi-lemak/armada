@@ -50,10 +50,13 @@ var routePermissions = map[string]string{
 	"DELETE /api/v1/config-profiles/{id}":                          api.PermConfig,
 	"POST /api/v1/config-profiles/{id}/versions/{version}/restore": api.PermConfig,
 
-	"GET /api/v1/events":            api.PermAudit,
-	"GET /api/v1/events/types":      api.PermAudit,
-	"GET /api/v1/events/integrity":  api.PermAudit,
-	"POST /api/v1/events/integrity": api.PermAudit,
+	"GET /api/v1/events":              api.PermAudit,
+	"GET /api/v1/events/types":        api.PermAudit,
+	"GET /api/v1/events/integrity":    api.PermAudit,
+	"POST /api/v1/events/integrity":   api.PermAudit,
+	"GET /api/v1/events/checkpoints":  api.PermAudit,
+	"POST /api/v1/events/checkpoints": api.PermAudit,
+	"GET /api/v1/events/chain":        api.PermAudit,
 
 	"POST /api/v1/offboarding":                 api.PermAccess,
 	"POST /api/v1/devices/{id}/transfer":       api.PermAccess,

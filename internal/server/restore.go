@@ -21,6 +21,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/eventchain"
 	"github.com/nasi-lemak/armada/internal/store"
 )
 
@@ -166,6 +167,7 @@ func restoreInto(archive io.Reader, dir string) (*RestoreInfo, error) {
 // intact, every release's artifact present.
 func checkDataDir(dir string, artifacts map[string]bool) (*RestoreInfo, error) {
 	info := &RestoreInfo{Artifacts: len(artifacts)}
+	var auditPub ed25519.PublicKey
 	for _, k := range []string{"signing.key", "license.key"} {
 		b, err := os.ReadFile(filepath.Join(dir, k))
 		if err != nil {
@@ -178,6 +180,7 @@ func checkDataDir(dir string, artifacts map[string]bool) (*RestoreInfo, error) {
 		if k == "signing.key" {
 			sum := sha256.Sum256(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
 			info.SigningKey = hex.EncodeToString(sum[:8])
+			auditPub = eventchain.DeriveKey(seed).Public().(ed25519.PublicKey)
 		}
 	}
 	if _, err := loadSecretBox(filepath.Join(dir, "secrets.key")); err != nil {
@@ -205,7 +208,7 @@ func checkDataDir(dir string, artifacts map[string]bool) (*RestoreInfo, error) {
 			return nil, err
 		}
 	}
-	if info.ActivityLog, err = st.VerifyEvents(ctx); err != nil {
+	if info.ActivityLog, err = st.VerifyEvents(ctx, auditPub); err != nil {
 		return nil, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id FROM releases`)

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nasi-lemak/armada/internal/eventchain"
 )
 
 // AgentPackage is the reserved package name for the Armada agent itself.
@@ -863,6 +865,35 @@ type EventChainStatus struct {
 	// BrokenAtID is the first event that doesn't match, if any.
 	BrokenAtID int64  `json:"broken_at_id,omitempty"`
 	Problem    string `json:"problem,omitempty"`
+	// Problems lists everything found (Problem is the first); Warnings
+	// are things that can't be confirmed either way.
+	Problems []string `json:"problems,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	// Checkpoints is how many signed checkpoints were checked, and
+	// CheckpointsMatched how many the chain still contains (the others
+	// attest events since removed by retention).
+	Checkpoints        int              `json:"checkpoints"`
+	CheckpointsMatched int              `json:"checkpoints_matched"`
+	LastCheckpoint     *EventCheckpoint `json:"last_checkpoint,omitempty"`
+}
+
+// EventCheckpoint is a signed checkpoint of the activity log's hash chain
+// (see package eventchain).
+type EventCheckpoint = eventchain.Checkpoint
+
+// EventCheckpoints lists checkpoints with the key that signs them.
+type EventCheckpoints struct {
+	PublicKey   string            `json:"public_key"`
+	KeyID       string            `json:"key_id"`
+	Checkpoints []EventCheckpoint `json:"checkpoints"`
+}
+
+// EventChain is a page of the activity log as its hash chain covers it,
+// oldest first, for checking elsewhere (armadactl audit verify).
+type EventChain struct {
+	StartsAfterID int64              `json:"starts_after_id"`
+	StartHash     string             `json:"start_hash"`
+	Events        []eventchain.Event `json:"events"`
 }
 
 // ---- Agent protocol ----

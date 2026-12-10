@@ -29,7 +29,7 @@ func record(t *testing.T, s *Store, n int, at time.Time) []int64 {
 
 func verify(t *testing.T, s *Store) *api.EventChainStatus {
 	t.Helper()
-	st, err := s.VerifyEvents(context.Background())
+	st, err := s.VerifyEvents(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestEventChainPruning(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour)
 	ids := record(t, s, 5, old)
 	record(t, s, 5, time.Now())
-	if err := s.PruneEvents(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+	if _, err := s.PruneEvents(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	st := verify(t, s)
@@ -106,7 +106,7 @@ func TestEventChainPruning(t *testing.T) {
 	}
 	// Pruning everything keeps the head.
 	head := verify(t, s).HeadHash
-	if err := s.PruneEvents(ctx, time.Now().Add(time.Hour)); err != nil {
+	if _, err := s.PruneEvents(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if st := verify(t, s); !st.Intact || st.Checked != 0 || st.HeadHash != head {

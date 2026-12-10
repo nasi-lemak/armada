@@ -32,20 +32,11 @@ func shortHash(h string) string {
 func (s *Server) checkEventChain(ctx context.Context) (*api.EventChainStatus, error) {
 	s.eventChain.run.Lock()
 	defer s.eventChain.run.Unlock()
-	st, err := s.store.VerifyEvents(ctx)
+	st, err := s.store.VerifyEvents(ctx, s.auditPublicKey())
 	if err != nil {
 		return nil, err
 	}
-	s.eventChain.mu.Lock()
-	prev := s.eventChain.last
-	s.eventChain.last = st
-	s.eventChain.mu.Unlock()
-	if !st.Intact {
-		s.log.Error("activity log hash chain is broken: events were changed outside Armada", "problem", st.Problem, "event", st.BrokenAtID)
-		if prev == nil || prev.Intact || prev.BrokenAtID != st.BrokenAtID {
-			s.event(ctx, "activity_log.broken", "", "", st.Problem)
-		}
-	}
+	s.noteChainStatus(ctx, st)
 	return st, nil
 }
 

@@ -121,6 +121,9 @@ groups:
         expr: armada_tls_cert_expiry_time_seconds - time() < 14 * 86400
       - alert: ArmadaActivityLogChanged # events were edited or removed outside Armada
         expr: armada_activity_log_intact == 0
+      - alert: ArmadaAuditCopyFailing # checkpoints or events aren't reaching their copy elsewhere
+        expr: armada_activity_log_checkpoint_export_ok == 0 or armada_syslog_forward_ok == 0
+        for: 30m
 ```
 
 ## Backups
@@ -198,6 +201,11 @@ docker compose up -d
 - **Anything after the backup is lost:** devices enrolled since the backup must be enrolled again,
   and releases uploaded since must be uploaded again. Devices check in and report their current
   versions, so the dashboard catches up by itself.
+- **The activity log's copies elsewhere show the gap:** checkpoints signed after the backup are in
+  the `-audit-checkpoint-dir` file and any `armadactl audit checkpoints --save` copy, but not on the
+  restored server. The server stops appending to that file and the setup check says so; `--save`
+  refuses too. That's the record of what was lost: keep both files, note the restore, and move them
+  aside so new ones start. `armadactl audit verify --checkpoints OLD-FILE` reports the lost events.
 
 **If `signing.key` is lost** (no backup could be restored): the server makes a new key, and every
 device rejects releases signed with it, because each agent remembers the key it saw at enrollment.

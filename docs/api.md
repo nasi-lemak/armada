@@ -104,7 +104,10 @@ armadactl webhooks retry <id>
 | `POST /api/v1/deployments/{id}/{approve,pause,resume,advance,retry,complete,abort}` | Control a rollout (`approve`: someone other than its creator; `advance` returns `409` with the unmet [gates](server.md#rollout-progression) unless an admin sends `{"override": true, "reason": "..."}`). Repeating an operation that is already done returns `200` unchanged; see [deployment states](server.md#deployment-states) |
 | `GET /api/v1/events` | Activity log. Filters: `type` (comma list; `prefix.*`), `actor` (`system` for none), `q`, `since`/`until` (date or RFC 3339; dates use `tz`), `device_id`, `deployment_id`. Paging: `limit` (up to 1000), `before_id`. `format=csv` exports up to 50,000 entries |
 | `GET /api/v1/events/types` | Event types recorded, for filter menus |
-| `GET /api/v1/events/integrity`, `POST` to check now | The activity log's hash chain: intact or where it breaks, and the newest event's hash (admin) |
+| `GET /api/v1/events/integrity`, `POST` to check now | The activity log's hash chain: intact or where it breaks, the newest event's hash, and how it compares with the stored [checkpoints](security.md#checkpoints) (`problems`, `warnings`, `last_checkpoint`) (admin, `audit`) |
+| `GET /api/v1/events/checkpoints` (`?after=SEQ&limit=`) | Signed checkpoints, oldest first, with the audit key (`public_key`, `key_id`) (admin, `audit`) |
+| `POST /api/v1/events/checkpoints` | Sign a checkpoint now: `201` with it, `200` with the last one if nothing happened since, `409` if the chain is broken (admin, `audit`) |
+| `GET /api/v1/events/chain` (`?after=ID&limit=`, up to 5000) | The log as the chain hashes it, oldest first, with where it starts (`starts_after_id`, `start_hash`), for checking elsewhere (admin, `audit`) |
 | `GET/POST /api/v1/event-hooks`, `PUT/DELETE /api/v1/event-hooks/{id}`, `POST /api/v1/event-hooks/{id}/test` | Event webhooks |
 | `GET /api/v1/event-hooks/{id}/deliveries` (`?status=pending\|delivered\|dead&limit=`), `GET …/deliveries/{delivery}` | A webhook's outbox: what is waiting, retrying, sent or given up on, with attempts (and the payload, for one) |
 | `POST /api/v1/event-hooks/{id}/deliveries/{delivery}/retry`, `POST /api/v1/event-hooks/{id}/deliveries/retry` | Send one delivery, or every one given up on, again now (`{"retried": n}`) |

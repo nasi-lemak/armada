@@ -224,12 +224,70 @@ this makes them visible.
 - **Restoring or checking a backup** (`-restore`, `-verify-backup`) reports whether its chain is
   intact.
 
-**What it can't catch on its own:** someone who removes the newest events, or who recomputes the
-whole chain after editing it. Against that, keep the newest event's hash somewhere the server can't
-change: `armadactl events verify` prints it, so a daily job can append it to a log on another
-system or a ticket. If a later chain doesn't contain a hash recorded earlier, events were removed or
-rewritten. Sending events off the server as they happen (event webhooks to a SIEM) protects the
-record itself.
+**What the chain can't catch on its own:** someone who removes the newest events, or who
+recomputes the whole chain after editing it. Checkpoints, and copies of them kept elsewhere, are
+for that.
+
+### Checkpoints
+
+Every hour (`-audit-checkpoint-every`), if anything happened, the server checks the events since
+the last checkpoint and signs a **checkpoint**: the newest event's ID and hash, where the chain
+starts (after retention), how many events it holds, and the previous checkpoint's hash, so
+checkpoints form a chain of their own. It also signs one right after retention removes old events,
+so the chain's new start is attested. It never signs over a broken chain.
+
+- **The audit key** signs them. It is derived from the server's signing key, so it needs no file of
+  its own and a restored backup keeps it; it signs nothing else. `armadactl audit key` prints it.
+  Note it somewhere the server can't change, and pass it as `--key` (or `ARMADA_AUDIT_KEY`) when
+  checking.
+- **Each checkpoint is an event** (`activity_log.checkpoint`), so event webhooks and syslog
+  forwarding carry it off the server with everything else.
+- **The server's own checks** compare the log with its stored checkpoints, so events removed from
+  the end now show as a break (`checkpoint N attests events up to X, but the log ends at Y`).
+- **The server's own checkpoints prove little against someone who controls the server**: they can
+  re-sign a rewritten log with the same key. What catches that is a copy kept elsewhere.
+
+### Keeping a copy elsewhere
+
+Use one or more of these; the setup check says if none is set up.
+
+- **`-audit-checkpoint-dir`**: the server appends each checkpoint to `armada-checkpoints.jsonl` in
+  this folder. Put it on storage the server's administrators can't rewrite (another host's share
+  with append-only or object-lock retention). If the file holds checkpoints the server doesn't
+  have (after restoring an older backup), the server stops appending and the setup check says so:
+  keep that file (it shows what was lost) and move it aside; a new one starts.
+- **`armadactl audit checkpoints --save FILE --key K`** from another machine (a daily job): it
+  appends the server's new checkpoints after checking each one's signature and that it continues
+  the last one saved. It refuses, changing nothing, if the server's history no longer matches.
+- **`-audit-syslog tls://siem:6514`**: every event, checkpoints included, goes to a syslog
+  collector as it happens (below).
+- **Event webhooks** for `activity_log.*` to a system someone else administers.
+
+**Checking:** `armadactl audit verify --checkpoints FILE --key K` downloads the whole log
+(`GET /api/v1/events/chain`), recomputes the chain on the machine it runs on, and checks it against
+the saved checkpoints: an edited event, events removed in the middle or from the end, a rewritten
+log, a checkpoint missing from the server or a different one in its place, or a chain that now
+starts earlier than a checkpoint said, are each reported. Events removed by retention after the
+newest saved checkpoint are a warning: retention is the usual reason, but the copy can't confirm it.
+Without `--checkpoints` it checks against the server's own (which, as above, a rewrite can fake).
+
+What this still can't show: events changed after the newest copied checkpoint (up to an hour,
+unless forwarded as they happen), and a server that never records an event in the first place.
+
+### Forwarding to a SIEM
+
+`-audit-syslog` sends every activity-log event, in order, as RFC 5424 syslog over TCP: with TLS
+(`tls://host:6514`, RFC 5425, checked against the system's CAs or `-audit-syslog-ca`) or without
+(`tcp://host:514`, only on a network you trust). Messages use facility `log audit`, severity
+notice (warning for `activity_log.broken` and `device.identity_suspect`), the event type as
+MSGID, and the event as JSON (with `id` and `hash`) as the message, framed by octet counting.
+
+The last event sent is stored in the database: after a restart or a lost connection, sending
+resumes after it, so an event may arrive twice (drop repeats by `id`) but isn't skipped. TCP doesn't
+confirm delivery, so messages written just before a connection broke can be lost; the server checks
+the connection is still open before each batch, which covers a collector that closed it. Event
+webhooks, which the receiver acknowledges, don't have that gap. A collector that is down shows in
+the setup check and as `armada_syslog_forward_ok 0`.
 
 ---
 

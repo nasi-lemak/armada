@@ -109,6 +109,13 @@ Commands:
          [--search TEXT] [--since DATE] [--until DATE] [--limit N] [--csv]
   events verify                              check the activity log's hash chain now (admin); prints the
                                              newest event's hash: keep a copy of it outside the server
+  audit key                                  the server's audit key (signs activity log checkpoints)
+  audit checkpoint                           sign a checkpoint of the activity log now
+  audit checkpoints [--save FILE] [--key K]  print the signed checkpoints, or append new ones to FILE
+                                             after checking they continue it (run from another machine)
+  audit verify [--checkpoints FILE] [--key K]
+                                             check the whole activity log here, against checkpoints
+                                             saved elsewhere: shows events removed or rewritten
 
 Monitoring and alerts:
   monitors list
@@ -285,6 +292,14 @@ type cli struct {
 	token  string
 	json   bool
 	out    io.Writer
+	errOut io.Writer // notes and warnings; os.Stderr if nil
+}
+
+func (c *cli) stderr() io.Writer {
+	if c.errOut != nil {
+		return c.errOut
+	}
+	return os.Stderr
 }
 
 func main() {
@@ -330,6 +345,8 @@ func (c *cli) run(args []string) error {
 		return c.doctor(append([]string{verb}, rest...))
 	case "installer":
 		return c.installer(append([]string{verb}, rest...))
+	case "audit":
+		return c.audit(verb, rest)
 	case "offboard":
 		return c.offboard(verb, rest)
 	case "devices", "device":

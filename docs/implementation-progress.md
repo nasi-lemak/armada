@@ -5,9 +5,27 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection done (P2-7b mTLS/hardware keys deferred); next P2-8 audit checkpoints.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection and P2-8 done (P2-7b mTLS/hardware keys deferred); next P2-9 input/resource audit.
 
 ## Log
+
+### 2026-12-10 — P2-8 audit integrity (done)
+
+- **What changed:** the activity log's head is signed hourly (and after retention) as a checkpoint
+  chained to the previous one, with a key derived from the signing key. Checkpoints are events, go
+  to an optional folder, and can be pulled and checked from another machine (`armadactl audit
+  checkpoints --save`). `armadactl audit verify` recomputes the whole chain off the server against
+  the saved copy. Events can be forwarded to a SIEM over RFC 5424 syslog (TLS), resuming from a
+  stored position.
+- **Behaviour decisions:** the audit key is derived rather than stored so backups and restores need
+  no change and it signs nothing else. The server never appends to a checkpoint file from another
+  history (after a restore) and `--save` never overwrites: the mismatch is the evidence. A
+  rewrite re-signed with the server's own key is accepted by the server's own checks (it can't know
+  better); the docs and setup check say a copy elsewhere is what matters.
+- **Limits:** TCP syslog can't confirm delivery (webhooks can); events after the newest copied
+  checkpoint aren't attested.
+- **Verified:** `go vet ./...`, `go test ./...`, upgrade test (migration 33), docs test, dashboard
+  smoke, the tests and mutations listed in the backlog entry.
 
 ### 2026-12-10 — P2-7 device identity: copied-key detection (done; P2-7b deferred)
 

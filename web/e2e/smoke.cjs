@@ -255,6 +255,14 @@ async function visit(page, who, hash, expectHeading) {
   if (narrowed < 1 || narrowed >= kinds.length) fail(`activity search: ${narrowed} of ${kinds.length}`);
   if (!admin.url().includes('q=globex')) fail('activity filters are not kept in the address');
 
+  // The tamper check line shows the newest signed checkpoint.
+  await api('POST', '/api/v1/events/checkpoints');
+  await api('POST', '/api/v1/events/integrity');
+  await visit(admin, 'admin', '#/activity', 'Activity');
+  await admin.waitForSelector('.integrity .badge.ok');
+  const integrity = await admin.textContent('.integrity');
+  if (!/Signed checkpoint \d+/.test(integrity)) fail(`tamper check line: ${integrity}`);
+
   // Import: preview, then apply, a CSV that renames an enrolled device by
   // serial and pre-registers a new serial.
   await visit(admin, 'admin', '#/enroll', 'Enrollment');

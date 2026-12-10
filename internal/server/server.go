@@ -26,6 +26,7 @@ import (
 
 	"github.com/nasi-lemak/armada/internal/api"
 	"github.com/nasi-lemak/armada/internal/attestation"
+	"github.com/nasi-lemak/armada/internal/eventchain"
 	"github.com/nasi-lemak/armada/internal/rollout"
 	"github.com/nasi-lemak/armada/internal/store"
 	"github.com/nasi-lemak/armada/web"
@@ -80,6 +81,14 @@ type Config struct {
 	MaxArtifactBytes int64
 	// EventRetention bounds the activity log.
 	EventRetention time.Duration
+	// CheckpointEvery is how often the activity log's head is signed (if
+	// anything happened); 0 turns checkpoints off. CheckpointDir, if set,
+	// is a folder (best on other storage) each checkpoint is appended to.
+	CheckpointEvery time.Duration
+	CheckpointDir   string
+	// Syslog forwards every activity-log event to a syslog collector
+	// (a SIEM), see SyslogConfig.
+	Syslog SyslogConfig
 	// DeviceKeyMaxAge, if set, rotates device keys older than this.
 	DeviceKeyMaxAge time.Duration
 	// DeviceCloneAction is what happens when a device's identity comes
@@ -217,6 +226,7 @@ func DefaultConfig() Config {
 		EngineInterval:         10 * time.Second,
 		MaxArtifactBytes:       2 << 30,
 		EventRetention:         30 * 24 * time.Hour,
+		CheckpointEvery:        time.Hour,
 		HistoryResolution:      5 * time.Minute,
 		HistoryRawRetention:    72 * time.Hour,
 		HistoryRetention:       90 * 24 * time.Hour,
@@ -260,6 +270,7 @@ type Server struct {
 	cfg         Config
 	store       *store.Store
 	signKey     ed25519.PrivateKey
+	auditKey    ed25519.PrivateKey // signs activity log checkpoints; derived from signKey
 	pubKey      ed25519.PublicKey
 	log         *slog.Logger
 	now         func() time.Time
@@ -312,6 +323,10 @@ type Server struct {
 	metrics *metrics
 	// eventChain is the last check of the activity log's hash chain.
 	eventChain eventChainState
+	// checkpoints signs and exports activity log checkpoints.
+	checkpoints checkpointState
+	// forward sends activity-log events to a syslog collector.
+	forward forwardState
 }
 
 // New opens the data directory (creating the database and signing key if
@@ -403,6 +418,7 @@ func New(cfg Config) (*Server, error) {
 		cfg:         cfg,
 		store:       st,
 		signKey:     key,
+		auditKey:    eventchain.DeriveKey(key.Seed()),
 		pubKey:      key.Public().(ed25519.PublicKey),
 		log:         cfg.Logger,
 		now:         func() time.Time { return time.Now().UTC() },
@@ -447,8 +463,19 @@ func New(cfg Config) (*Server, error) {
 	if s.cfg.NotifyRetryMax < s.cfg.NotifyRetryBase {
 		s.cfg.NotifyRetryMax = max(def.NotifyRetryMax, s.cfg.NotifyRetryBase)
 	}
+	if s.cfg.CheckpointDir != "" {
+		if err := os.MkdirAll(s.cfg.CheckpointDir, 0o755); err != nil {
+			st.Close()
+			return nil, fmt.Errorf("checkpoint folder: %w", err)
+		}
+	}
+	s.checkpoints.exported = -1
 	s.startOutbox()
 	s.startEventHooks()
+	if err := s.startForwarder(); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -461,6 +488,7 @@ func (s *Server) Close() error {
 		s.bg.Wait()
 		s.stopOutbox()
 		s.stopEventHooks()
+		s.stopForwarder()
 		err = s.store.Close()
 	})
 	return err
@@ -636,6 +664,9 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/v1/offboarding", s.stepUp("offboard a customer", s.handleOffboard))
 	admin("GET /api/v1/offboarding/export", s.handleOffboardExport)
 	admin("POST /api/v1/events/integrity", s.handleCheckEventIntegrity)
+	admin("GET /api/v1/events/checkpoints", s.handleListCheckpoints)
+	admin("POST /api/v1/events/checkpoints", s.handleMakeCheckpoint)
+	admin("GET /api/v1/events/chain", s.handleEventChain)
 	viewer(scopedOK, "GET /api/v1/devices/{id}/timeline", s.handleDeviceTimeline)
 	viewer(scopedOK, "GET /api/v1/registrations", s.handleListRegistrations)
 	viewer(scopedOK, "GET /api/v1/labels", s.handleLabels)
@@ -893,8 +924,13 @@ func (s *Server) Run(ctx context.Context) {
 			if err := s.store.PruneOutages(ctx, s.now().Add(-s.cfg.HistoryRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune outages failed", "err", err)
 			}
-			if err := s.store.PruneEvents(ctx, s.now().Add(-s.cfg.EventRetention)); err != nil && ctx.Err() == nil {
+			if pruned, err := s.store.PruneEvents(ctx, s.now().Add(-s.cfg.EventRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune events failed", "err", err)
+			} else if pruned && s.cfg.CheckpointEvery > 0 {
+				// Attest the chain's new start right away.
+				if _, err := s.makeCheckpoint(ctx); err != nil && ctx.Err() == nil && !errors.As(err, new(errChainBroken)) {
+					s.log.Error("activity log checkpoint failed", "err", err)
+				}
 			}
 			if err := s.store.PruneNotificationOutbox(ctx, time.Now().Add(-outboxDeliveredRetention), time.Now().Add(-outboxDeadRetention)); err != nil && ctx.Err() == nil {
 				s.log.Error("prune notification outbox failed", "err", err)
@@ -908,6 +944,7 @@ func (s *Server) Run(ctx context.Context) {
 			s.eventChainTick(ctx) // daily, and on start
 			s.keyAgeTick(ctx)
 		}
+		s.checkpointTick(ctx)
 		select {
 		case <-ctx.Done():
 			return

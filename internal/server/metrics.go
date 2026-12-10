@@ -39,6 +39,8 @@ type metrics struct {
 	tickErrors atomic.Uint64
 	lastTick   atomic.Int64  // unix nanoseconds when the last tick ended
 	tickNanos  atomic.Uint64 // how long it took
+
+	checkpoints atomic.Uint64 // activity log checkpoints signed
 }
 
 type requestKey struct {
@@ -331,6 +333,23 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		e.gauge("armada_activity_log_intact", "1 if the activity log's hash chain was intact at the last check (daily).", intact)
 		e.gauge("armada_activity_log_checked_time_seconds", "When the activity log's hash chain was last checked (Unix time).", float64(c.CheckedAt.Unix()))
+	}
+	e.counter("armada_activity_log_checkpoints_total", "Activity log checkpoints signed since the server started.", float64(s.metrics.checkpoints.Load()))
+	if s.cfg.CheckpointDir != "" {
+		ok := 1.0
+		if s.checkpointExportError() != nil {
+			ok = 0
+		}
+		e.gauge("armada_activity_log_checkpoint_export_ok", "1 if the last export of checkpoints to -audit-checkpoint-dir worked.", ok)
+	}
+	if on, lastErr := s.forwardStatus(); on {
+		ok := 1.0
+		if lastErr != "" {
+			ok = 0
+		}
+		e.gauge("armada_syslog_forward_ok", "1 if the last attempt to forward events to syslog worked.", ok)
+		e.counter("armada_syslog_forwarded_total", "Events forwarded to syslog since the server started.", float64(s.forward.sent.Load()))
+		e.counter("armada_syslog_forward_errors_total", "Failed attempts to forward events to syslog.", float64(s.forward.errors.Load()))
 	}
 
 	// Sites reporting to this server.

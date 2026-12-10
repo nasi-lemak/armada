@@ -279,6 +279,26 @@ CREATE TABLE IF NOT EXISTS device_identity (
 	alert_at INTEGER NOT NULL DEFAULT 0
 );
 `},
+	{Version: 33, Name: "activity log checkpoints", SQL: `
+CREATE TABLE IF NOT EXISTS event_checkpoints (
+	seq INTEGER PRIMARY KEY,
+	at INTEGER NOT NULL,
+	head_id INTEGER NOT NULL,
+	head_hash TEXT NOT NULL,
+	starts_after_id INTEGER NOT NULL,
+	start_hash TEXT NOT NULL,
+	events INTEGER NOT NULL,
+	prev TEXT NOT NULL,
+	hash TEXT NOT NULL,
+	key_id TEXT NOT NULL,
+	signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_forwarders (
+	name TEXT PRIMARY KEY,
+	last_id INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL DEFAULT 0
+);
+`},
 	// Append new migrations here.
 }
 

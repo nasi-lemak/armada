@@ -91,6 +91,7 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		checkChannels(channels, failures, outbox, time.Now()),
 		checkEventHooks(hooks, hookOutbox, time.Now()),
 		s.checkActivityLog(),
+		s.checkAuditCopy(ctx, hooks),
 		s.checkReleaseTrust(ctx),
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
@@ -357,6 +358,41 @@ func (s *Server) checkActivityLog() api.SetupCheck {
 			"Compare with a backup and an exported copy of the log; see docs/operations.md.", "#/activity")
 	}
 	return setupCheck(id, title, api.SetupOK, "The hash chain was intact when checked "+ago(s.now(), st.CheckedAt)+".", "", "")
+}
+
+// checkAuditCopy reports whether checkpoints and events leave the server.
+func (s *Server) checkAuditCopy(ctx context.Context, hooks []*api.EventHook) api.SetupCheck {
+	const id, title = "audit-copy", "Activity log copy"
+	if s.cfg.CheckpointEvery <= 0 {
+		return setupCheck(id, title, api.SetupWarn, "Checkpoints are off (-audit-checkpoint-every 0): nothing attests the activity log, so whoever controls the server can rewrite it whole.",
+			"Turn checkpoints back on (the default is hourly); see docs/security.md (Activity log).", "")
+	}
+	if err := s.checkpointExportError(); err != nil {
+		return setupCheck(id, title, api.SetupWarn, "Checkpoints can't be written to "+s.cfg.CheckpointDir+": "+err.Error()+".",
+			"Fix the folder (space, permissions, mount); the server catches up on its own.", "")
+	}
+	if on, lastErr := s.forwardStatus(); on && lastErr != "" {
+		return setupCheck(id, title, api.SetupWarn, "Events can't be forwarded to syslog: "+lastErr+".",
+			"Check the collector and the network; forwarding resumes where it stopped.", "")
+	}
+	var where []string
+	if s.cfg.CheckpointDir != "" {
+		where = append(where, "checkpoints to "+s.cfg.CheckpointDir)
+	}
+	if on, _ := s.forwardStatus(); on {
+		where = append(where, "events to syslog")
+	}
+	for _, h := range hooks {
+		if h.Enabled && scopeEmpty(h.ClientScope) && hookWants(h, store.CheckpointEventType) {
+			where = append(where, "checkpoints to event webhooks")
+			break
+		}
+	}
+	if len(where) == 0 {
+		return setupCheck(id, title, api.SetupInfo, "The activity log is signed hourly, but the checkpoints stay on this server: someone who controls it could rewrite the log and its checkpoints together.",
+			"Keep a copy elsewhere: -audit-checkpoint-dir on other storage, -audit-syslog to a SIEM, or armadactl audit checkpoints --save from another machine.", "")
+	}
+	return setupCheck(id, title, api.SetupOK, "Copies leave the server: "+strings.Join(where, ", ")+".", "", "")
 }
 
 // checkReleaseTrust reports the release root and delegations.

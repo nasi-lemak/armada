@@ -22,6 +22,11 @@
 | `-history-resolution` | `ARMADA_HISTORY_RESOLUTION` | `5m` (0 disables history) |
 | `-history-raw-retention` | `ARMADA_HISTORY_RAW_RETENTION` | `72h` |
 | `-event-retention` | `ARMADA_EVENT_RETENTION` | `720h` (30 days of activity log; `8760h` for a year) |
+| `-audit-checkpoint-every` | `ARMADA_AUDIT_CHECKPOINT_EVERY` | `1h`: sign a [checkpoint](security.md#checkpoints) of the activity log this often, if anything happened (`0`: off) |
+| `-audit-checkpoint-dir` | `ARMADA_AUDIT_CHECKPOINT_DIR` | — (append each checkpoint to `armada-checkpoints.jsonl` here; use storage the server's administrators can't rewrite) |
+| `-audit-syslog` | `ARMADA_AUDIT_SYSLOG` | — (forward every activity-log event to a [syslog collector](security.md#forwarding-to-a-siem): `tls://host:6514` or `tcp://host:514`) |
+| `-audit-syslog-ca` | `ARMADA_AUDIT_SYSLOG_CA` | — (PEM CA certificates for the collector, instead of the system's) |
+| `-audit-syslog-hostname` | `ARMADA_AUDIT_SYSLOG_HOSTNAME` | this machine's name (HOSTNAME in syslog messages) |
 | `-device-clone-action` | `ARMADA_DEVICE_CLONE_ACTION` | `alert` (when a device's key seems to be used by two machines: `alert` raises an alert; `block` also refuses the device until an admin clears it; see [copied keys](security.md#copied-keys)) |
 | `-device-key-max-age` | `ARMADA_DEVICE_KEY_MAX_AGE` | — (give devices a new key when theirs is older than this, e.g. `2160h`; see [device keys](security.md#device-keys)) |
 | `-history-retention` | `ARMADA_HISTORY_RETENTION` | `2160h` (90 days) |

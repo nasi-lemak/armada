@@ -1600,6 +1600,7 @@ func (s *Server) logEvent(ctx context.Context, typ, deviceID, deploymentID, msg 
 		return
 	}
 	s.wakeHooks() // the webhook fan-out picks it up from the log
+	s.wakeForward()
 }
 
 // visibleDeviceIDs is the set of devices a principal may see (in its view).

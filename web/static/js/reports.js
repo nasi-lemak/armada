@@ -231,10 +231,14 @@ function integrityLine() {
       if (r) show(r);
     } }, 'Check now');
     const head = st.head_id ? ` Newest: #${st.head_id}, ${st.head_hash.slice(0, 12)}.` : '';
+    const cp = st.last_checkpoint;
+    const signed = cp ? ` Signed checkpoint ${cp.seq} ${ago(cp.time)} (key ${cp.key_id}).` : '';
+    const warnings = (st.warnings || []).map(w => h('div', { class: 'muted' }, '⚠ ', w));
     replace(line, st.intact
       ? h('span', {}, h('span', { class: 'badge ok' }, '✓ Tamper check passed'),
-        ` ${st.checked.toLocaleString()} events checked ${ago(st.checked_at)}.${head} `, check)
-      : h('div', { class: 'callout bad-callout' }, h('strong', {}, 'The activity log was changed outside Armada. '), st.problem, ' ', check));
+        ` ${st.checked.toLocaleString()} events checked ${ago(st.checked_at)}.${head}${signed} `, check, warnings)
+      : h('div', { class: 'callout bad-callout' }, h('strong', {}, 'The activity log was changed outside Armada. '),
+        (st.problems && st.problems.length ? st.problems : [st.problem]).join(' '), ' ', check));
   };
   guard(() => api('GET', '/api/v1/events/integrity')).then(st => { if (st) show(st); });
   return line;
