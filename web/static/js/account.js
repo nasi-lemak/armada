@@ -100,7 +100,7 @@ function twoFactorCard() {
 async function viewAccount(root) {
   const tokens = h('div', { class: 'card flush' });
   const created = h('div', {});
-  append(root, pageHead('My account', [me.user ? me.user.email : me.name, ' · ', me.grants && me.grants.length > 1 ? grantsText(me.grants) : me.role + (me.scoped ? ' · devices with ' + scopesText(me) : ' · whole fleet')]));
+  append(root, pageHead('My account', [me.user ? me.user.email : me.name, ' · ', detailedGrants(me) ? grantsText(me.grants) : me.role + (me.scoped ? ' · devices with ' + scopesText(me) : ' · whole fleet')]));
   if (!me.user) {
     append(root, h('div', { class: 'card' }, h('p', {}, 'You are signed in with the server admin token. ',
       atLeast('admin') ? [h('a', { href: '#/users' }, 'Add a user'), ' for each person, so actions are attributed to them and access can be revoked individually.'] : null)));

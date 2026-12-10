@@ -26,6 +26,14 @@ func (c *cli) whoami() error {
 		scope = scopeString(me.Scope)
 	}
 	fmt.Fprintf(c.out, "%s\nrole:  %s\nscope: %s\n", me.Name, me.Role, scope)
+	if len(me.Grants) > 1 || (len(me.Grants) == 1 && len(me.Grants[0].Permissions) > 0) {
+		for _, g := range me.Grants {
+			fmt.Fprintf(c.out, "grant: %s\n", grantString(g))
+		}
+	}
+	if me.Permissions != nil && len(me.Permissions) < len(api.Permissions) {
+		fmt.Fprintf(c.out, "permissions: %s\n", strings.Join(me.Permissions, ", "))
+	}
 	return nil
 }
 
@@ -112,7 +120,7 @@ func (c *cli) users(verb string, args []string) error {
 			if len(u.Grants) > 0 {
 				var parts []string
 				for _, g := range u.Grants {
-					parts = append(parts, g.Role+" on "+scopeString(g.Scope))
+					parts = append(parts, grantString(g))
 				}
 				access = strings.Join(parts, "; ")
 			}
@@ -237,7 +245,7 @@ func (c *cli) users(verb string, args []string) error {
 		if len(u.Grants) > 0 {
 			var parts []string
 			for _, g := range u.Grants {
-				parts = append(parts, g.Role+" on "+scopeString(g.Scope))
+				parts = append(parts, grantString(g))
 			}
 			access = strings.Join(parts, "; ")
 		}
@@ -469,9 +477,13 @@ func (c *cli) groups(verb string, args []string) error {
 			if m.FromFlag {
 				src = "-oidc-group-roles"
 			}
-			rows = append(rows, []string{m.ID, m.Group, m.Role, scopeString(m.Scope), src})
+			perms := "all"
+			if len(m.Permissions) > 0 {
+				perms = strings.Join(m.Permissions, ",")
+			}
+			rows = append(rows, []string{m.ID, m.Group, m.Role, scopeString(m.Scope), perms, src})
 		}
-		c.table("ID\tGROUP\tROLE\tDEVICES\tSET BY", rows)
+		c.table("ID\tGROUP\tROLE\tDEVICES\tPERMISSIONS\tSET BY", rows)
 		return nil
 	case "map", "set", "add":
 		fs := flag.NewFlagSet("groups map", flag.ContinueOnError)
@@ -479,6 +491,7 @@ func (c *cli) groups(verb string, args []string) error {
 		role := fs.String("role", "", "")
 		var scope multiFlag
 		fs.Var(&scope, "scope", "")
+		only := fs.String("only", "", "")
 		if _, err := parse(fs, args); err != nil {
 			return err
 		}
@@ -489,7 +502,7 @@ func (c *cli) groups(verb string, args []string) error {
 		if err != nil {
 			return err
 		}
-		body := api.GroupMapping{Group: *group, Role: *role, Scope: api.Selector{Labels: labels}}
+		body := api.GroupMapping{Group: *group, Role: *role, Scope: api.Selector{Labels: labels}, Permissions: splitPerms(*only)}
 		var ms []api.GroupMapping
 		if err := c.do("GET", "/api/v1/group-mappings", nil, &ms); err != nil {
 			return err
@@ -504,7 +517,7 @@ func (c *cli) groups(verb string, args []string) error {
 		if err := c.do(method, path, body, &out); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.out, "members of %s: %s, %s (members updated now)\n", out.Group, out.Role, scopeString(out.Scope))
+		fmt.Fprintf(c.out, "members of %s: %s (members updated now)\n", out.Group, grantString(api.Grant{Role: out.Role, Scope: out.Scope, Permissions: out.Permissions}))
 		return nil
 	case "unmap", "delete", "rm":
 		if err := need(args, 1, "mapping id or group"); err != nil {
@@ -524,12 +537,13 @@ func (c *cli) groups(verb string, args []string) error {
 	return fmt.Errorf("unknown groups command %q", verb)
 }
 
-// parseGrants reads --grant ROLE[:K=V,K=V] values.
+// parseGrants reads --grant ROLE[/PERM+PERM][:K=V,K=V] values.
 func parseGrants(vals []string) ([]api.Grant, error) {
 	var out []api.Grant
 	for _, v := range vals {
 		role, labels, _ := strings.Cut(v, ":")
-		g := api.Grant{Role: strings.TrimSpace(role)}
+		role, perms, _ := strings.Cut(role, "/")
+		g := api.Grant{Role: strings.TrimSpace(role), Permissions: splitPerms(perms)}
 		if labels != "" {
 			ls, err := labelsOf(strings.Split(labels, ","))
 			if err != nil {
@@ -540,6 +554,24 @@ func parseGrants(vals []string) ([]api.Grant, error) {
 		out = append(out, g)
 	}
 	return out, nil
+}
+
+// splitPerms reads "actions+logs" (or commas) as a permission list.
+func splitPerms(v string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == '+' || r == ',' }) {
+		out = append(out, strings.TrimSpace(p))
+	}
+	return out
+}
+
+// grantString shows a grant: "operator on customer=acme (only actions, logs)".
+func grantString(g api.Grant) string {
+	s := g.Role + " on " + scopeString(g.Scope)
+	if len(g.Permissions) > 0 {
+		s += " (only " + strings.Join(g.Permissions, ", ") + ")"
+	}
+	return s
 }
 
 // forText shows who an alert rule or channel belongs to.

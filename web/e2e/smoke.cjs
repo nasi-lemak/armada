@@ -39,6 +39,7 @@ async function seed() {
     keys[customer] = er.device_key;
   }
   await api('POST', '/api/v1/users', { email: 'it@acme.example', role: 'operator', scope: { labels: { customer: 'acme' } }, password: 'smoke-test-password' });
+  await api('POST', '/api/v1/users', { email: 'l1@vendor.example', role: 'operator', password: 'smoke-test-password' });
 
   // acme's broker reports a Mosquitto certificate expiring in 20 days.
   const day = 24 * 3600e3;
@@ -119,6 +120,16 @@ async function visit(page, who, hash, expectHeading) {
     if (hash === '#/users') {
       const users = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
       if (!users.some(u => u.includes('it@acme.example'))) fail('admin: users page does not list the client account');
+      // Narrow a user to some permissions in the access editor.
+      const l1 = admin.locator('#view tr:has-text("l1@vendor.example")').first();
+      await l1.getByRole('button', { name: 'Access', exact: true }).click();
+      const editor = admin.locator('#view tr:not(.hidden) .access-editor');
+      await editor.locator('input[aria-label="Permissions"]').fill('actions logs');
+      await editor.locator('button:has-text("Save access")').click();
+      await admin.waitForSelector('#view tr:has-text("l1@vendor.example"):has-text("only actions, logs")', { timeout: 5000 })
+        .catch(e => fail('the access editor did not save permissions' + why(e)));
+      const l1User = (await api('GET', '/api/v1/users')).find(u => u.email === 'l1@vendor.example');
+      if (!l1User || JSON.stringify(l1User.grants) !== JSON.stringify([{ role: 'operator', scope: {}, permissions: ['actions', 'logs'] }])) fail(`saved grants: ${JSON.stringify(l1User && l1User.grants)}`);
       // Offboarding preview lists the customer's devices and changes nothing.
       await admin.fill('input[aria-label="Customer labels"]', 'customer=acme');
       await admin.click('button:has-text("Preview")');

@@ -28,7 +28,7 @@ const (
 func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	d, ok := s.loadDevice(w, r)
-	if !ok || !needDeviceRole(w, r, d, api.RoleSupport) {
+	if !ok || !needDeviceRole(w, r, d, api.RoleSupport) || !needDevicePermission(w, r, d, api.PermLogs, api.RoleSupport) {
 		return
 	}
 	s.decorate(d)

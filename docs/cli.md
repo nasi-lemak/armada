@@ -43,7 +43,7 @@ armadactl config list|get|apply -f FILE|enable|disable|delete
 armadactl groups [list|map --group G --role R [--scope K=V]...|unmap G]
 armadactl scim tokens [list|create --name N|revoke ID]
 armadactl whoami
-armadactl users list|create|set|delete      (create --sso-only; set --grant ROLE[:K=V], --reset-2fa, --unlink-sso)
+armadactl users list|create|set|delete      (create --sso-only; set --grant ROLE[/PERM+PERM][:K=V], --reset-2fa, --unlink-sso)
 armadactl me password
 armadactl me tokens [list|create --name N|revoke ID]
 ```

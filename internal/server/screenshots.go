@@ -96,7 +96,7 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "action not found")
 		return
 	}
-	if !needDeviceRole(w, r, d, api.RoleOperator) {
+	if !needDeviceRole(w, r, d, api.RoleOperator) || !needDevicePermission(w, r, d, actionPermission(a.Type), api.RoleOperator) {
 		return
 	}
 	path, err := s.attachmentPath(a.ID)

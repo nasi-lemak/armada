@@ -56,6 +56,42 @@ armadactl users set sam@vendor.com --grant viewer --grant operator:customer=acme
 Admin is always fleet-wide. A person whose grants are all for some clients is a client account: no
 fleet-wide pages at all.
 
+**Permissions.** A grant can also be limited to some permissions, for least privilege: an operator
+who reboots and reads logs but never runs commands, a release manager who uploads and deploys but
+doesn't approve, an admin who runs the fleet but doesn't manage access. A grant without a list has
+everything its role allows (so nothing changes until you set one). Each permission needs at least
+the role shown:
+
+| Permission | Least role | Covers |
+|---|---|---|
+| `audit` | viewer | the activity log |
+| `actions` | support | reboot, restart the agent, network check, check in now, lock; service-restart fixes |
+| `logs` | support | fetching logs; support bundles |
+| `screenshots` | support (viewing: operator) | taking and viewing screenshots |
+| `exec` | operator | commands: `exec` actions (instant, bulk, scheduled), command fixes, command checks (admin) |
+| `wipe` | operator | factory-resetting Android devices |
+| `releases` | operator | uploading, deleting and downloading releases |
+| `deploy` | operator | starting, previewing and steering rollouts; freezes |
+| `approve` | operator | approving rollouts |
+| `certs` | operator | renewing, uploading and emailing certificates; certificate policies |
+| `config` | operator | changing configuration profiles |
+| `access` | admin | users, group mappings, provisioning tokens, sites, customer offboarding |
+
+Everything else (labels, maintenance, alert rules, channels…) follows the role alone. A permission
+counts only on the grant that gives the role an operation needs: a fleet-wide viewer grant plus an
+operator grant for Acme without `exec` doesn't add up to `exec`. Set permissions in **Access** on
+the Users page (the Permissions box; empty means all), or:
+
+```bash
+armadactl users set l1@vendor.com --grant operator/actions+logs
+armadactl users set rm@vendor.com --grant operator/releases+deploy+audit
+armadactl users set sam@vendor.com --grant viewer --grant operator/actions:customer=acme
+```
+
+`armadactl whoami` and `GET /api/v1/me` (`permissions`) show what you have. Changes are recorded in
+the activity log (`user.updated`, `group.mapping`), and the OpenAPI description names each route's
+permission (`x-armada-permission`).
+
 **Tokens for scripts.** Each user can create personal API tokens (`ut_…`) on **My account** or with
 `armadactl me tokens create --name ci`. A token acts as its owner with the same role and scope, and
 stops working when it is revoked or the user is disabled or deleted. Pass it to the CLI with `--token`
@@ -237,6 +273,7 @@ Add them under **Users → Group mappings**, or with the CLI:
 ```bash
 armadactl groups map --group "Acme IT" --role operator --scope customer=acme
 armadactl groups map --group "Fleet Ops" --role operator
+armadactl groups map --group "Release Managers" --role operator --only releases+deploy+audit
 armadactl groups
 ```
 

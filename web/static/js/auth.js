@@ -10,8 +10,8 @@ async function loadMe() {
   document.body.dataset.scoped = String(!!me.scoped);
   document.body.dataset.fleetRole = me.fleet_role || '';
   const who = me.user ? (me.user.name || me.user.email) : me.name;
-  replace($('#whoami'), who, h('span', { class: 'role muted', title: me.grants && me.grants.length > 1 ? grantsText(me.grants) : '' },
-    ' · ' + (me.grants && me.grants.length > 1 ? 'per-client access' : me.role + (me.scoped ? ' · ' + scopesText(me) : ''))));
+  replace($('#whoami'), who, h('span', { class: 'role muted', title: detailedGrants(me) ? grantsText(me.grants) : '' },
+    ' · ' + (detailedGrants(me) ? 'per-client access' : me.role + (me.scoped ? ' · ' + scopesText(me) : ''))));
   return me;
 }
 
@@ -27,10 +27,11 @@ function accessEditor(u, save, close) {
     roleSel.value = g.role;
     const labels = h('input', { placeholder: 'empty = whole fleet, or customer=acme', 'aria-label': 'Devices (labels)',
       value: sortedEntries((g.scope && g.scope.labels) || {}).map(([k, v]) => k + '=' + v).join(' ') });
+    const perms = permissionsInput(g.permissions, 'Permissions');
     const sync = () => { labels.disabled = roleSel.value === 'admin'; if (labels.disabled) labels.value = ''; };
     roleSel.addEventListener('change', sync);
-    const row = h('div', { class: 'inline' }, roleSel, labels, h('button', { class: 'btn small ghost', type: 'button', onclick: () => row.remove() }, 'Remove'));
-    row.read = () => ({ role: roleSel.value, scope: { labels: parseLabels(labels.value) } });
+    const row = h('div', { class: 'inline' }, roleSel, labels, perms, h('button', { class: 'btn small ghost', type: 'button', onclick: () => row.remove() }, 'Remove'));
+    row.read = () => ({ role: roleSel.value, scope: { labels: parseLabels(labels.value) }, permissions: parsePermissions(perms.value) });
     sync();
     rowsBox.append(row);
   };
@@ -41,10 +42,10 @@ function accessEditor(u, save, close) {
     let gs;
     try { gs = [...rowsBox.children].map(r => r.read()); } catch (err) { return toast(err.message, true); }
     if (!gs.length) return toast('Give at least one grant', true);
-    save(gs.length === 1 ? { grants: [], role: gs[0].role, scope: gs[0].scope } : { grants: gs });
+    save(gs.length === 1 && !gs[0].permissions.length ? { grants: [], role: gs[0].role, scope: gs[0].scope } : { grants: gs });
     close();
   } },
-  h('div', { class: 'muted' }, `Access for ${u.email}: a role on each set of devices. On a device, the highest matching role applies; a row with no labels covers the whole fleet (and fleet-wide pages such as releases and rollouts).`),
+  h('div', { class: 'muted' }, `Access for ${u.email}: a role on each set of devices. On a device, the highest matching role applies; a row with no labels covers the whole fleet (and fleet-wide pages such as releases and rollouts). Leave permissions empty for everything the role allows, or list some to allow only those (${PERMISSIONS.join(', ')}).`),
   rowsBox,
   h('div', { class: 'btn-row' }, h('button', { class: 'btn small', type: 'button', onclick: () => addRow() }, 'Add client'),
     h('button', { class: 'btn small primary', type: 'submit' }, 'Save access'),
@@ -64,8 +65,32 @@ function roleForDevice(d) {
   }
   return best;
 }
+// detailedGrants: the user's access needs more than a role and scope to describe.
+function detailedGrants(m) {
+  const gs = (m && m.grants) || [];
+  return gs.length > 1 || (gs.length === 1 && (gs[0].permissions || []).length > 0);
+}
 function grantsText(gs) {
-  return gs.map(g => g.role + ' on ' + (scopeText(g.scope) || 'the whole fleet')).join(' · ');
+  return gs.map(g => g.role + ' on ' + (scopeText(g.scope) || 'the whole fleet') + permissionsNote(g.permissions)).join(' · ');
+}
+// Permissions narrow what a grant's role allows (empty: all of them).
+const PERMISSIONS = ['actions', 'logs', 'screenshots', 'exec', 'wipe', 'releases', 'deploy', 'approve', 'certs', 'config', 'audit', 'access'];
+function permissionsInput(current, label) {
+  return h('input', { placeholder: 'all permissions, or e.g. actions logs', 'aria-label': label, value: (current || []).join(' ') });
+}
+function parsePermissions(v) {
+  const ps = v.split(/[\s,+]+/).filter(Boolean);
+  const bad = ps.find(p => !PERMISSIONS.includes(p));
+  if (bad) throw new Error(`Unknown permission "${bad}": use ${PERMISSIONS.join(', ')}`);
+  return ps;
+}
+function permissionsNote(ps) {
+  return ps && ps.length ? ' (only ' + ps.join(', ') + ')' : '';
+}
+// can reports whether the signed-in user has a permission on some devices
+// (for hiding controls; the server checks every request).
+function can(perm) {
+  return !me || !me.permissions || me.permissions.includes(perm);
 }
 // scopesText describes several scopes (a device in any of them is visible).
 function scopesText(m) {

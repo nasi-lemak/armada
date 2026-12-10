@@ -156,6 +156,9 @@ func (s *Server) saveMonitor(w http.ResponseWriter, r *http.Request, m *api.Moni
 			writeError(w, http.StatusForbidden, "command checks run code as root on devices; only admins can create or change them")
 			return
 		}
+		if !needPermission(w, r, api.PermExec, api.RoleAdmin, true) || !s.requireStepUp(w, r, "set up a command check") {
+			return
+		}
 	}
 	m.Name = strings.TrimSpace(m.Name)
 	if m.Name == "" || len(m.Name) > 64 {

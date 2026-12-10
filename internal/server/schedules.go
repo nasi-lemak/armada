@@ -232,7 +232,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &sa) {
 		return
 	}
-	if !s.groupExists(w, r, sa.Selector) || !s.scheduleStepUp(w, r, &sa) {
+	if !s.groupExists(w, r, sa.Selector) || !s.scheduleAllowed(w, r, &sa) {
 		return
 	}
 	existing, err := s.store.ListScheduledActions(ctx)
@@ -337,7 +337,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &sa) {
 		return
 	}
-	if !s.groupExists(w, r, sa.Selector) || !s.scheduleStepUp(w, r, &sa) {
+	if !s.groupExists(w, r, sa.Selector) || !s.scheduleAllowed(w, r, &sa) {
 		return
 	}
 	sa.ID, sa.CreatedBy, sa.CreatedAt, sa.LastRun = old.ID, old.CreatedBy, old.CreatedAt, old.LastRun
@@ -365,7 +365,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	sa, ok := s.loadSchedule(w, r, true)
-	if !ok || !s.scheduleStepUp(w, r, sa) {
+	if !ok || !s.scheduleAllowed(w, r, sa) {
 		return
 	}
 	who := principalFrom(ctx).name
@@ -401,11 +401,13 @@ func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// scheduleStepUp asks for a step-up before scheduling (or running now) a
-// command on devices: it runs on many devices later, as its author.
-func (s *Server) scheduleStepUp(w http.ResponseWriter, r *http.Request, sa *api.ScheduledAction) bool {
-	if sa.Operation != api.ActionExec {
-		return true
+// scheduleAllowed checks the caller may schedule (or run now) sa's
+// operation: their grant must allow it, and a command on devices needs a
+// step-up, since it runs on many devices later, as its author.
+func (s *Server) scheduleAllowed(w http.ResponseWriter, r *http.Request, sa *api.ScheduledAction) bool {
+	exec := sa.Operation == api.ActionExec
+	if !needPermission(w, r, actionPermission(sa.Operation), api.RoleOperator, exec) {
+		return false
 	}
-	return s.requireStepUp(w, r, "schedule a command on devices")
+	return !exec || s.requireStepUp(w, r, "schedule a command on devices")
 }

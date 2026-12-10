@@ -30,23 +30,24 @@ async function viewUsers(root) {
     const rIn = h('select', { 'aria-label': 'Role for group' }, Object.keys(ROLE_HELP).map(r => h('option', { value: r }, r)));
     rIn.value = 'operator';
     const lIn = h('input', { placeholder: 'empty = whole fleet, or customer=acme', 'aria-label': 'Devices for group' });
+    const pIn = permissionsInput([], 'Permissions for group');
     const syncAdmin = () => { lIn.disabled = rIn.value === 'admin'; if (lIn.disabled) lIn.value = ''; };
     rIn.addEventListener('change', syncAdmin);
     replace(mapBox, h('h2', {}, 'Group mappings'),
       h('p', { class: 'muted' }, 'Give members of a directory group (from SCIM, or the SSO groups claim) a role, and optionally limit them to some devices: a client account per customer group. Someone in several groups gets each group\'s role on that group\'s devices (operator for one client, viewer for another). Once any mapping exists, directory users in no mapped group can\'t sign in.'),
       ms.length ? table(['Group', 'Role', 'Devices', ''], ms.map(m => h('tr', {},
         h('td', {}, h('strong', {}, m.group), m.from_flag ? h('div', { class: 'muted' }, 'from -oidc-group-roles') : null),
-        h('td', {}, m.role),
+        h('td', {}, m.role, m.permissions && m.permissions.length ? h('div', { class: 'muted' }, 'only ' + m.permissions.join(', ')) : null),
         h('td', {}, scopeText(m.scope) ? labelChips(m.scope.labels) : h('span', { class: 'muted' }, 'whole fleet')),
         h('td', {}, m.from_flag ? null : h('button', { class: 'btn small danger', onclick: async () => {
           if (confirm(`Remove the mapping for ${m.group}? Its members lose the access it gave at once.`) && await guard(() => api('DELETE', '/api/v1/group-mappings/' + m.id), 'Mapping removed') !== undefined) { refreshMappings(); refresh(); }
         } }, 'Remove'))))) : null,
       h('form', { class: 'inline mt', onsubmit: async e => {
         e.preventDefault();
-        let labels;
-        try { labels = parseLabels(lIn.value); } catch (err) { return toast(err.message, true); }
-        if (await guard(() => api('POST', '/api/v1/group-mappings', { group: gIn.value.trim(), role: rIn.value, scope: { labels } }), 'Mapping saved — members updated')) { refreshMappings(); refresh(); }
-      } }, gIn, rIn, lIn, h('button', { class: 'btn', type: 'submit' }, 'Add mapping')));
+        let labels, permissions;
+        try { labels = parseLabels(lIn.value); permissions = parsePermissions(pIn.value); } catch (err) { return toast(err.message, true); }
+        if (await guard(() => api('POST', '/api/v1/group-mappings', { group: gIn.value.trim(), role: rIn.value, scope: { labels }, permissions }), 'Mapping saved — members updated')) { refreshMappings(); refresh(); }
+      } }, gIn, rIn, lIn, pIn, h('button', { class: 'btn', type: 'submit' }, 'Add mapping')));
     syncAdmin();
   }
   const scimBox = h('div', { class: 'card' });
@@ -116,7 +117,8 @@ async function viewUsers(root) {
           h('td', {}, u.no_group_access ? [badge('no access'), h('div', { class: 'muted' }, u.group_managed ? 'in no mapped group' : 'set access by hand')]
             : [multi
               ? h('ul', { class: 'grants' }, u.grants.map(g => h('li', {}, h('strong', {}, g.role), ' ',
-                scopeText(g.scope) ? labelChips(g.scope.labels) : h('span', { class: 'muted' }, 'whole fleet'))))
+                scopeText(g.scope) ? labelChips(g.scope.labels) : h('span', { class: 'muted' }, 'whole fleet'),
+                g.permissions && g.permissions.length ? h('span', { class: 'muted' }, ' only ' + g.permissions.join(', ')) : null)))
               : scopeText(u.scope) ? labelChips(u.scope.labels) : h('span', { class: 'muted' }, 'whole fleet'),
             u.group_managed ? h('div', { class: 'muted', title: (u.groups || []).join(', ') }, 'from groups') : null]),
           h('td', { class: 'nowrap' }, u.last_login_at ? ago(u.last_login_at) : h('span', { class: 'muted' }, 'never')),

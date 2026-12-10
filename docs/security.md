@@ -63,6 +63,9 @@ How it works:
   on its own and need no CSRF token. A token pasted into "Sign in with a token" is kept for that
   browser tab only (`sessionStorage`). Each sign-in is a new session; **My account → Signed-in
   sessions** lists them and signs any (or all others) out.
+- **Permissions.** Grants can be limited to some permissions (`exec`, `wipe`, `approve`, `access`
+  and others; see [users](users.md)), checked by the server on top of the role, so least privilege
+  doesn't need a new role. A grant without a list keeps everything its role allows.
 - **Confirm it's you (step-up).** A dashboard session alone isn't enough for operations that do
   lasting or fleet-wide harm. The person must have signed in or confirmed who they are within
   `-step-up-window` (10 minutes); otherwise the server answers `403` with `step_up_required` and the

@@ -1452,6 +1452,44 @@ func RoleRank(r string) int {
 	return 0
 }
 
+// Permissions narrow what a grant's role allows. A grant without any has
+// every permission its role allows; one with a list has only those. Each
+// permission needs at least its role (PermissionRole).
+const (
+	PermActions     = "actions"     // reboot, restart the agent, network check, wake, lock
+	PermLogs        = "logs"        // fetch logs and support bundles
+	PermScreenshots = "screenshots" // take and view screenshots
+	PermExec        = "exec"        // run commands: exec actions, command fixes and checks
+	PermWipe        = "wipe"        // factory-reset Android devices
+	PermReleases    = "releases"    // upload, delete and download releases
+	PermDeploy      = "deploy"      // start, preview and steer rollouts; freezes
+	PermApprove     = "approve"     // approve rollouts (second person)
+	PermCerts       = "certs"       // renew, upload and email certificates; certificate policies
+	PermConfig      = "config"      // change configuration profiles
+	PermAudit       = "audit"       // read the activity log
+	PermAccess      = "access"      // users, group mappings, provisioning tokens, sites, offboarding
+)
+
+// Permissions lists every permission, in display order.
+var Permissions = []string{PermActions, PermLogs, PermScreenshots, PermExec, PermWipe, PermReleases,
+	PermDeploy, PermApprove, PermCerts, PermConfig, PermAudit, PermAccess}
+
+// PermissionRole is the least role a permission can be given with ("" for
+// an unknown permission).
+func PermissionRole(perm string) string {
+	switch perm {
+	case PermAudit:
+		return RoleViewer
+	case PermActions, PermLogs, PermScreenshots:
+		return RoleSupport
+	case PermExec, PermWipe, PermReleases, PermDeploy, PermApprove, PermCerts, PermConfig:
+		return RoleOperator
+	case PermAccess:
+		return RoleAdmin
+	}
+	return ""
+}
+
 // User is a person who signs in to the dashboard or uses the CLI.
 type User struct {
 	ID    string `json:"id"`
@@ -1497,6 +1535,9 @@ type User struct {
 type Grant struct {
 	Role  string   `json:"role"`
 	Scope Selector `json:"scope"`
+	// Permissions, if set, limit the grant to these (see Permissions);
+	// empty means everything the role allows.
+	Permissions []string `json:"permissions,omitempty"`
 }
 
 // GroupMapping gives members of a directory group a role and, optionally,
@@ -1506,8 +1547,10 @@ type GroupMapping struct {
 	Group string `json:"group"` // matched case-insensitively
 	Role  string `json:"role"`
 	// Scope limits members to matching devices; empty means the whole fleet.
-	Scope     Selector  `json:"scope"`
-	CreatedAt time.Time `json:"created_at"`
+	Scope Selector `json:"scope"`
+	// Permissions, if set, limit what the role allows (see Grant).
+	Permissions []string  `json:"permissions,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 	// FromFlag marks mappings set with -oidc-group-roles (read-only here).
 	FromFlag bool `json:"from_flag,omitempty"`
 }
@@ -1655,6 +1698,9 @@ type Me struct {
 	// highest of them; FleetRole the role on the whole fleet ("" if none).
 	Grants    []Grant `json:"grants"`
 	FleetRole string  `json:"fleet_role"`
+	// Permissions are those any of the grants allows (for showing and
+	// hiding controls; the server checks each request).
+	Permissions []string `json:"permissions"`
 	// SignInMethod is "password", "sso", "token" or "admin-token".
 	SignInMethod string `json:"sign_in_method"`
 	// TwoFactorSetupRequired means the server requires two-factor sign-in

@@ -5,9 +5,34 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-3, P2-4 and P2-11 done; next P2-5 granular capabilities.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-3, P2-4, P2-5 and P2-11 done; next P2-6 customer isolation.
 
 ## Log
+
+### 2026-12-10 — P2-5 granular permissions (done)
+
+- **What changed:** grants (and group mappings) can carry an allow-list of permissions: `actions,
+  logs, screenshots, exec, wipe, releases, deploy, approve, certs, config, audit, access`. The role
+  stays the gate on every route; the permission is checked on top of it, by one route table
+  (`routePermissions`) for routes with a fixed permission and in handlers where it depends on the
+  request (action type, approve vs. other deployment operations, command fixes and checks,
+  attachment type, support bundles).
+- **Behaviour decisions:** an empty list means everything the role allows, so existing users keep
+  their access; least privilege is opt-in (an owner decision to tighten defaults would break
+  existing accounts). A permission counts only on the grant that gives the needed role, so grants
+  can't be combined into more than any one of them allows. Admin-only routes not in the table
+  (backups, signing key, setup check) stay role-only. Command self-healing fixes and command checks
+  now need a step-up too (they were a way around P2-4).
+- **Interfaces:** `permissions` on grants, group mappings and `GET /me`; `x-armada-permission` in
+  OpenAPI; `armadactl users set --grant ROLE/PERM+PERM`, `groups map --only`, `whoami`; dashboard
+  Permissions box in Access and group mappings.
+- **Tests:** `permissions_test.go`; browser smoke saves permissions through the Access editor. Eight
+  mutations (each check removed in turn) are caught; the first version of the tests missed one
+  (dropping the role condition in the per-device check) and a case was added for it.
+- **Limits:** action output in a device's action list is still visible to anyone who can see the
+  device (a user without `logs` can read logs someone else fetched). Scheduled actions run with the
+  operator role of their scope, not the author's permissions; the author's permission is checked
+  when the schedule is created, changed or run now.
 
 ### 2026-12-10 — P2-4 step-up authentication (done)
 

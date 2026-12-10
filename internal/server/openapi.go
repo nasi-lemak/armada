@@ -19,7 +19,9 @@ type apiRoute struct {
 	pattern string // "GET /api/v1/devices/{id}"
 	minRole string
 	clients bool // client (device-scoped) accounts may call it
-	handler string
+	// permission is what the route needs besides the role ("" if nothing).
+	permission string
+	handler    string
 }
 
 // handlerName is a handler method's name ("handleListEvents").
@@ -135,6 +137,9 @@ func (s *Server) openAPI(base string) map[string]any {
 		if params != nil {
 			op["parameters"] = params
 		}
+		if rt.permission != "" {
+			op["x-armada-permission"] = rt.permission
+		}
 		if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch {
 			op["requestBody"] = map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]string{"type": "object"}}}}
 		}
@@ -151,7 +156,8 @@ func (s *Server) openAPI(base string) map[string]any {
 			"description": "The Armada fleet management API. Authenticate with `Authorization: Bearer <token>`: a personal API token " +
 				"(My account → API tokens), the server's admin token, or a dashboard session. Each operation states the least role it " +
 				"needs (x-armada-min-role: viewer < operator < admin) and whether client accounts, limited to some devices, may use it " +
-				"(x-armada-client-accounts); they only ever see and change their own devices. Bodies are JSON; errors are " +
+				"(x-armada-client-accounts); they only ever see and change their own devices. Some also need a permission " +
+				"(x-armada-permission), which a user's grant can leave out. Bodies are JSON; errors are " +
 				"{\"error\": \"...\"}. Sign-in (/api/v1/auth/*), SCIM (/scim/v2/*) and the agent protocol (/api/v1/agent/*) are not listed.",
 		},
 		"servers":    []map[string]string{{"url": base}},

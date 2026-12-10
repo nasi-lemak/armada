@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,7 +72,7 @@ func (p *principal) roleFor(d *api.Device) string {
 	}
 	r := ""
 	for _, g := range p.grants {
-		if (scopeEmpty(g.Scope) || rollout.Matches(g.Scope, d)) && api.RoleRank(g.Role) > api.RoleRank(r) {
+		if grantCovers(g, d) && api.RoleRank(g.Role) > api.RoleRank(r) {
 			r = g.Role
 		}
 	}
@@ -181,7 +182,10 @@ func allowedDuringSetup(path string) bool {
 
 // guard requires at least minRole. Routes that are not scopedOK are refused
 // to users limited to some devices (fleet-wide data and settings).
-func (s *Server) guard(minRole string, scopedOK bool, next http.HandlerFunc) http.Handler {
+// guard authenticates a request and checks the caller's role (on the whole
+// fleet unless scopedOK) and, if perm is set, that the grant giving that
+// role allows perm.
+func (s *Server) guard(minRole string, scopedOK bool, perm string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.authenticate(r)
 		if err != nil {
@@ -209,6 +213,10 @@ func (s *Server) guard(minRole string, scopedOK bool, next http.HandlerFunc) htt
 		}
 		if api.RoleRank(have) < api.RoleRank(minRole) {
 			writeError(w, http.StatusForbidden, "your role ("+have+") cannot do this; it needs "+minRole)
+			return
+		}
+		if perm != "" && !p.allows(perm, minRole, !scopedOK) {
+			writeError(w, http.StatusForbidden, errPermission(perm).Error())
 			return
 		}
 		if v := r.Header.Get("X-Armada-View"); v != "" {
@@ -358,7 +366,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r.Context())
 	me := api.Me{User: p.user, Name: p.name, Role: p.role, Scopes: p.scopes(), Scoped: p.scoped(),
-		Grants: p.grants, FleetRole: p.fleetRole(), SignInMethod: p.method, TwoFactorSetupRequired: p.setupRequired,
+		Grants: p.grants, FleetRole: p.fleetRole(), Permissions: p.permissions(), SignInMethod: p.method, TwoFactorSetupRequired: p.setupRequired,
 		Features: api.ServerFeatures{Screenshots: s.cfg.Screenshots}}
 	if p.viaCookie {
 		me.CSRFToken = csrfFor(p.sessionHash)
@@ -421,10 +429,16 @@ func checkGrants(gs []api.Grant) ([]api.Grant, error) {
 	if len(gs) > 100 {
 		return nil, errors.New("too many grants")
 	}
-	for _, g := range gs {
+	gs = slices.Clone(gs)
+	for i, g := range gs {
 		if err := checkUserFields(g.Role, g.Scope); err != nil {
 			return nil, err
 		}
+		perms, err := checkPermissions(g.Role, g.Permissions)
+		if err != nil {
+			return nil, err
+		}
+		gs[i].Permissions = perms
 	}
 	return normalizeGrants(gs), nil
 }

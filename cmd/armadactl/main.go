@@ -231,14 +231,16 @@ Users and access:
                        [--disable|--enable] [--reset-password]
                        [--reset-2fa]          turn off their authenticator (lost phone)
                        [--unlink-sso]         forget their single sign-on identity
-                       [--grant ROLE[:K=V,K=V]]...
+                       [--grant ROLE[/PERM+PERM][:K=V,K=V]]...
                                               per-client roles, e.g. --grant operator:customer=acme
                                               --grant viewer (no labels: whole fleet)
+                                              --grant operator/actions+logs (only those permissions)
   users delete <id|email>
   groups [list]                              directory group mappings
-  groups map --group G --role R [--scope K=V]...
+  groups map --group G --role R [--scope K=V]... [--only PERM+PERM]
                                              members get role R, limited to matching devices
-                                             (no --scope: the whole fleet)
+                                             (no --scope: the whole fleet) and, with --only,
+                                             to those permissions (see docs/users.md)
   groups unmap <id|group>
   scim tokens [list]                         SCIM tokens for directory sync
   scim tokens create --name N                prints the SCIM URL and token once

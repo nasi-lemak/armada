@@ -499,6 +499,18 @@ func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionR
 	if (req.Type == api.ActionExec || req.Type == api.ActionWipe) && api.RoleRank(p.fleetRole()) < api.RoleRank(api.RoleOperator) {
 		return http.StatusForbidden, errors.New(req.Type + " needs the operator role on the whole fleet")
 	}
+	// The grant that lets them send it must also allow it.
+	perm, minRole := actionPermission(req.Type), api.RoleOperator
+	if supportActions[req.Type] {
+		minRole = api.RoleSupport
+	}
+	if req.Type == api.ActionExec || req.Type == api.ActionWipe {
+		if !p.allows(perm, minRole, true) {
+			return http.StatusForbidden, errPermission(perm)
+		}
+	} else if !p.allowsOn(perm, minRole, d) {
+		return http.StatusForbidden, errPermission(perm)
+	}
 	return 0, nil
 }
 
@@ -1244,6 +1256,13 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Reason = strings.TrimSpace(req.Reason)
+	perm := api.PermDeploy
+	if op == "approve" {
+		perm = api.PermApprove
+	}
+	if !needPermission(w, r, perm, api.RoleOperator, true) {
+		return
+	}
 	if req.Override && op != "advance" {
 		writeError(w, http.StatusBadRequest, "override only applies to advance")
 		return

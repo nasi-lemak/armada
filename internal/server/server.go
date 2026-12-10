@@ -515,14 +515,15 @@ func (s *Server) Handler() http.Handler {
 	const scopedOK, fleetOnly = true, false
 	s.apiRoutes = s.apiRoutes[:0]
 	route := func(minRole string, scoped bool, pattern string, h http.HandlerFunc) {
-		mux.Handle(pattern, gzipResponses(s.guard(minRole, scoped, h)))
-		s.apiRoutes = append(s.apiRoutes, apiRoute{pattern: pattern, minRole: minRole, clients: scoped, handler: handlerName(h)})
+		perm := routePermissions[pattern]
+		mux.Handle(pattern, gzipResponses(s.guard(minRole, scoped, perm, h)))
+		s.apiRoutes = append(s.apiRoutes, apiRoute{pattern: pattern, minRole: minRole, clients: scoped, permission: perm, handler: handlerName(h)})
 	}
 	viewer := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleViewer, scoped, pattern, h) }
 	operator := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleOperator, scoped, pattern, h) }
 	admin := func(pattern string, h http.HandlerFunc) { route(api.RoleAdmin, fleetOnly, pattern, h) }
 
-	mux.Handle("GET /metrics", s.metricsAuth(s.guard(api.RoleViewer, fleetOnly, s.handleMetrics)))
+	mux.Handle("GET /metrics", s.metricsAuth(s.guard(api.RoleViewer, fleetOnly, "", s.handleMetrics)))
 	mux.HandleFunc("POST /api/v1/sites/report", s.handleSiteReport) // site servers, with a site token
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/2fa", s.handleTwoFactorLogin)

@@ -204,3 +204,9 @@ session was signed in or confirmed longer ago than `-step-up-window`:
 endpoints, or `/api/v1/auth/sso/login?reauth=1`, then repeat the request. Personal API tokens and
 the admin token are never asked. See [users](users.md) ("Confirm it's you") for the list of
 operations.
+
+## Permissions
+
+A user's grants may list `permissions` (see [users](users.md)). A route that needs one is marked
+`x-armada-permission` in `/api/v1/openapi.json`; without it the answer is `403` ("your access doesn't
+include the … permission"). `GET /api/v1/me` returns the user's `permissions`.

@@ -72,6 +72,9 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 			if !fleetOperator {
 				return nil, http.StatusForbidden, errors.New("exec needs the operator role on the whole fleet")
 			}
+			if !p.allows(api.PermExec, api.RoleOperator, true) {
+				return nil, http.StatusForbidden, errPermission(api.PermExec)
+			}
 		}
 		summary := describeAction(&api.Action{Type: req.Operation, Args: req.Args})
 		return &bulkOp{summary: summary, wake: true,
@@ -102,6 +105,9 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 			check: func(d *api.Device) string {
 				if d.ParentID != "" {
 					return "peripherals check in through their gateway"
+				}
+				if !p.allowsOn(api.PermActions, api.RoleSupport, d) {
+					return errPermission(api.PermActions).Error()
 				}
 				return ""
 			},

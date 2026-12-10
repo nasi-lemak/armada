@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -45,15 +46,17 @@ func scopeEmpty(sel api.Selector) bool {
 	return sel.Channel == "" && len(sel.Labels) == 0 && sel.Group == ""
 }
 
-// normalizeGrants merges grants on the same devices (keeping the highest
-// role), drops grants a fleet-wide grant already covers with an equal or
-// higher role, and sorts fleet-wide first.
+// normalizeGrants merges grants on the same devices with the same
+// permissions (keeping the highest role), drops grants an unrestricted
+// fleet-wide grant already covers with an equal or higher role, and sorts
+// fleet-wide first.
 func normalizeGrants(gs []api.Grant) []api.Grant {
 	var out []api.Grant
 	for _, g := range gs {
 		merged := false
 		for i := range out {
-			if reflect.DeepEqual(out[i].Scope.Labels, g.Scope.Labels) && out[i].Scope.Channel == g.Scope.Channel {
+			if reflect.DeepEqual(out[i].Scope.Labels, g.Scope.Labels) && out[i].Scope.Channel == g.Scope.Channel &&
+				slices.Equal(out[i].Permissions, g.Permissions) {
 				if api.RoleRank(g.Role) > api.RoleRank(out[i].Role) {
 					out[i].Role = g.Role
 				}
@@ -64,9 +67,9 @@ func normalizeGrants(gs []api.Grant) []api.Grant {
 			out = append(out, g)
 		}
 	}
-	fleet := ""
+	fleet := "" // the highest unrestricted role on the whole fleet
 	for _, g := range out {
-		if scopeEmpty(g.Scope) && api.RoleRank(g.Role) > api.RoleRank(fleet) {
+		if scopeEmpty(g.Scope) && len(g.Permissions) == 0 && api.RoleRank(g.Role) > api.RoleRank(fleet) {
 			fleet = g.Role
 		}
 	}
@@ -98,7 +101,11 @@ func highestRole(gs []api.Grant) string {
 func grantsText(gs []api.Grant) string {
 	var parts []string
 	for _, g := range gs {
-		parts = append(parts, g.Role+" on "+selText(g.Scope))
+		p := g.Role + " on " + selText(g.Scope)
+		if len(g.Permissions) > 0 {
+			p += " (only " + strings.Join(g.Permissions, ", ") + ")"
+		}
+		parts = append(parts, p)
 	}
 	return strings.Join(parts, ", ")
 }
@@ -128,7 +135,7 @@ func applyGroupAccess(u *api.User, mappings []*api.GroupMapping, defaultRole str
 	var grants []api.Grant
 	for _, m := range mappings {
 		if in[strings.ToLower(m.Group)] {
-			grants = append(grants, api.Grant{Role: m.Role, Scope: m.Scope})
+			grants = append(grants, api.Grant{Role: m.Role, Scope: m.Scope, Permissions: m.Permissions})
 		}
 	}
 	why := "no access (in no mapped group)"
@@ -253,6 +260,12 @@ func (s *Server) handlePutGroupMapping(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	perms, err := checkPermissions(m.Role, m.Permissions)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m.Permissions = perms
 	if id := r.PathValue("id"); id != "" {
 		m.ID = id
 	} else {
@@ -266,7 +279,7 @@ func (s *Server) handlePutGroupMapping(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	s.logEvent(ctx, "group.mapping", "", "", fmt.Sprintf("group %s mapped to %s for %s", m.Group, m.Role, selText(m.Scope)))
+	s.logEvent(ctx, "group.mapping", "", "", "group "+m.Group+" mapped to "+grantsText([]api.Grant{{Role: m.Role, Scope: m.Scope, Permissions: m.Permissions}}))
 	if err := s.refreshGroupAccess(ctx, nil); err != nil {
 		s.internalError(w, err)
 		return

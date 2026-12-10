@@ -227,9 +227,9 @@ async function viewDeployment(root, id) {
     const last = d.stage_index >= d.strategy.stages.length - 1;
     const buttons = [];
     if (d.needs_approval) {
-      const mine = me && d.created_by === me.name;
-      buttons.push(h('button', { class: 'btn primary', disabled: mine || undefined,
-        title: mine ? 'Someone other than you must approve a rollout you started' : 'Let this rollout go past its first stage',
+      const mine = me && d.created_by === me.name, allowed = can('approve');
+      buttons.push(h('button', { class: 'btn primary', disabled: mine || !allowed || undefined,
+        title: !allowed ? 'Your access doesn\'t include approving rollouts' : mine ? 'Someone other than you must approve a rollout you started' : 'Let this rollout go past its first stage',
         onclick: () => confirm(`Approve ${d.name} (${d.package} ${d.version}), started by ${d.created_by}? It will continue to every targeted device.`) && op('approve', 'Approved') }, 'Approve'));
     }
     if (d.status === 'running') buttons.push(h('button', { class: 'btn', onclick: () => op('pause', 'Paused') }, 'Pause'));
