@@ -9,6 +9,26 @@ Phase 1 (P0) is done. Next: phase 2 security (P1 items in the backlog).
 
 ## Log
 
+### 2026-12-10 — P1-1 agent failpoints (done)
+
+- `internal/agent/failpoint.go`: `fault(point)` calls a test hook stored in an
+  `atomic.Pointer`; nil in production. Points: `stage`, `install`, `installed`, `record`,
+  `reboot`, `reboot-finish`, `rollback`, `selfupdate-staged`, `selfupdate-pending`.
+- `internal/agent/failpoint_test.go`: a shell-managed package whose version lives in a file. For
+  each point: an injected error gives the expected outcome (failed, rolled back with the old
+  version restored, "could not record"); a simulated crash (panic recovered by the test) is
+  followed by a new agent on the same state directory, invariants are checked, and the update
+  offered again installs. A/B updates: crash before reboot → next start reports `rolled_back`;
+  crash after reboot before saving → next start reports one success; save error keeps the
+  pending record. Self-update: a crash or error before activation never asks the supervisor to
+  switch and leaves no pending record behind (a crash after saving it is reported `rolled_back`).
+- **Bug found:** a crash after the install command but before the record made the retry use
+  the half-installed version (from `version_command`) as `ARMADA_PREVIOUS_VERSION`, paired with
+  the old version's artifact, so a failed retry "rolled back" to the new version. Now the
+  recorded version stays the rollback target when the device already runs the target version;
+  a version changed outside Armada is used with no artifact (`ARMADA_PREVIOUS_ARTIFACT` empty)
+  instead of the artifact of a different version.
+
 ### 2026-12-10 — P1-2 restart mid-stage (done)
 
 - `TestRestartMidStage`: a canary with one device verified and others installing; the server is

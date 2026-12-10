@@ -615,17 +615,25 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if err := os.Rename(downloaded, artifact); err != nil {
 		return api.UpdateFailed, err.Error()
 	}
+	if err := fault("stage"); err != nil {
+		return api.UpdateFailed, err.Error()
+	}
+	// What to roll back to: the recorded install, unless the device runs
+	// something else. If it already runs this very version, an earlier
+	// attempt installed it and stopped before recording it (the agent died):
+	// the recorded version is still the last one known good. Any other
+	// version was changed outside Armada, and there is no artifact of it.
 	prev := a.state.get().Installed[u.Package]
-	prevVersion := prev.Version
-	if v := a.packageVersions(ctx)[u.Package]; v != "" {
-		prevVersion = v
+	prevVersion, prevArtifact := prev.Version, prev.Artifact
+	if v := a.packageVersions(ctx)[u.Package]; v != "" && v != prev.Version && v != u.Version {
+		prevVersion, prevArtifact = v, ""
 	}
 	env := []string{
 		"ARMADA_PACKAGE=" + u.Package,
 		"ARMADA_VERSION=" + u.Version,
 		"ARMADA_ARTIFACT=" + artifact,
 		"ARMADA_PREVIOUS_VERSION=" + prevVersion,
-		"ARMADA_PREVIOUS_ARTIFACT=" + prev.Artifact,
+		"ARMADA_PREVIOUS_ARTIFACT=" + prevArtifact,
 	}
 	timeout := a.cfg.CommandTimeout.Duration
 
@@ -635,6 +643,9 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		}
 		if prevVersion == "" {
 			return api.UpdateFailed, why + "; no previous version to roll back to"
+		}
+		if err := fault("rollback"); err != nil {
+			return api.UpdateFailed, why + "; rollback also failed: " + err.Error()
 		}
 		// The rollback runs even if the install was interrupted (agent
 		// stopping, context cancelled): it gets its own time limit.
@@ -647,24 +658,34 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		return api.UpdateRolledBack, why + "; rolled back to " + orUnknown(prevVersion)
 	}
 
+	if err := fault("install"); err != nil {
+		return fail("install failed: " + err.Error())
+	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	out, code, err := runCommand(cctx, pc.InstallCommand, env)
 	cancel()
 	if err != nil || code != 0 {
 		return fail("install failed: " + describeRun(out, code, err))
 	}
+	if err := fault("installed"); err != nil {
+		return fail(err.Error())
+	}
 	if pc.RebootRequired {
 		// A/B image updates activate on reboot; the health check and the
 		// confirmation run when the agent starts again (finishRebootUpdate).
 		if err := a.state.update(func(s *State) {
 			s.PendingReboot = &PendingRebootUpdate{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Package: u.Package,
-				Version: u.Version, PreviousVersion: prevVersion, Artifact: artifact, PreviousArtifact: prev.Artifact, At: time.Now().UTC()}
+				Version: u.Version, PreviousVersion: prevVersion, Artifact: artifact, PreviousArtifact: prevArtifact, At: time.Now().UTC()}
 		}); err != nil {
 			return api.UpdateFailed, "could not save update state: " + err.Error()
 		}
 		a.report(ctx, api.UpdateReport{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Status: api.UpdateInstalling, Message: "rebooting to activate " + u.Version})
 		a.log.Info("rebooting to activate update", "package", u.Package, "version", u.Version)
-		if err := a.Reboot(ctx); err != nil {
+		err := fault("reboot")
+		if err == nil {
+			err = a.Reboot(ctx)
+		}
+		if err != nil {
 			a.saveState("clear pending reboot", func(s *State) { s.PendingReboot = nil })
 			return fail("reboot failed: " + err.Error())
 		}
@@ -680,7 +701,7 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		old := s.Installed[u.Package]
 		s.Installed[u.Package] = InstalledPackage{
 			Version: u.Version, Artifact: artifact,
-			PreviousVersion: prevVersion, PreviousArtifact: old.Artifact,
+			PreviousVersion: prevVersion, PreviousArtifact: prevArtifact,
 		}
 		// Keep the current and previous artifacts for rollback scripts; drop older ones.
 		stale = ""
@@ -691,6 +712,9 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	for attempt := range 3 {
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * stateRetryDelay)
+		}
+		if err = fault("record"); err != nil {
+			continue
 		}
 		if err = a.state.update(record); err == nil {
 			break
@@ -746,6 +770,10 @@ func (a *Agent) finishRebootUpdate(ctx context.Context) {
 	// one commit. If it can't be saved, the pending record stays and the
 	// next start checks again.
 	report := func(status, msg string, installed bool) {
+		if err := fault("reboot-finish"); err != nil {
+			a.log.Error("could not finish reboot update", "err", err)
+			return // the pending record stays; the next start checks again
+		}
 		a.log.Info("reboot update "+status, "package", p.Package, "version", p.Version, "msg", msg)
 		a.saveState("finish reboot update", func(s *State) {
 			if installed {
@@ -881,6 +909,9 @@ func (a *Agent) selfUpdateSlot(ctx context.Context, u api.UpdateInstruction, dow
 		return fmt.Errorf("stage new binary: %w", err)
 	}
 	os.Remove(downloaded)
+	if err := fault("selfupdate-staged"); err != nil {
+		return err
+	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	out, code, err := runCommand(cctx, []string{exe, "-version"}, nil)
 	cancel()
@@ -895,6 +926,10 @@ func (a *Agent) selfUpdateSlot(ctx context.Context, u api.UpdateInstruction, dow
 		s.SelfUpdate = &PendingSelfUpdate{DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, Version: u.Version,
 			FromVersion: Version, Slot: slot, StartedAt: now}
 	}); err != nil {
+		return err
+	}
+	if err := fault("selfupdate-pending"); err != nil {
+		a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
 		return err
 	}
 	if err := writeJSONDurable(activationPath(a.cfg.StateDir), activation{Slot: slot, Version: u.Version, FromVersion: Version,

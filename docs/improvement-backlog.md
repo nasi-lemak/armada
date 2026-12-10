@@ -41,7 +41,7 @@ real agent on GitHub-hosted Ubuntu, macOS and Windows VMs (passed on `1f84391`).
 
 | ID | Item | Acceptance criteria | Status |
 |---|---|---|---|
-| P1-1 | Agent failpoints | Deterministic injection points around download, verify, stage, activate, persist, restart, rollback; tests assert recovery invariants. | todo |
+| P1-1 | Agent failpoints | Deterministic injection points around download, verify, stage, activate, persist, restart, rollback; tests assert recovery invariants. **Done as:** `internal/agent/failpoint.go` (one atomic hook, nil in production) at stage, install, installed, record, reboot, reboot-finish, rollback, selfupdate-staged, selfupdate-pending; `failpoint_test.go` injects an error and a simulated crash at each, restarts the agent on the same state directory and checks invariants (state loads; recorded version is installed; rollback artifact kept; no success without a record; a re-offered update installs; reboot updates settle on the next start with one report; no supervisor activation before the pending record). Download/verify failures were already covered (checksum mismatch, resume, signature tests). Found and fixed: after a crash between install and record, the retry treated the half-installed version as "previous". | done |
 | P1-2 | Server restart during deployment | Test that a restart mid-stage neither advances nor loses progress. **Done as:** `internal/server/restart_test.go` (file-backed server closed and reopened mid-canary: same stage and soak start, same device progress, same canary devices, in-progress offer kept, advances on the new server once the evidence is in; race ×10). | done |
 
 ## P2 — Security hardening

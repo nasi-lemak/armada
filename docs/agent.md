@@ -135,8 +135,8 @@ Hooks are argv arrays run **without a shell**. They receive:
 | `ARMADA_PACKAGE` | package name |
 | `ARMADA_VERSION` | version being installed |
 | `ARMADA_ARTIFACT` | path to the verified artifact |
-| `ARMADA_PREVIOUS_VERSION` | version installed before this update |
-| `ARMADA_PREVIOUS_ARTIFACT` | path to the previous artifact (kept for rollback) |
+| `ARMADA_PREVIOUS_VERSION` | version to roll back to: the last one Armada installed, or what the device reports if it was changed outside Armada |
+| `ARMADA_PREVIOUS_ARTIFACT` | path to that version's artifact (kept for rollback); empty if the package was changed outside Armada |
 
 The update flow is: download, verify the SHA-256 and signature, run `install_command`,
 then run `health_command` (retried). If install or the health check fails, the agent runs
