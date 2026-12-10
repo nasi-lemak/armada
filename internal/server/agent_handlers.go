@@ -245,6 +245,13 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		if err != nil {
 			return nil, err
 		}
+		if !s.applyCutoff(d) {
+			// First look at this stage since it started (or since a
+			// restart): size its canary now rather than at the next tick.
+			if _, err := s.deploymentCohort(ctx, d, rel, now); err != nil {
+				return nil, err
+			}
+		}
 		if releaseUnfit(rel, dev, androidApps) != "" {
 			continue
 		}

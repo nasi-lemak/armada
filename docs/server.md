@@ -149,6 +149,42 @@ watches it:
   **Server's own certificate expiring** (`server_cert_expiry`) to be notified. It also fires if the
   public URL's certificate isn't trusted by standard roots (an incomplete chain, for example).
 
+## Rollout progression
+
+A rollout stage advances on **evidence**, never on time alone. When its soak time
+(`stage_duration_seconds`) is up, the engine checks these gates on the stage's devices; if any
+fails, the deployment stays running at the same percentage with the reason
+`blocked: <gate>: <detail>`, and a `deployment.blocked` event is logged once:
+
+| Gate | Passes when | Strategy field (default) |
+|---|---|---|
+| `soak` | the stage has run for its soak time | `stage_duration_seconds` |
+| `cohort` | at least one device in the stage can take the release (not excluded, not already on it) | — |
+| `successes` | enough devices are **verified**: reported the new version and stayed in touch through the observation period | `min_successes` (1), `observe_seconds` (0) |
+| `completion` | that share of the installable devices finished (succeeded, failed or rolled back) | `min_completion_percent` (off) |
+| `unresolved` | no more than that share of the offered devices are still downloading, installing, rebooting, observing or unaccounted for | `max_unresolved_percent` (0: wait for every offered device) |
+
+The deployment **pauses** (as before for failures) when, after `min_samples` results:
+
+- failures and rollbacks pass `max_failure_rate` (resume acknowledges the ones so far);
+- rollbacks alone pass `max_rollback_rate` (off unless set, 0–1);
+- devices that took the update and then went offline pass `max_offline_rate` (off unless set, 0–1).
+
+**Small fleets.** A stage's percentage is a slice of the hash space, so 5% of 12 devices is often
+nobody. Each stage before the last is widened to hold at least `min_stage_devices` (default 1)
+devices that are online and can take the release. A device let into a stage stays in it.
+
+**Stage devices** are sorted, on the deployment page and in `armadactl deployments get`, into:
+verified, observing, installing, rebooting (an A/B update activating), offered, waiting for a
+check-in, offline, failed, rolled back, unknown (went quiet mid-update), already on the version and
+can't take it (wrong platform, unregistered Android app, peripheral firmware for another model).
+
+**Advancing by hand** (`advance`) skips the soak time, not the other gates: it fails with
+`409` and the gates that are not met. An **admin** can override with a reason of at least 10
+characters (`{"override": true, "reason": "..."}`, or `armadactl deployments advance <id>
+--override --reason "..."`). The override is logged as `deployment.override` with who, the
+failed gates and the reason. It never replaces the second-person approval.
+
 ---
 
 [← Armada documentation](../README.md#documentation)

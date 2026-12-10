@@ -22,7 +22,10 @@ armadactl releases upload|list|delete
 armadactl deployments create --release <id> [--channel C] [--label K=V] [--device ID]
                              [--stages 5,25,100] [--stage-duration 15m] [--max-failure-rate 0.2]
                              [--min-samples 3] [--manual] [--allow-downgrade] [--dry-run]
+                             [--min-successes 1] [--min-stage-devices 1] [--observe 10m]
+                             [--min-completion PCT] [--max-unresolved PCT]
 armadactl deployments list|get|approve|pause|resume|advance|retry|complete|abort
+armadactl deployments advance <id> --override --reason "bench-tested by QA"   (admin; logged)
 armadactl events [--device ID] [--deployment ID] [--type T,prefix.*] [--actor WHO|system]
                  [--search TEXT] [--since 2026-11-01] [--until 2026-11-30] [--limit N] [--csv]
 armadactl alerts [--firing] | alerts ack <id> [--note N] | alerts unack <id>

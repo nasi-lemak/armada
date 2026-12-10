@@ -252,7 +252,10 @@ auto/manual advance, the failure threshold, and whether downgrades are allowed.
 How devices are chosen:
 
 - A device is in the current stage if `hash(deployment, device) mod 100` is below the
-  stage percentage.
+  stage percentage (widened on small fleets so each stage has at least one device).
+- A stage advances only on evidence: after its soak time, at least one device in it must have
+  installed the release and nobody it was offered to may still be mid-install. See
+  [rollout progression](docs/server.md#rollout-progression) for the gates and the admin override.
 - When several deployments target the same package, the **newest one that includes the
   device in its current stage wins**. A new canary never fights an older full rollout, and
   a rollback deployment takes precedence over the release it replaces.
@@ -264,7 +267,7 @@ Deployment lifecycle:
 ```
 scheduled ──(start time, or resume)──▶ running
 running ──(failure rate > limit)──▶ paused ──resume──▶ running
-   │  advance (soak time elapsed, or manual)                │
+   │  advance (soak time elapsed and gates pass, or manual) │
    └──────────────▶ complete / abort ◀──────────────────────┘
 ```
 

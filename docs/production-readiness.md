@@ -14,7 +14,7 @@ unattended fleet. Last updated 2026-12-10.
 | Agent, Linux ARM (Raspberry Pi, gateways) | **Experimental** | Compiles; not yet run in CI or on hardware. |
 | Android agent | **Experimental** | Builds and unit tests pass; no recorded physical-device validation. |
 | BLE peripherals | **Experimental** | No physical peripheral validation. |
-| Staged rollouts | **Pilot-ready → being hardened** | P0-1 replaces time-only stage advancement with evidence gates. Until then use manual advance and watch the canary. |
+| Staged rollouts | **Pilot-ready** | Stages advance only on evidence (P0-1): verified successes, nothing unresolved, failure/rollback/offline limits. Set `observe_seconds` (e.g. 600) so a success must survive a while. Still missing: fleet-wide freeze and concurrency limits (P0-7), explicit state machine (P0-6). |
 | Remote actions | **Pilot-ready with caveat** | P0-3: an action whose response was lost stays "sent"; re-issue by hand. |
 | Alert delivery | **Not production-ready** | P0-4: notifications are lost on restart and can be delayed by a broken channel. Use a second alerting path (Prometheus `/metrics`) for critical paging. |
 | Multi-customer isolation | **Pilot-ready** | Enforced server-side per request; label-based (P2-6). Restrict who may edit `client` labels. |

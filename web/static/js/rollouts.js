@@ -139,6 +139,25 @@ async function viewDeployment(root, id) {
   append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, devs), events));
 
   const op = async (name, msg) => { if (await guard(() => api('POST', `/api/v1/deployments/${id}/${name}`), msg)) refresh(); };
+  // Advancing by hand skips the soak time, never the evidence. If the stage
+  // hasn't shown the release works, an admin can override with a reason
+  // (logged); others are told why it can't advance.
+  const advance = async () => {
+    try {
+      await api('POST', `/api/v1/deployments/${id}/advance`);
+      toast('Advanced');
+    } catch (e) {
+      if (!(e instanceof APIError) || e.status !== 409 || !atLeast('admin') || !e.message.startsWith("this stage hasn't")) {
+        if (!(e instanceof APIError && e.status === 401)) toast(e.message, true);
+        return;
+      }
+      const reason = prompt(e.message.replace(/; an admin can override with a reason$/, '') +
+        '\n\nAdvance anyway? This is recorded in the activity log. Reason (at least 10 characters):', '');
+      if (reason === null) return;
+      if (!await guard(() => api('POST', `/api/v1/deployments/${id}/advance`, { override: true, reason }), 'Advanced (override logged)')) return;
+    }
+    refresh();
+  };
 
   async function refresh() {
     const det = await api('GET', '/api/v1/deployments/' + id);
@@ -153,7 +172,7 @@ async function viewDeployment(root, id) {
     }
     if (d.status === 'running') buttons.push(h('button', { class: 'btn', onclick: () => op('pause', 'Paused') }, 'Pause'));
     if (d.status === 'paused') buttons.push(h('button', { class: 'btn primary', onclick: () => op('resume', 'Resumed') }, 'Resume'));
-    if (d.status === 'running' && !last && !d.needs_approval) buttons.push(h('button', { class: 'btn', onclick: () => op('advance', 'Advanced') }, 'Advance to ' + d.strategy.stages[d.stage_index + 1] + '%'));
+    if (d.status === 'running' && !last && !d.needs_approval) buttons.push(h('button', { class: 'btn', title: 'Skip the rest of the soak time (the stage still has to show the release works)', onclick: advance }, 'Advance to ' + d.strategy.stages[d.stage_index + 1] + '%'));
     if ((d.status === 'running' || d.status === 'paused') && (s.failed || s.rolled_back)) buttons.push(h('button', { class: 'btn', onclick: () => op('retry', 'Failed devices will retry') }, 'Retry failed'));
     const open = d.status === 'running' || d.status === 'paused';
     if (open && last) buttons.push(h('button', { class: 'btn', title: 'Stop offering this release, including to devices enrolled later', onclick: () => confirm('Mark this rollout complete? It stops offering the release to devices that have not updated yet.') && op('complete', 'Marked complete') }, 'Complete'));
@@ -176,7 +195,8 @@ async function viewDeployment(root, id) {
           h('dt', {}, 'Stage'), h('dd', {}, d.status === 'scheduled' ? `${currentPercent(d)}% · not started yet` : `${currentPercent(d)}% · started ${ago(d.stage_started_at)}`),
           h('dt', {}, 'Advance'), h('dd', {}, d.strategy.auto_advance ? `automatically every ${duration(d.strategy.stage_duration_seconds)}` : 'manually'),
           h('dt', {}, 'Safety'), h('dd', {}, `pause above ${Math.round(d.strategy.max_failure_rate * 100)}% failures (after ${d.strategy.min_samples} results)`))),
-      h('div', { class: 'mt' }, stageStrip(d), scheduleLine(d), h('div', { class: 'spacer' }), progressBar(s, det.targeted)));
+      h('div', { class: 'mt' }, stageStrip(d), scheduleLine(d), h('div', { class: 'spacer' }), progressBar(s, det.targeted)),
+      det.progression ? progressionView(det.progression) : null);
 
     replace(devs, h('h2', {}, 'Devices'), table(['Device', 'From', 'Status', 'Updated', 'Details'],
       (det.updates || []).map(u => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + u.device_id; } },
@@ -190,6 +210,24 @@ async function viewDeployment(root, id) {
   }
   await guard(refresh);
   return refresh;
+}
+
+// The evidence for advancing the current stage: the gates and where the
+// stage's devices are.
+const GATE_NAMES = { soak: 'Soak time', cohort: 'Devices in stage', successes: 'Verified successes', completion: 'Completion', unresolved: 'Unresolved' };
+function progressionView(p) {
+  const c = p.cohort;
+  const parts = [['verified', c.verified], ['observing', c.observing], ['installing', c.downloading + c.installing], ['rebooting', c.awaiting_reboot],
+    ['offered', c.pending], ['waiting for check-in', c.waiting], ['offline', c.offline], ['failed', c.failed], ['rolled back', c.rolled_back],
+    ['unknown', c.unknown], ['already on it', c.already_current], ['can\'t take it', c.excluded]].filter(([, n]) => n);
+  return h('div', { class: 'mt' },
+    h('h2', {}, p.final ? 'Final stage' : `Evidence to go past ${p.percent}%`),
+    h('div', { class: 'muted' }, `${c.size} device(s) in this stage` + (parts.length ? ': ' + parts.map(([w, n]) => `${n} ${w}`).join(', ') : '') +
+      (c.offline_after_update ? ` · ${c.offline_after_update} went offline after taking it` : '')),
+    p.final ? null : h('ul', { class: 'gates' }, p.gates.map(g => h('li', {},
+      h('span', { class: g.ok ? 'ok' : 'bad', 'aria-label': g.ok ? 'passed' : 'not met' }, g.ok ? '✓ ' : '✗ '),
+      h('strong', {}, GATE_NAMES[g.gate] || g.gate), ' — ', g.detail))),
+    p.blocked ? h('div', { class: 'warn' }, 'Held: ' + p.blocked) : null);
 }
 
 async function viewReleases(root) {

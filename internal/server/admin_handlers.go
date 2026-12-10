@@ -1125,6 +1125,9 @@ type deploymentDetail struct {
 	Targeted   int                 `json:"targeted"` // devices matching selector & platform
 	Eligible   int                 `json:"eligible"` // of those, in the current stage
 	Events     []*api.Event        `json:"events"`
+	// Progression is the evidence for advancing the current stage (running
+	// and paused deployments).
+	Progression *api.Progression `json:"progression,omitempty"`
 }
 
 func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
@@ -1148,6 +1151,12 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	det.Updates = nonNil(det.Updates)
+	if d.Status == api.DeploymentRunning || d.Status == api.DeploymentPaused {
+		if det.Progression, err = s.progression(ctx, d, det.Release, s.now()); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
 	devs, err := s.store.ListDevices(ctx)
 	if err != nil {
 		s.internalError(w, err)
@@ -1196,6 +1205,48 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 	if op == "advance" && s.needsApproval(d) {
 		writeError(w, http.StatusConflict, "this rollout can't go past its first stage until someone other than "+d.CreatedBy+" approves it")
 		return
+	}
+	var req api.DeploymentOpRequest
+	if r.ContentLength != 0 && r.Body != nil && r.Body != http.NoBody && !readJSON(w, r, &req) {
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.Override && op != "advance" {
+		writeError(w, http.StatusBadRequest, "override only applies to advance")
+		return
+	}
+	var overridden []api.GateResult
+	if op == "advance" && d.StageIndex < len(d.Strategy.Stages)-1 {
+		// Advancing by hand skips the soak time, never the evidence: the
+		// stage must have verified successes (and meet the strategy's other
+		// gates). An admin can override, with a reason, which is logged.
+		rel, err := s.store.GetRelease(ctx, d.ReleaseID)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		c, err := s.deploymentCohort(ctx, d, rel, now)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		if failed := rollout.FailedGates(rollout.Gates(d, c, 0, true)); len(failed) > 0 {
+			switch {
+			case !req.Override:
+				writeJSON(w, http.StatusConflict, gateConflict{
+					Error: "this stage hasn't shown the release works: " + gateSummary(failed) + "; an admin can override with a reason",
+					Gates: failed,
+				})
+				return
+			case api.RoleRank(principalFrom(ctx).fleetRole()) < api.RoleRank(api.RoleAdmin):
+				writeError(w, http.StatusForbidden, "only an admin can advance past failed rollout gates")
+				return
+			case len(req.Reason) < 10:
+				writeError(w, http.StatusBadRequest, "an override needs a reason (at least 10 characters) for the activity log")
+				return
+			}
+			overridden = failed
+		}
 	}
 	switch op {
 	case "approve":
@@ -1254,11 +1305,19 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	if op == "abort" || op == "complete" {
+		s.stageCutoffs.Delete(d.ID)
+	}
 	switch op {
 	case "approve":
 		s.event(ctx, "deployment.approved", "", d.ID, fmt.Sprintf("deployment %q (started by %s) approved by %s", d.Name, d.CreatedBy, d.ApprovedBy))
 	case "advance":
-		s.event(ctx, "deployment.advance", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%% by admin", d.Name, d.CurrentPercent()))
+		if overridden != nil {
+			s.event(ctx, "deployment.override", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%% past failed gates (%s); reason: %s",
+				d.Name, d.CurrentPercent(), gateSummary(overridden), req.Reason))
+		} else {
+			s.event(ctx, "deployment.advance", "", d.ID, fmt.Sprintf("deployment %q advanced to %d%% by admin", d.Name, d.CurrentPercent()))
+		}
 	case "retry":
 	default:
 		s.event(ctx, "deployment."+op, "", d.ID, fmt.Sprintf("deployment %q: %s by admin", d.Name, op))
@@ -1271,8 +1330,32 @@ func (s *Server) handleDeploymentOp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
+// gateConflict is the 409 body of an advance refused by its gates.
+type gateConflict struct {
+	Error string           `json:"error"`
+	Gates []api.GateResult `json:"gates"`
+}
+
+func gateSummary(g []api.GateResult) string {
+	parts := make([]string, len(g))
+	for i, x := range g {
+		parts[i] = x.Gate + ": " + x.Detail
+	}
+	return strings.Join(parts, "; ")
+}
+
+const blockedPrefix = "blocked: "
+
 func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now time.Time) error {
-	ev := rollout.Evaluate(d, int64(now.Sub(d.StageStartedAt).Seconds()))
+	rel, err := s.store.GetRelease(ctx, d.ReleaseID)
+	if err != nil {
+		return err
+	}
+	c, err := s.deploymentCohort(ctx, d, rel, now)
+	if err != nil {
+		return err
+	}
+	ev := rollout.Evaluate(d, int64(now.Sub(d.StageStartedAt).Seconds()), c)
 	switch {
 	case ev.Pause:
 		d.Status, d.StatusReason, d.UpdatedAt = api.DeploymentPaused, ev.Reason, now
@@ -1281,6 +1364,24 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 		}
 		s.log.Warn("deployment auto-paused", "deployment", d.ID, "reason", ev.Reason)
 		s.event(ctx, "deployment.paused", "", d.ID, fmt.Sprintf("deployment %q auto-paused: %s", d.Name, ev.Reason))
+	case ev.Blocked != "":
+		// Soak time is up but the stage hasn't shown the release works.
+		reason := blockedPrefix + ev.Blocked
+		if d.StatusReason != reason {
+			was := d.StatusReason
+			d.StatusReason, d.UpdatedAt = reason, now
+			if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+				return err
+			}
+			if !strings.HasPrefix(was, blockedPrefix) {
+				s.event(ctx, "deployment.blocked", "", d.ID, fmt.Sprintf("deployment %q is held at %d%%: %s", d.Name, d.CurrentPercent(), ev.Blocked))
+			}
+		}
+	case !ev.Advance && strings.HasPrefix(d.StatusReason, blockedPrefix):
+		d.StatusReason, d.UpdatedAt = "", now
+		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
+			return err
+		}
 	case ev.Advance && !rollout.WindowOpen(d.Strategy, now):
 		// Soak time is up but the rollout window is closed: advance when it opens.
 	case ev.Advance && s.needsApproval(d):
@@ -1295,6 +1396,9 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 	case ev.Advance:
 		d.StageIndex++
 		d.StageStartedAt, d.UpdatedAt = now, now
+		if strings.HasPrefix(d.StatusReason, blockedPrefix) {
+			d.StatusReason = ""
+		}
 		if err := s.store.UpdateDeploymentState(ctx, d); err != nil {
 			return err
 		}

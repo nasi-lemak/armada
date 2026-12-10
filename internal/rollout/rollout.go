@@ -22,9 +22,11 @@ func Bucket(deploymentID, deviceID string) int {
 	return int(binary.BigEndian.Uint64(sum[:8]) % 100)
 }
 
-// InStage reports whether a device is eligible at the deployment's current stage.
+// InStage reports whether a device is eligible at the deployment's current
+// stage. The stage covers devices whose bucket is below its percentage, or
+// below StageCutoff when the server widened a small stage (MinStageDevices).
 func InStage(d *api.Deployment, deviceID string) bool {
-	return Bucket(d.ID, deviceID) < d.CurrentPercent()
+	return Bucket(d.ID, deviceID) < max(d.CurrentPercent(), d.StageCutoff)
 }
 
 // Matches reports whether the selector targets the device.
@@ -244,40 +246,6 @@ func cmp(a, b uint64) int {
 	return 0
 }
 
-// Evaluation is the result of checking a deployment's health and soak time.
-type Evaluation struct {
-	Pause   bool
-	Reason  string
-	Advance bool
-}
-
-// Evaluate decides whether a running deployment should pause (too many failures)
-// or advance to its next stage (soak time elapsed). elapsedSeconds is the time
-// spent in the current stage.
-func Evaluate(d *api.Deployment, elapsedSeconds int64) Evaluation {
-	s := d.Stats
-	failures := s.Failed + s.RolledBack - d.AcknowledgedFailures
-	if failures < 0 {
-		failures = 0
-	}
-	finished := s.Succeeded + failures
-	minSamples := d.Strategy.MinSamples
-	if minSamples < 1 {
-		minSamples = 1
-	}
-	if finished >= minSamples && d.Strategy.MaxFailureRate < 1 {
-		rate := float64(failures) / float64(finished)
-		if rate > d.Strategy.MaxFailureRate {
-			return Evaluation{Pause: true, Reason: "failure rate " + pct(rate) + " exceeded limit of " + pct(d.Strategy.MaxFailureRate)}
-		}
-	}
-	last := d.StageIndex >= len(d.Strategy.Stages)-1
-	if !last && d.Strategy.AutoAdvance && elapsedSeconds >= d.Strategy.StageDurationSeconds {
-		return Evaluation{Advance: true}
-	}
-	return Evaluation{}
-}
-
 func pct(f float64) string {
 	return strconv.FormatFloat(f*100, 'f', 1, 64) + "%"
 }
@@ -302,6 +270,17 @@ func ValidateStrategy(s *api.Strategy) error {
 	}
 	if s.StageDurationSeconds < 0 {
 		return errString("stage_duration_seconds must not be negative")
+	}
+	if s.MinSuccesses < 0 || s.MinStageDevices < 0 || s.ObserveSeconds < 0 {
+		return errString("min_successes, min_stage_devices and observe_seconds must not be negative")
+	}
+	if s.MinCompletionPercent < 0 || s.MinCompletionPercent > 100 || s.MaxUnresolvedPercent < 0 || s.MaxUnresolvedPercent > 100 {
+		return errString("min_completion_percent and max_unresolved_percent must be between 0 and 100")
+	}
+	for _, r := range []*float64{s.MaxRollbackRate, s.MaxOfflineRate} {
+		if r != nil && (*r < 0 || *r > 1) {
+			return errString("max_rollback_rate and max_offline_rate must be between 0 and 1")
+		}
 	}
 	return validateSchedule(s)
 }

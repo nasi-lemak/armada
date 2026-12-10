@@ -76,9 +76,14 @@ Commands:
                   [--max-failure-rate 0.2] [--min-samples 3] [--manual]
                   [--allow-downgrade] [--start-at "2026-12-01 02:00"]
                   [--windows 22:00-05:00] [--days mon,tue,wed,thu,fri] [--tz Asia/Singapore]
+                  [--min-successes 1] [--min-stage-devices 1] [--observe 10m]
+                  [--min-completion PCT] [--max-unresolved PCT]
                   [--dry-run]       --dry-run: list the devices it would update, later or skip, and why
   deployments approve <id>                   let a rollout go past its canary (someone other than its creator)
-  deployments pause|resume|advance|retry|complete|abort <id>
+  deployments advance <id> [--override --reason TEXT]
+                                             skip the soak time; the stage must still show verified
+                                             successes unless an admin overrides (logged, with the reason)
+  deployments pause|resume|retry|complete|abort <id>
   events [--device ID] [--deployment ID] [--type T[,T2|prefix.*]] [--actor WHO|system]
          [--search TEXT] [--since DATE] [--until DATE] [--limit N] [--csv]
   events verify                              check the activity log's hash chain now (admin); prints the
@@ -1282,10 +1287,11 @@ func (c *cli) deployments(verb string, args []string) error {
 			return err
 		}
 		var det struct {
-			Deployment api.Deployment      `json:"deployment"`
-			Updates    []*api.DeviceUpdate `json:"updates"`
-			Targeted   int                 `json:"targeted"`
-			Eligible   int                 `json:"eligible"`
+			Deployment  api.Deployment      `json:"deployment"`
+			Updates     []*api.DeviceUpdate `json:"updates"`
+			Targeted    int                 `json:"targeted"`
+			Eligible    int                 `json:"eligible"`
+			Progression *api.Progression    `json:"progression"`
 		}
 		if err := c.do("GET", "/api/v1/deployments/"+url.PathEscape(args[0]), nil, &det); err != nil {
 			return err
@@ -1300,6 +1306,21 @@ func (c *cli) deployments(verb string, args []string) error {
 		s := d.Stats
 		fmt.Fprintf(c.out, "Progress:  %d succeeded, %d failed, %d rolled back, %d in progress, %d offered (failure rate %.1f%%)\n",
 			s.Succeeded, s.Failed, s.RolledBack, s.InProgress, s.Pending, s.FailureRate*100)
+		if p := det.Progression; p != nil {
+			k := p.Cohort
+			fmt.Fprintf(c.out, "Stage devices: %d (%d verified, %d observing, %d installing, %d rebooting, %d offered, %d waiting, %d offline, %d failed, %d rolled back, %d unknown, %d already on it, %d can't take it)\n",
+				k.Size, k.Verified, k.Observing, k.Downloading+k.Installing, k.AwaitingReboot, k.Pending, k.Waiting, k.Offline, k.Failed, k.RolledBack, k.Unknown, k.AlreadyCurrent, k.Excluded)
+			if !p.Final {
+				fmt.Fprintf(c.out, "Gates to go past %d%%:\n", p.Percent)
+				for _, g := range p.Gates {
+					mark := "ok  "
+					if !g.OK {
+						mark = "NOT "
+					}
+					fmt.Fprintf(c.out, "  %s %-11s %s\n", mark, g.Gate, g.Detail)
+				}
+			}
+		}
 		if len(det.Updates) > 0 {
 			fmt.Fprintln(c.out)
 			var rows [][]string
@@ -1326,6 +1347,11 @@ func (c *cli) deployments(verb string, args []string) error {
 		days := fs.String("days", "", "")
 		tz := fs.String("tz", "", "")
 		dryRun := fs.Bool("dry-run", false, "")
+		minSuccesses := fs.Int("min-successes", 0, "")
+		minStageDevices := fs.Int("min-stage-devices", 0, "")
+		observe := fs.Duration("observe", 0, "")
+		minCompletion := fs.Int("min-completion", 0, "")
+		maxUnresolved := fs.Int("max-unresolved", 0, "")
 		var labels, devices multiFlag
 		fs.Var(&labels, "label", "")
 		fs.Var(&devices, "device", "")
@@ -1344,8 +1370,11 @@ func (c *cli) deployments(verb string, args []string) error {
 			return err
 		}
 		sched := *startAt != "" || *windows != "" || *days != ""
-		if *stages != "" || *stageDur >= 0 || *maxFail >= 0 || *minSamples >= 0 || *manual || *downgrade || sched {
-			st := api.Strategy{Stages: []int{5, 25, 50, 100}, StageDurationSeconds: 900, AutoAdvance: !*manual, MaxFailureRate: 0.2, MinSamples: 3, AllowDowngrade: *downgrade}
+		gates := *minSuccesses > 0 || *minStageDevices > 0 || *observe > 0 || *minCompletion > 0 || *maxUnresolved > 0
+		if *stages != "" || *stageDur >= 0 || *maxFail >= 0 || *minSamples >= 0 || *manual || *downgrade || sched || gates {
+			st := api.Strategy{Stages: []int{5, 25, 50, 100}, StageDurationSeconds: 900, AutoAdvance: !*manual, MaxFailureRate: 0.2, MinSamples: 3, AllowDowngrade: *downgrade,
+				MinSuccesses: *minSuccesses, MinStageDevices: *minStageDevices, ObserveSeconds: int64(observe.Seconds()),
+				MinCompletionPercent: *minCompletion, MaxUnresolvedPercent: *maxUnresolved}
 			if *stages != "" {
 				st.Stages = nil
 				for _, p := range strings.Split(*stages, ",") {
@@ -1395,11 +1424,22 @@ func (c *cli) deployments(verb string, args []string) error {
 		}
 		return nil
 	case "approve", "pause", "resume", "abort", "advance", "retry", "complete":
-		if err := need(args, 1, "deployment id"); err != nil {
+		fs := flag.NewFlagSet("deployments "+verb, flag.ContinueOnError)
+		override := fs.Bool("override", false, "")
+		reason := fs.String("reason", "", "")
+		pos, err := parse(fs, args)
+		if err != nil {
 			return err
 		}
+		if err := need(pos, 1, "deployment id"); err != nil {
+			return err
+		}
+		var body any
+		if *override || *reason != "" {
+			body = api.DeploymentOpRequest{Override: *override, Reason: *reason}
+		}
 		var d api.Deployment
-		if err := c.do("POST", "/api/v1/deployments/"+url.PathEscape(args[0])+"/"+verb, nil, &d); err != nil {
+		if err := c.do("POST", "/api/v1/deployments/"+url.PathEscape(pos[0])+"/"+verb, body, &d); err != nil {
 			return err
 		}
 		if c.json {

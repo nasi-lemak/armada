@@ -110,6 +110,10 @@ func (s *Server) previewDeployment(r *http.Request, req api.CreateDeploymentRequ
 	})
 	reach := p.Update + p.Later
 	p.FirstStage = (reach*strat.Stages[0] + 99) / 100
+	if len(strat.Stages) > 1 {
+		// Each stage is widened to hold at least MinStageDevices devices.
+		p.FirstStage = max(p.FirstStage, min(rollout.MinStageDevices(strat), reach))
+	}
 
 	// What else to know before starting it.
 	if p.Matched == 0 {

@@ -195,15 +195,16 @@ func DefaultConfig() Config {
 
 // Server is the Armada control plane.
 type Server struct {
-	configSince sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
-	driftNoted  sync.Map // device ID, key and message -> time.Time of the last drift event
-	cfg         Config
-	store       *store.Store
-	signKey     ed25519.PrivateKey
-	pubKey      ed25519.PublicKey
-	log         *slog.Logger
-	now         func() time.Time
-	artifactDir string
+	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
+	configSince  sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
+	driftNoted   sync.Map // device ID, key and message -> time.Time of the last drift event
+	cfg          Config
+	store        *store.Store
+	signKey      ed25519.PrivateKey
+	pubKey       ed25519.PublicKey
+	log          *slog.Logger
+	now          func() time.Time
+	artifactDir  string
 
 	licenseKey  ed25519.PrivateKey
 	verifier    *attestation.Verifier

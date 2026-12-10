@@ -409,6 +409,11 @@ async function visit(page, who, hash, expectHeading) {
   ]).catch(e => fail('Update these did not start a rollout' + why(e)));
   const catchUp = (await api('GET', '/api/v1/deployments')).find(d => d.name.startsWith('Catch up myapp 1.1.0'));
   if (!catchUp || !catchUp.selector.device_ids || catchUp.selector.device_ids.length < 1) fail(`catch-up rollout: ${JSON.stringify(catchUp)}`);
+  // Its page shows the evidence each stage needs before it can advance.
+  await admin.waitForSelector('#view ul.gates li', { timeout: 5000 }).catch(e => fail('no rollout gates on the deployment page' + why(e)));
+  const gates = await admin.$$eval('#view ul.gates li', lis => lis.map(li => li.textContent));
+  if (!gates.some(g => g.includes('Verified successes'))) fail(`rollout gates: ${gates.join(' | ')}`);
+  for (const p of await a11y.check(admin, 'admin deployment page')) fail('accessibility: ' + p);
   // Rollout preview: globex is in maintenance, so it would get 1.1.0 later; nothing is created.
   const before = (await api('GET', '/api/v1/deployments')).length;
   await admin.goto(base + '/#/deployments');

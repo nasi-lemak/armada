@@ -346,6 +346,35 @@ type Strategy struct {
 	// TimeZone (IANA name) the windows are in; default UTC. Devices also
 	// honour their own maintenance_window.
 	TimeZone string `json:"time_zone,omitempty"`
+
+	// Progression gates. A stage advances (automatically or by hand) only
+	// when its cohort shows enough evidence; soak time alone is not enough.
+	// See docs/server.md#rollout-progression.
+
+	// MinSuccesses is how many devices in the current stage must have
+	// installed the release and stayed in contact for ObserveSeconds
+	// (verified) before the next stage. 0 means the default, 1.
+	MinSuccesses int `json:"min_successes,omitempty"`
+	// MinCompletionPercent (0-100) of the stage's installable devices must
+	// have finished (verified, failed or rolled back) before advancing.
+	MinCompletionPercent int `json:"min_completion_percent,omitempty"`
+	// MaxUnresolvedPercent (0-100) of the devices offered the update may
+	// still be installing, awaiting reboot, observing or unaccounted for
+	// when the stage advances. 0 (the default) waits for all of them.
+	MaxUnresolvedPercent int `json:"max_unresolved_percent,omitempty"`
+	// ObserveSeconds is how long a device must keep checking in after
+	// reporting success before it counts as a verified success.
+	ObserveSeconds int64 `json:"observe_seconds,omitempty"`
+	// MaxRollbackRate (0..1) pauses the rollout once rolled-back devices
+	// exceed this share of finished ones. Unset: only MaxFailureRate applies.
+	MaxRollbackRate *float64 `json:"max_rollback_rate,omitempty"`
+	// MaxOfflineRate (0..1) pauses the rollout once devices that took the
+	// update and then went offline exceed this share of those offered it.
+	MaxOfflineRate *float64 `json:"max_offline_rate,omitempty"`
+	// MinStageDevices is the smallest number of installable devices each
+	// stage before the last includes, so a small fleet's 5% canary isn't
+	// empty. 0 means the default, 1.
+	MinStageDevices int `json:"min_stage_devices,omitempty"`
 }
 
 // Deployment rolls a release out to a set of devices.
@@ -375,6 +404,10 @@ type Deployment struct {
 	ApprovedAt *time.Time `json:"approved_at,omitempty"`
 	// NeedsApproval is set in responses while approval is outstanding.
 	NeedsApproval bool `json:"needs_approval,omitempty"`
+	// StageCutoff widens the current stage beyond its percentage so it
+	// holds at least Strategy.MinStageDevices installable devices. The
+	// server works it out on each engine pass; it is not stored.
+	StageCutoff int `json:"stage_cutoff,omitempty"`
 }
 
 // CurrentPercent is the share of targeted devices currently eligible.
@@ -402,6 +435,71 @@ const (
 	// offers its release, including to devices enrolled later.
 	DeploymentCompleted = "completed"
 )
+
+// CohortStats breaks down the devices in a deployment's current stage
+// (cumulative: earlier stages included) by where they are in the update.
+// Every device counts in exactly one bucket.
+type CohortStats struct {
+	Size           int `json:"size"`            // devices in the stage (or with progress)
+	Excluded       int `json:"excluded"`        // can't take this release (platform, app not registered, lifecycle)
+	AlreadyCurrent int `json:"already_current"` // already ran the version; no install needed
+	Waiting        int `json:"waiting"`         // online, not offered yet (e.g. busy, maintenance)
+	Offline        int `json:"offline"`         // not offered or not acknowledged, and offline
+	Pending        int `json:"pending"`         // offered, not acknowledged yet
+	Downloading    int `json:"downloading"`
+	Installing     int `json:"installing"`
+	AwaitingReboot int `json:"awaiting_reboot"` // installed, rebooting to activate
+	Observing      int `json:"observing"`       // reported success, within the observation period
+	Verified       int `json:"verified"`        // reported success and stayed in contact
+	Failed         int `json:"failed"`
+	RolledBack     int `json:"rolled_back"`
+	Unknown        int `json:"unknown"` // went offline mid-install or during observation
+	// OfflineAfterUpdate counts devices that installed (or were installing)
+	// and are now offline. They overlap the buckets above.
+	OfflineAfterUpdate int `json:"offline_after_update"`
+}
+
+// Reached is how many cohort devices were offered the update.
+func (c CohortStats) Reached() int {
+	return c.Pending + c.Downloading + c.Installing + c.AwaitingReboot + c.Observing + c.Verified + c.Failed + c.RolledBack + c.Unknown
+}
+
+// Installable is how many cohort devices are expected to install it.
+func (c CohortStats) Installable() int { return c.Size - c.Excluded - c.AlreadyCurrent }
+
+// Finished is how many reached a final outcome (verified, failed, rolled back).
+func (c CohortStats) Finished() int { return c.Verified + c.Failed + c.RolledBack }
+
+// Unresolved is how many were offered it and have no outcome yet.
+func (c CohortStats) Unresolved() int {
+	return c.Downloading + c.Installing + c.AwaitingReboot + c.Observing + c.Unknown
+}
+
+// GateResult is one progression check for advancing a stage.
+type GateResult struct {
+	Gate   string `json:"gate"` // soak, cohort, successes, completion, unresolved
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+// Progression explains whether a deployment's current stage may advance.
+type Progression struct {
+	Stage      int          `json:"stage"`   // index into Strategy.Stages
+	Percent    int          `json:"percent"` // the stage's percentage
+	Final      bool         `json:"final"`   // no further stage
+	Cohort     CohortStats  `json:"cohort"`
+	Gates      []GateResult `json:"gates"`
+	CanAdvance bool         `json:"can_advance"`       // every evidence gate passes (soak aside)
+	Blocked    string       `json:"blocked,omitempty"` // why it can't advance, once soak time is up
+}
+
+// DeploymentOpRequest is the optional body of a deployment operation.
+// Override (admins only, with a Reason) advances a stage whose evidence
+// gates are not met; it is recorded in the activity log.
+type DeploymentOpRequest struct {
+	Override bool   `json:"override,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
 
 // DeploymentStats summarises per-device progress of a deployment.
 type DeploymentStats struct {

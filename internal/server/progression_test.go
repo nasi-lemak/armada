@@ -1,0 +1,226 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nasi-lemak/armada/internal/api"
+)
+
+func TestRolloutGatesAndOverride(t *testing.T) {
+	s, ts := setup(t)
+	clock := time.Now().UTC()
+	s.now = func() time.Time { return clock }
+	call(t, ts, admin, "POST", "/api/v1/users", api.CreateUserRequest{Email: "op@vendor.com", Role: api.RoleOperator, Password: "operator-password"}, nil)
+	var lr api.LoginResponse
+	call(t, ts, "", "POST", "/api/v1/auth/login", api.LoginRequest{Email: "op@vendor.com", Password: "operator-password"}, &lr)
+	op := lr.Token
+
+	// Three devices; the release only fits one of them (arm64).
+	var tok api.EnrollmentToken
+	call(t, ts, admin, "POST", "/api/v1/tokens", api.CreateTokenRequest{}, &tok)
+	keys := map[string]string{}
+	for _, arch := range []string{"amd64", "amd64", "arm64"} {
+		var er api.EnrollResponse
+		call(t, ts, "", "POST", "/api/v1/agent/enroll", api.EnrollRequest{Token: tok.Token, Info: api.DeviceInfo{OS: "linux", Arch: arch}}, &er)
+		keys[er.DeviceKey] = arch
+	}
+	beat := func(version string) (offered int) {
+		for k, arch := range keys {
+			var hr api.HeartbeatResponse
+			call(t, ts, k, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: arch}, Packages: map[string]string{"app": version}}, &hr)
+			if hr.Update != nil {
+				offered++
+			}
+		}
+		return offered
+	}
+	beat("1.0")
+	rel := uploadFor(t, ts, "app", "2.0.0", "linux", "riscv64") // fits nobody
+	var d api.Deployment
+	call(t, ts, op, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: rel.ID, Strategy: &api.Strategy{
+		Stages: []int{5, 100}, StageDurationSeconds: 60, AutoAdvance: true, MaxFailureRate: 0.5}}, &d)
+	if n := beat("1.0"); n != 0 {
+		t.Fatalf("offered a release that fits nobody to %d devices", n)
+	}
+
+	// The soak time passes with an empty canary: held, with an event, not advanced.
+	clock = clock.Add(time.Hour)
+	beat("1.0")
+	if err := s.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.Tick(context.Background()) // a second tick doesn't log it again
+	var det deploymentDetail
+	call(t, ts, op, "GET", "/api/v1/deployments/"+d.ID, nil, &det)
+	if det.Deployment.StageIndex != 0 || !strings.HasPrefix(det.Deployment.StatusReason, "blocked: cohort:") {
+		t.Fatalf("empty canary: stage %d %q", det.Deployment.StageIndex, det.Deployment.StatusReason)
+	}
+	if p := det.Progression; p == nil || p.CanAdvance || p.Final || p.Blocked == "" {
+		t.Fatalf("progression %+v", det.Progression)
+	}
+	if n := countEvents(det.Events, "deployment.blocked"); n != 1 {
+		t.Fatalf("%d deployment.blocked events", n)
+	}
+
+	// By hand: refused with the failed gates; an operator can't override;
+	// an admin needs a reason.
+	var conflict gateConflict
+	if c := callAny(t, ts, op, "POST", "/api/v1/deployments/"+d.ID+"/advance", nil, &conflict); c != 409 || len(conflict.Gates) == 0 || conflict.Gates[0].Gate != "cohort" {
+		t.Fatalf("advance without evidence: %d %+v", c, conflict)
+	}
+	if c := call(t, ts, op, "POST", "/api/v1/deployments/"+d.ID+"/advance", api.DeploymentOpRequest{Override: true, Reason: "tested by hand on the bench"}, nil); c != 403 {
+		t.Fatalf("operator override: %d", c)
+	}
+	if c := call(t, ts, admin, "POST", "/api/v1/deployments/"+d.ID+"/advance", api.DeploymentOpRequest{Override: true}, nil); c != 400 {
+		t.Fatalf("override without a reason: %d", c)
+	}
+	if c := call(t, ts, admin, "POST", "/api/v1/deployments/"+d.ID+"/pause", api.DeploymentOpRequest{Override: true, Reason: "not an advance at all"}, nil); c != 400 {
+		t.Fatalf("override on pause: %d", c)
+	}
+	if c := call(t, ts, admin, "POST", "/api/v1/deployments/"+d.ID+"/advance", api.DeploymentOpRequest{Override: true, Reason: "tested by hand on the bench"}, &d); c != 200 || d.StageIndex != 1 {
+		t.Fatalf("admin override: %d %+v", c, d)
+	}
+	call(t, ts, op, "GET", "/api/v1/deployments/"+d.ID, nil, &det)
+	if n := countEvents(det.Events, "deployment.override"); n != 1 {
+		t.Fatalf("%d override events", n)
+	}
+	for _, e := range det.Events {
+		if e.Type == "deployment.override" && (!strings.Contains(e.Message, "tested by hand on the bench") || !strings.Contains(e.Message, "cohort:") || e.Actor == "") {
+			t.Fatalf("override event doesn't say who, why and what: %+v", e)
+		}
+	}
+}
+
+func TestCanaryNeedsVerifiedSuccess(t *testing.T) {
+	s, ts := setup(t)
+	clock := time.Now().UTC()
+	s.now = func() time.Time { return clock }
+	var tok api.EnrollmentToken
+	call(t, ts, admin, "POST", "/api/v1/tokens", api.CreateTokenRequest{}, &tok)
+	var keys []string
+	for range 4 {
+		var er api.EnrollResponse
+		call(t, ts, "", "POST", "/api/v1/agent/enroll", api.EnrollRequest{Token: tok.Token, Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}}, &er)
+		keys = append(keys, er.DeviceKey)
+	}
+	hb := func(k, v string) *api.UpdateInstruction {
+		var hr api.HeartbeatResponse
+		call(t, ts, k, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"app": v}}, &hr)
+		return hr.Update
+	}
+	for _, k := range keys {
+		hb(k, "1.0")
+	}
+	rel := upload(t, ts, "app", "2.0.0")
+	var d api.Deployment
+	call(t, ts, admin, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: rel.ID, Strategy: &api.Strategy{
+		Stages: []int{1, 100}, StageDurationSeconds: 60, AutoAdvance: true, MaxFailureRate: 0.5, MinStageDevices: 2, ObserveSeconds: 600}}, &d)
+	// A 1% stage of four devices still gets two (MinStageDevices).
+	var canary []string
+	for _, k := range keys {
+		if hb(k, "1.0") != nil {
+			canary = append(canary, k)
+		}
+	}
+	if len(canary) != 2 {
+		t.Fatalf("canary of %d devices, want 2", len(canary))
+	}
+	status := func() *api.Deployment {
+		var det deploymentDetail
+		call(t, ts, admin, "GET", "/api/v1/deployments/"+d.ID, nil, &det)
+		return det.Deployment
+	}
+	// One installs and is observed for 10 minutes; the soak time is up but
+	// it isn't verified yet.
+	hb(canary[0], "2.0.0")
+	clock = clock.Add(5 * time.Minute)
+	hb(canary[0], "2.0.0")
+	s.Tick(context.Background())
+	if got := status(); got.StageIndex != 0 || !strings.HasPrefix(got.StatusReason, "blocked: successes: 0 of 1") {
+		t.Fatalf("advanced before the success was verified: %d %q", got.StageIndex, got.StatusReason)
+	}
+	// Observation over, but the other canary device is still installing:
+	// the default allows no unresolved devices.
+	clock = clock.Add(6 * time.Minute)
+	hb(canary[0], "2.0.0")
+	report := func(k, status, msg string) {
+		if c := call(t, ts, k, "POST", "/api/v1/agent/updates", api.UpdateReport{DeploymentID: d.ID, ReleaseID: rel.ID, Status: status, Message: msg}, nil); c/100 != 2 {
+			t.Fatalf("report %s: %d", status, c)
+		}
+	}
+	report(canary[1], api.UpdateInstalling, "")
+	s.Tick(context.Background())
+	if got := status(); got.StageIndex != 0 || !strings.HasPrefix(got.StatusReason, "blocked: unresolved:") {
+		t.Fatalf("advanced with a device mid-install: %d %q", got.StageIndex, got.StatusReason)
+	}
+	// It fails: that resolves it, and 1 failure in 2 is within the 50% limit.
+	report(canary[1], api.UpdateFailed, "postinst exited 1")
+	s.Tick(context.Background())
+	if got := status(); got.StageIndex != 1 || got.StatusReason != "" {
+		t.Fatalf("not advanced with the evidence in: %d %q", got.StageIndex, got.StatusReason)
+	}
+}
+
+func countEvents(es []*api.Event, typ string) int {
+	n := 0
+	for _, e := range es {
+		if e.Type == typ {
+			n++
+		}
+	}
+	return n
+}
+
+func uploadFor(t *testing.T, ts *httptest.Server, pkg, version, os, arch string) api.Release {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mw.WriteField("package", pkg)
+	mw.WriteField("version", version)
+	mw.WriteField("os", os)
+	mw.WriteField("arch", arch)
+	fw, _ := mw.CreateFormFile("file", "a.bin")
+	fw.Write([]byte("payload " + version))
+	mw.Close()
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/releases", &buf)
+	req.Header.Set("Authorization", "Bearer "+admin)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var res uploadResult
+	if resp.StatusCode != 201 || json.NewDecoder(resp.Body).Decode(&res) != nil {
+		t.Fatalf("upload: %d", resp.StatusCode)
+	}
+	return *res.Release
+}
+
+// callAny is call, decoding the response whatever its status.
+func callAny(t *testing.T, ts *httptest.Server, token, method, path string, in, out any) int {
+	t.Helper()
+	var body bytes.Buffer
+	if in != nil {
+		json.NewEncoder(&body).Encode(in)
+	}
+	req, _ := http.NewRequest(method, ts.URL+path, &body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode
+}

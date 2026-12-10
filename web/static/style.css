@@ -483,6 +483,8 @@ table.data-table td, table.data-table th { padding: 4px 12px; font-size: 12px; }
 .scope-pick { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-weight: 500; }
 .scope-pick select { width: auto; padding: 3px 8px; font-size: 13px; }
 .scope-note { color: var(--muted); }
+/* The tinted bar lowers muted text below 4.5:1; darken it there. */
+.scopebar.active, .scopebar.active .scope-pick, .scopebar.active .scope-note, .scopebar.active .btn.ghost { color: color-mix(in srgb, var(--muted) 75%, var(--text)); }
 @media (max-width: 700px) { .scopebar { padding: 6px 16px; } }
 @media print { .scopebar { display: none !important; } }
 
@@ -529,3 +531,10 @@ img.shot { display: block; max-width: 100%; max-height: 420px; margin-top: 8px; 
 .runbook h2:first-child { margin-top: 0; }
 .runbook li { margin: 4px 0; }
 .runbook code { font-family: var(--mono); font-size: 13px; background: var(--panel-2); padding: 1px 4px; border-radius: 4px; }
+
+/* Rollout evidence gates */
+ul.gates { list-style: none; padding: 0; margin: .5rem 0; }
+ul.gates li { margin: .2rem 0; }
+ul.gates .ok { color: var(--ok-text); font-weight: 600; }
+ul.gates .bad { color: var(--bad-text); font-weight: 600; }
+.warn { color: var(--warn-text); }

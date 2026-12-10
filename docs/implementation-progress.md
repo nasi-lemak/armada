@@ -5,10 +5,34 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-P0-1 evidence-based rollout progression, then P0-2 transactional agent state, P0-3 durable
-actions, P0-4 notification outbox, P0-5 agent supervisor.
+P0-2 transactional agent state, then P0-3 durable actions, P0-4 notification outbox, P0-5 agent
+supervisor.
 
 ## Log
+
+### 2026-12-10 — P0-1 evidence-based rollout progression (done)
+
+- **Engine:** `rollout.Evaluate(d, elapsed, cohort)` replaces the time-only check. New
+  `internal/rollout/progression.go`: `Tally` (per-device buckets), `StageCutoff` (small-fleet
+  widening), `Gates` (soak, cohort, successes, completion, unresolved), rollback/offline pauses.
+  The server builds the cohort per tick (`internal/server/progression.go`); a held stage reads
+  `blocked: <gate>: <detail>` and logs `deployment.blocked` once.
+- **Manual advance:** 409 with the unmet gates; admin override with a reason, logged as
+  `deployment.override`; approval still required.
+- **Surfaces:** `progression` in `GET /api/v1/deployments/{id}`; gates and breakdown on the
+  deployment page; `armadactl deployments get` prints them; `advance --override --reason`; new
+  `create` flags. Docs: [server.md#rollout-progression](server.md#rollout-progression).
+- **Behaviour change:** existing tests that advanced an empty canary on time alone
+  (`TestStagedRolloutAcrossFleet`, `TestRolloutNeedsSecondPerson`) now assert the stage is held
+  and advance only after canary devices report the new version. No assertion was weakened.
+- **Found on the way:** the customer-picker bar's muted text was 4.39:1 on its tinted background
+  (WCAG AA needs 4.5); fixed. Caught by the a11y check on the newly-tested deployment page.
+- **Tests:** `go vet ./...`, `go test ./...` pass; `scripts/ci.sh dashboard` passes (smoke test
+  now checks the gates on a deployment page).
+- **Limits:** the widened cutoff is kept in memory; after a restart it is recomputed (devices
+  already offered the update stay in the cohort via their progress record). Query cost per heartbeat
+  is unchanged except one cohort computation per deployment stage (backlog P4 item on heartbeat
+  query amplification still applies).
 
 ### 2026-12-10 — Phase 0: baseline and audit
 
