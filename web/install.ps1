@@ -47,7 +47,12 @@ try {
     Fail "download failed; has an armada-agent release for windows/$arch been uploaded? ($($_.Exception.Message))"
   }
   $want = @($res.Headers['X-Armada-SHA256'])[0]
-  $got = (Get-FileHash -Algorithm SHA256 -Path $tmp).Hash.ToLower()
+  # Hash with .NET rather than Get-FileHash: when Windows PowerShell is
+  # started from PowerShell 7 it inherits PowerShell 7's module path and
+  # Get-FileHash (a script function in 5.1) fails to load.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $fs = [IO.File]::OpenRead($tmp)
+  try { $got = -join ($sha.ComputeHash($fs) | ForEach-Object { $_.ToString('x2') }) } finally { $fs.Dispose(); $sha.Dispose() }
   if (-not $want -or $want.ToLower() -ne $got) { Fail "checksum mismatch (expected $want, got $got)" }
   & $tmp -version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail 'the downloaded agent does not run on this machine' }
