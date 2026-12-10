@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"syscall"
@@ -88,6 +89,19 @@ func (s *Server) newClientNotifyClient() *http.Client {
 			}
 			return nil
 		}}
+}
+
+// noTLSDowngrade follows up to 10 redirects but never from HTTPS to plain
+// HTTP: tokens (a site's, a webhook's) and payloads would go in the clear,
+// and Go keeps the Authorization header on a redirect to the same host.
+func noTLSDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect from %s to %s: it gives up TLS", via[0].URL.Host, req.URL.Redacted())
+	}
+	return nil
 }
 
 type clientChannelKey struct{}

@@ -315,13 +315,14 @@ func (s *Server) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
 // visibleDelivery loads an outbox entry the caller may see, writing the
 // error response if not.
 func (s *Server) visibleDelivery(w http.ResponseWriter, r *http.Request) (d *api.NotificationDelivery, edit bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err == nil {
+	// An ID that isn't a number is one that doesn't exist.
+	if id, perr := strconv.ParseInt(r.PathValue("id"), 10, 64); perr == nil {
+		var err error
 		d, err = s.store.GetNotificationDelivery(r.Context(), id)
-	}
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.internalError(w, err)
-		return nil, false
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internalError(w, err)
+			return nil, false
+		}
 	}
 	if d != nil {
 		name, see, ed := s.deliveryAccess(r.Context(), principalFrom(r.Context()), d.ChannelID, map[string]*api.NotificationChannel{})

@@ -122,6 +122,10 @@ armadactl certs policies run <id>
 | `chain` | A separate file for intermediates, for services that want one |
 | `full_chain` | Write the intermediates after the certificate in `cert` (Mosquitto `certfile`, nginx) |
 | `owner` | `user[:group]` for the new files, for services that drop root |
+
+The agent writes certificate and key files only as plain files in their folder (set to their owner
+before they appear). A symbolic link at a certificate or key path is refused with an error rather
+than followed: point the configuration at the real file instead.
 | `reload_command` | Run after writing; on failure the old files are restored |
 | `verify_address` | `host:port` that must present the new certificate after reloading |
 

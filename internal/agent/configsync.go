@@ -161,29 +161,18 @@ func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []s
 		if _, done := backups[name]; done {
 			return nil
 		}
-		p := filepath.Join(mc.Dir, name)
-		fi, err := os.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			backups[name] = fileBackup{}
-			return nil
-		} else if err != nil {
-			return err
-		}
-		if !fi.Mode().IsRegular() {
-			return fmt.Errorf("%s exists and is not a regular file", p)
-		}
-		b, err := os.ReadFile(p)
+		b, mode, exists, err := readFileSafe(filepath.Join(mc.Dir, name))
 		if err != nil {
 			return err
 		}
-		backups[name] = fileBackup{existed: true, content: b, mode: fi.Mode().Perm()}
+		backups[name] = fileBackup{existed: exists, content: b, mode: mode}
 		return nil
 	}
 	restore := func() {
 		for name, b := range backups {
 			p := filepath.Join(mc.Dir, name)
 			if b.existed {
-				_ = writeFileAtomic(p, b.content, b.mode)
+				_ = writeFileSafe(p, b.content, b.mode, -1, -1)
 			} else {
 				_ = os.Remove(p)
 			}
@@ -204,7 +193,7 @@ func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []s
 			restore()
 			return nil, err
 		}
-		if err := writeFileAtomic(filepath.Join(mc.Dir, f.Name), []byte(f.Content), fs.FileMode(mode)&0o777); err != nil {
+		if err := writeFileSafe(filepath.Join(mc.Dir, f.Name), []byte(f.Content), fs.FileMode(mode)&0o777, -1, -1); err != nil {
 			restore()
 			return nil, err
 		}
@@ -246,33 +235,6 @@ func (a *Agent) reloadConfig(ctx context.Context, mc ManagedConfigTarget, key st
 		return fmt.Errorf("reload command failed: %s", describeRun(out, code, err))
 	}
 	return nil
-}
-
-func writeFileAtomic(path string, b []byte, mode fs.FileMode) error {
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".armada-tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Chmod(tmp, mode); err != nil { // umask may have narrowed it
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // settingsOverride returns the server's agent-settings override, if any.

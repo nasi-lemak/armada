@@ -145,7 +145,7 @@ func (c *cli) certs(verb string, args []string) error {
 			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+c.token)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := httpClient.Do(req)
 		if err != nil {
 			return err
 		}

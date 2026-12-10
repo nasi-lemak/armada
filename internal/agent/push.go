@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -69,7 +68,7 @@ func (c *client) wait(ctx context.Context, hold time.Duration) (bool, error) {
 		return false, readHTTPError(resp)
 	}
 	var wr api.WaitResponse
-	if err := json.NewDecoder(resp.Body).Decode(&wr); err != nil {
+	if err := decodeResponse(resp.Body, &wr); err != nil {
 		return false, err
 	}
 	return wr.Wake, nil

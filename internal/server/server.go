@@ -438,7 +438,7 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s.history.last = map[string]time.Time{}
-	s.notifyClient = &http.Client{Timeout: 15 * time.Second}
+	s.notifyClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: noTLSDowngrade}
 	s.clientNotifyClient = s.newClientNotifyClient()
 	def := DefaultConfig()
 	if s.cfg.NotifyWorkers < 1 {
@@ -904,7 +904,7 @@ func (s *Server) Run(ctx context.Context) {
 		} else if s.cfg.Android.StatusURL != "" && time.Since(lastRevocations) > 12*time.Hour {
 			lastRevocations = time.Now()
 			fctx, cancel := context.WithTimeout(ctx, time.Minute)
-			if err := s.revocations.Fetch(fctx, http.DefaultClient, s.cfg.Android.StatusURL); err != nil && ctx.Err() == nil {
+			if err := s.revocations.Fetch(fctx, s.notifyClient, s.cfg.Android.StatusURL); err != nil && ctx.Err() == nil {
 				s.log.Warn("could not refresh attestation revocation list; will retry", "err", err)
 				lastRevocations = time.Now().Add(-11 * time.Hour) // retry in an hour
 			} else if err == nil {

@@ -49,7 +49,7 @@ func New(rawURL, region, accessKey, secretKey string) (*Client, error) {
 		region = "us-east-1"
 	}
 	c := &Client{endpoint: &url.URL{Scheme: u.Scheme, Host: u.Host}, bucket: parts[0], region: region,
-		accessKey: accessKey, secretKey: secretKey, HTTP: &http.Client{Timeout: 30 * time.Minute}, Now: time.Now}
+		accessKey: accessKey, secretKey: secretKey, HTTP: &http.Client{Timeout: 30 * time.Minute, CheckRedirect: noTLSDowngrade}, Now: time.Now}
 	if len(parts) == 2 && parts[1] != "" {
 		c.prefix = strings.TrimSuffix(parts[1], "/") + "/"
 	}
@@ -241,4 +241,16 @@ func uriEncode(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// noTLSDowngrade never follows a redirect from HTTPS to plain HTTP: the
+// backup would go in the clear.
+func noTLSDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect from %s to %s: it gives up TLS", via[0].URL.Host, req.URL.Redacted())
+	}
+	return nil
 }

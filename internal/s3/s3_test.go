@@ -1,7 +1,10 @@
 package s3
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +61,25 @@ func TestSignatureV4MoreExamples(t *testing.T) {
 		if got != want {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, got, want)
 		}
+	}
+}
+
+// TestNoRedirectOffTLS: a backup isn't sent over plain HTTP after a redirect.
+func TestNoRedirectOffTLS(t *testing.T) {
+	reached := 0
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached++ }))
+	defer plain.Close()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL+"/bucket", "", "AK", "SK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.HTTP.Transport = srv.Client().Transport
+	err = c.Put(context.Background(), "backup.tar.gz", strings.NewReader("data"), 4, "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7")
+	if err == nil || !strings.Contains(err.Error(), "gives up TLS") || reached != 0 {
+		t.Errorf("redirect off TLS: %v (plain server reached %d times)", err, reached)
 	}
 }

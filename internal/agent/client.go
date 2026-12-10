@@ -66,9 +66,46 @@ func newClient(cfg *Config, key func() string) (*client, error) {
 	return &client{
 		base:     cfg.ServerURL,
 		key:      key,
-		api:      &http.Client{Transport: tr, Timeout: 30 * time.Second},
-		download: &http.Client{Transport: tr}, // bounded by context instead
+		api:      &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)},
+		download: &http.Client{Transport: tr, CheckRedirect: redirectPolicy(false)}, // bounded by context instead
 	}, nil
+}
+
+// maxResponse bounds a JSON response from the server: a damaged or hostile
+// server can't make the agent run out of memory.
+const maxResponse = 32 << 20
+
+var errResponseTooLarge = fmt.Errorf("the server's response is larger than %d MB", maxResponse>>20)
+
+// decodeResponse decodes at most maxResponse bytes of JSON.
+func decodeResponse(r io.Reader, out any) error {
+	lr := &io.LimitedReader{R: r, N: maxResponse + 1}
+	if err := json.NewDecoder(lr).Decode(out); err != nil {
+		if lr.N <= 0 {
+			return errResponseTooLarge
+		}
+		return err
+	}
+	return nil
+}
+
+// redirectPolicy follows at most 5 redirects, never from HTTPS to plain
+// HTTP (the device key would go in the clear), and for API calls only on
+// the same server.
+func redirectPolicy(sameHost bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		first := via[0].URL
+		if first.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect from %s to %s: it gives up TLS", first.Host, req.URL.Redacted())
+		}
+		if sameHost && req.URL.Host != first.Host {
+			return fmt.Errorf("refusing a redirect from %s to another server (%s)", first.Host, req.URL.Host)
+		}
+		return nil
+	}
 }
 
 func (c *client) do(ctx context.Context, method, path string, in, out any) error {
@@ -104,7 +141,7 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return decodeResponse(resp.Body, out)
 }
 
 func (c *client) send(ctx context.Context, method, path string, raw []byte, isJSON, compress bool) (*http.Response, error) {
@@ -202,16 +239,31 @@ func (c *client) downloadTo(ctx context.Context, path, dst string, size int64) e
 		flags |= os.O_APPEND
 	case http.StatusOK:
 		flags |= os.O_TRUNC
+		have = 0
 	default:
 		return readHTTPError(resp)
+	}
+	// Never more than the file's size (or, unknown, maxDownload): a
+	// damaged or hostile server can't fill the disk.
+	limit := int64(maxDownload)
+	if size > 0 {
+		limit = size - have
 	}
 	f, err := os.OpenFile(dst, flags, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
+	if err == nil && n > limit {
+		err = fmt.Errorf("the server sent more than the %d bytes expected", limit)
+		f.Truncate(have + limit)
+	}
+	if err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
 }
+
+// maxDownload bounds a download whose size isn't known in advance.
+const maxDownload = 4 << 30

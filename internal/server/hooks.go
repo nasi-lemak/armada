@@ -602,15 +602,16 @@ func (s *Server) handleListHookDeliveries(w http.ResponseWriter, r *http.Request
 
 // hookDelivery loads a delivery of the webhook in the path.
 func (s *Server) hookDelivery(w http.ResponseWriter, r *http.Request, h *api.EventHook) (*api.EventHookDelivery, []byte, bool) {
-	id, err := strconv.ParseInt(r.PathValue("delivery"), 10, 64)
 	var d *api.EventHookDelivery
 	var body []byte
-	if err == nil {
+	// An ID that isn't a number is one that doesn't exist.
+	if id, perr := strconv.ParseInt(r.PathValue("delivery"), 10, 64); perr == nil {
+		var err error
 		d, body, err = s.store.GetHookDelivery(r.Context(), id)
-	}
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.internalError(w, err)
-		return nil, nil, false
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internalError(w, err)
+			return nil, nil, false
+		}
 	}
 	if d == nil || d.HookID != h.ID {
 		writeError(w, http.StatusNotFound, "delivery not found")

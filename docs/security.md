@@ -86,6 +86,19 @@ How it works:
   are only created after a confirmation (personal tokens) or held outside the browser.
 - The dashboard sends a strict Content-Security-Policy and renders all device-supplied
   text as text.
+- **Size limits.** Every request body is read through a limit (one test sends every write route an
+  endless body, a multipart upload and a gzip bomb, and checks how much the server read), and an ID
+  that doesn't exist is a 404, never a server error. The agent reads at most 32 MB of any API
+  answer and never more of a download than its declared size; the revocation list is capped too.
+- **Redirects never leave TLS.** The agent, `armadactl` and the server's own requests (webhooks,
+  alert channels, site reports, S3 backups, the revocation list) refuse a redirect from HTTPS to
+  plain HTTP, so a credential or backup is never sent in the clear. The agent's API calls also
+  refuse a redirect to another server.
+- **The agent doesn't follow links.** Managed config files and certificates are written through
+  the folder (a temporary file created exclusively, owner and mode set before it appears, then
+  renamed over the target), and a link, folder or device file where the agent expects a plain file
+  is refused. A user who can write to an application's config folder can't make the agent, running
+  as root, overwrite another file.
 
 
 ## Release trust

@@ -140,7 +140,7 @@ func (a *Agent) certCSR(spec api.CertCSRSpec) (string, error) {
 	for _, p := range old {
 		os.Remove(p)
 	}
-	if err := writeFileAtomic(a.pendingKeyPath(spec.Target, spec.RenewalID), pemKey, 0o600); err != nil {
+	if err := writeFileSafe(a.pendingKeyPath(spec.Target, spec.RenewalID), pemKey, 0o600, -1, -1); err != nil {
 		return "", err
 	}
 	return string(csr), nil
@@ -212,11 +212,11 @@ func (a *Agent) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api
 	var backups []saved
 	for i, f := range files {
 		b := saved{path: f.path}
-		if st, err := os.Stat(f.path); err == nil {
-			b.exists, b.mode = true, st.Mode().Perm()
-			if b.data, err = os.ReadFile(f.path); err != nil {
-				return nil, err
-			}
+		var err error
+		if b.data, b.mode, b.exists, err = readFileSafe(f.path); err != nil {
+			return nil, err
+		}
+		if b.exists {
 			files[i].mode = b.mode // keep the existing permissions
 		}
 		backups = append(backups, b)
@@ -224,10 +224,7 @@ func (a *Agent) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api
 	restore := func() {
 		for _, b := range backups {
 			if b.exists {
-				writeFileAtomic(b.path, b.data, b.mode)
-				if uid >= 0 {
-					os.Chown(b.path, uid, gid)
-				}
+				writeFileSafe(b.path, b.data, b.mode, uid, gid)
 			} else {
 				os.Remove(b.path)
 			}
@@ -238,15 +235,9 @@ func (a *Agent) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api
 			restore()
 			return nil, err
 		}
-		if err := writeFileAtomic(f.path, f.data, f.mode); err != nil {
+		if err := writeFileSafe(f.path, f.data, f.mode, uid, gid); err != nil {
 			restore()
 			return nil, err
-		}
-		if uid >= 0 {
-			if err := os.Chown(f.path, uid, gid); err != nil {
-				restore()
-				return nil, err
-			}
 		}
 	}
 	check := func() error {

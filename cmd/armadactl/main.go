@@ -539,7 +539,7 @@ func (c *cli) send(req *http.Request, out any) error {
 		return errors.New("no admin token: set ARMADA_ADMIN_TOKEN or pass --token")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -2284,7 +2284,7 @@ func (c *cli) backup(args []string) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -2374,3 +2374,16 @@ func agentBuilds(dir string) ([]agentBuild, error) {
 	}
 	return out, nil
 }
+
+// httpClient never follows a redirect from HTTPS to plain HTTP, which
+// would send the token in the clear (Go keeps the Authorization header on a
+// redirect to the same host, whatever the scheme).
+var httpClient = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect from %s to %s: it gives up TLS", via[0].URL.Host, req.URL.Redacted())
+	}
+	return nil
+}}

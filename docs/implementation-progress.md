@@ -5,9 +5,27 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection and P2-8 done (P2-7b mTLS/hardware keys deferred); next P2-9 input/resource audit.
+Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection, P2-8 and P2-9 done (P2-7b mTLS/hardware keys deferred); next P2-10 agent privilege separation.
 
 ## Log
+
+### 2026-12-10 — P2-9 input and resource audit (done)
+
+- **What changed:** tests that read the route table and attack every write route with endless,
+  multipart and gzip-bomb bodies, and every route with an ID with IDs that don't exist (also under a
+  real parent). Bounded agent responses and downloads, no redirects off TLS anywhere (agent, CLI,
+  server clients, S3), a capped revocation list, and link-safe agent file writes.
+- **Found:** a planted symbolic link in a `managed_config` folder or at a certificate path let a
+  local user get the root agent to overwrite any file (local privilege escalation); 500s on
+  non-numeric delivery IDs; the agent read API answers and downloads without limit; every HTTP
+  client in the project followed HTTPS→HTTP redirects with credentials or backup data.
+- **Behaviour decisions:** a link where the agent manages a file is an error, not followed, even if
+  it points inside the folder (simplest rule to explain and audit). Same-server redirects stay
+  allowed for the agent's API (reverse proxies use them); downloads may redirect to another server
+  (a CDN) but never off TLS.
+- **Limits:** Windows folder ACLs aren't checked; rate limits are still per sign-in only.
+- **Verified:** `go vet ./...`, `go test ./...`, gofmt, the tests and mutations listed in the
+  backlog entry.
 
 ### 2026-12-10 — P2-8 audit integrity (done)
 

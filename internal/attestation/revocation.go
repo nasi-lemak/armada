@@ -63,8 +63,18 @@ func (r *RevocationList) Fetch(ctx context.Context, client *http.Client, url str
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("revocation list: HTTP %d", resp.StatusCode)
 	}
-	return r.Load(resp.Body)
+	// The published list is a few hundred kilobytes.
+	lr := &io.LimitedReader{R: resp.Body, N: maxRevocationList + 1}
+	if err := r.Load(lr); err != nil {
+		if lr.N <= 0 {
+			return fmt.Errorf("revocation list: larger than %d MB", maxRevocationList>>20)
+		}
+		return err
+	}
+	return nil
 }
+
+const maxRevocationList = 32 << 20
 
 // IsRevoked implements the Verifier's revocation callback.
 func (r *RevocationList) IsRevoked(serialHex string) (bool, string) {
