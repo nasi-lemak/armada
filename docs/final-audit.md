@@ -179,9 +179,13 @@ and hold a root-key ceremony before the first release.
 ## 10. Platforms and compatibility
 
 - **Linux amd64:** the reference platform, run on hosted VMs with the full and hardened profiles.
-- **macOS and Windows:** run on hosted VMs, covering install, service, self-update and supervisor
-  rollback.
-- **Linux arm64:** added to the Platforms workflow in this audit.
+- **macOS, Windows and Linux arm64:** run on hosted VMs, covering install, service, self-update and
+  supervisor rollback. Linux arm64 was added to the Platforms workflow in this audit.
+- **Every Go test, natively:** the Platforms workflow now runs the whole suite on each machine.
+  Windows, Linux amd64 and Linux arm64 pass it (run 48842152245 and later). On macOS
+  the suite has failed one test per run since the first: a timing failure in the push test (not
+  repeated since; it now prints where the time goes) and lost webhook events after start (a
+  product bug, fixed in `cefd04b`). A macOS run with that fix is pending.
 - **Compiled only:** armv7, 386, riscv64, Windows arm64 and FreeBSD.
 - **Android:** builds, its unit tests and lint pass. It hasn't run on a device and doesn't check
   signed manifests.
@@ -223,7 +227,19 @@ and hold a root-key ceremony before the first release.
   - S3 against a real gateway;
   - the dashboard in a browser;
   - the Android build.
-- **Platforms workflow:** run by hand on hosted Linux (amd64 and arm64), macOS and Windows.
+- **Platforms workflow:** run by hand on hosted Linux (amd64 and arm64), macOS and Windows, with
+  the whole Go suite on each.
+- **The first native runs found six product bugs,** all fixed with a test that fails on the old
+  code:
+  - `armadactl trust delegate --key` cut a Windows path at its drive letter;
+  - a resumed agent download on Windows couldn't be cut back to size;
+  - the network check named refused and unreachable connections in Linux wording only;
+  - a WebSocket tunnel's close code was lost on Windows when data was still arriving;
+  - a request the client gave up on was logged as an internal error;
+  - events logged in the first moments after the server started could be skipped by webhooks.
+    Only a busy macOS runner showed it; on Linux the race was nearly always won.
+  The runs also found Linux-only assumptions in about 25 tests. These were made portable, or
+  skipped only where the feature doesn't exist (Unix file modes on Windows, systemd off Linux).
 - **Mutation testing:**
   - Mutations were run against each safety and security check added in this programme.
   - A mutation that survived led to a new test, not a weaker one. There are examples in the
@@ -293,8 +309,8 @@ See [production-readiness.md](production-readiness.md) for the full table.
 ## 18. Recommended next steps
 
 1. **Run a pilot** following [pilot.md](pilot.md), on real devices and networks.
-2. **Close the platform gaps:** Android manifest checks, an Android emulator job, and arm64 in
-   regular CI.
+2. **Close the platform gaps:** Android manifest checks, an Android emulator job, and running the
+   Platforms workflow on every push rather than by hand.
 3. **Build the privileged helper (P2-10b)** so the agent need not run as root.
 4. **Bind device keys to hardware** (P2-7b) where a TPM, the Keychain or CNG is available.
 5. **Only if a fleet needs more than one server:** batch writes first, then the multi-replica
