@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,6 +30,8 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 	os.WriteFile(filepath.Join(logDir, "app.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	cfg := &Config{EnrollmentToken: h.token(), StateDir: t.TempDir(), LogFiles: map[string]string{"app": filepath.Join(logDir, "app.log")}}
 	a := newTestAgent(t, h, cfg)
+	agentLog := &syncBuffer{} // shown if the wake below isn't answered
+	a.log = slog.New(slog.NewTextHandler(agentLog, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { a.Run(ctx); close(done) }()
@@ -85,11 +88,18 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 	if !wr.Connected {
 		t.Fatal("wake: device not connected")
 	}
-	waitFor(t, 8*time.Second, "check-in after wake", func() bool {
+	var lastSeen time.Time
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		var d struct{ Device api.Device }
 		h.admin("GET", "/api/v1/devices/"+dev.ID, nil, &d)
-		return d.Device.LastSeenAt.After(before)
-	})
+		if lastSeen = d.Device.LastSeenAt; lastSeen.After(before) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no check-in within 8s of the wake (sent %s, last seen %s)\nagent log:\n%s",
+				before.Format(time.RFC3339Nano), lastSeen.Format(time.RFC3339Nano), agentLog.String())
+		}
+	}
 }
 
 func TestLogArgsAndTail(t *testing.T) {

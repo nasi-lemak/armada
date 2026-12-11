@@ -44,6 +44,12 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   fault, and operators alert on ERROR lines. A cancelled request is now logged at debug level and
   answered 503 (`TestInternalErrorCancelledRequest` fails on the old code). macOS again got no
   runner.
+- **Fourth run (48842152245):** Windows, Linux amd64 (both profiles) and arm64 passed every Go
+  test. macOS ran and failed once: `TestPushRunsActionsImmediately` saw no check-in within 8 s of a
+  wake. It passed on macOS in the first run and in 40 local runs (10 under the race detector).
+  The 8 s bound was not raised. Instead, the test now prints when the device was last seen
+  against when the wake was sent, with the agent's debug log, so a repeat says where the time
+  went.
   - No `.gitattributes`: a Windows checkout converts to CRLF, so a server built there would embed
     a broken `install.sh`. Scripts, units and the Dockerfile now keep LF, and
     `TestShellHasUnixLineEndings` checks the embedded script.
