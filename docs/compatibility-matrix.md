@@ -54,6 +54,15 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 | Air-gapped | Documented (`docs/operations.md`), offline check | Signed offline bundles: backlog P5. |
 | S3-compatible backups | Unit tests against an in-process fake | No MinIO job yet (backlog P3). |
 
+## Structured deployments
+
+| Agent | `deploy` |
+|---|---|
+| Linux agent from this release | Supported. Integration tests with a real server and agent (unpack, switch, rollback, cleanup) using `restart_command`; `systemctl restart` itself not run in CI. |
+| macOS agent from this release | Same code; `launchctl kickstart` not run in CI. |
+| Windows agent | Not supported (refused in the configuration). |
+| Older Go agents | Refuse the configuration (unknown field `deploy`) and don't start: update the agent before adding `deploy`. |
+
 ## Remote support tunnels
 
 | Agent | Tunnels |

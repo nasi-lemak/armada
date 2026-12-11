@@ -123,6 +123,11 @@ func doctorSandbox(cfg *Config, p sandboxProps) []DoctorCheck {
 	for _, name := range sortedKeysOf(cfg.ManagedConfig) {
 		need[cfg.ManagedConfig[name].Dir] = "managed_config " + name
 	}
+	for _, name := range sortedKeysOf(cfg.Packages) {
+		if d := cfg.Packages[name].Deploy; d != nil {
+			need[d.Dir] = "package " + name + " (deploy)"
+		}
+	}
 	for _, name := range sortedKeysOf(cfg.ManagedCerts) {
 		mc := cfg.ManagedCerts[name]
 		for _, f := range []string{mc.Cert, mc.Key, mc.Chain} {

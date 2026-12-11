@@ -45,6 +45,9 @@ verified and how.
   sign-on).
 
 ### Operations
+- Structured deployments: a package's `deploy` block unpacks each release into its own folder,
+  switches a `current` link, restarts the service, checks it (service, HTTP, TCP) and switches
+  back on failure, with no install or rollback scripts. Unsafe archive entries are refused.
 - Configuration as a file: `armadactl plan`, `apply` and `export` manage alert rules, channels,
   device groups, configuration profiles, monitors, certificate policies, self-healing rules,
   scheduled actions, event webhooks and site caches from a JSON file, matched by name, with

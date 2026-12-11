@@ -164,7 +164,8 @@ Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 
 Structured deployment workflows over hooks, device config snapshots and replacement restore,
 site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
-trends, declarative configuration (plan/apply). Status: in progress.
+trends, declarative configuration (plan/apply). Status: the six items below are done; signed
+offline bundles for air-gapped sites (listed in the compatibility matrix) are not (todo).
 
 - **P5-1 Vulnerability inventory: done.** See [vulnerabilities.md](vulnerabilities.md).
   - The agent reads dpkg, apk or rpm and sends a hash each check-in; it sends the list only when
@@ -251,6 +252,26 @@ trends, declarative configuration (plan/apply). Status: in progress.
     secret allowed on create, ambiguous names ignored, replace done as an update).
   - Not covered: users, access grants, tokens, releases, deployments, freezes and maintenance
     windows (access and one-off operations). No Terraform provider (P6).
+
+- **P5-6 Structured deployment workflows: done.** See [agent.md](agent.md#structured-deployments-no-scripts).
+  - A package's `deploy` block replaces install, health and rollback scripts: unpack into
+    `releases/VERSION` (via a temporary folder), switch the `current` link atomically, restart
+    (systemd, launchd or `restart_command`), built-in health checks (service active, HTTP 2xx
+    without redirects, TCP), switch back and restart on failure, keep N releases.
+  - Reports name the step that failed; an unpack failure changes nothing and says what still
+    runs. The device's version is what `current` points at.
+  - Unpacking through `os.Root` plus explicit checks: no `..` or absolute entries, links only to
+    relative places inside, only files/folders/links, size and entry limits, modes kept.
+  - Doctor: restart command present, `current` a link, the folder writable (also in the
+    hardened sandbox).
+  - Tested: unpack of tar.gz, zip and single files; seven kinds of unsafe archive refused with
+    nothing left behind; configuration checks and the shipped example; end to end with a real
+    server and agent (good release, failing health switched back, unsafe archive changes
+    nothing, cleanup keeps the current and previous release, a manual switch is reported). 14
+    mutations were all caught (two only after adding a umask-sensitive mode and a manual
+    switch to the test).
+  - Not done: Windows (no atomic directory link switch), a real systemd service in the
+    Platforms workflow (the tests use `restart_command`).
 
 ## P6 — Scale and enterprise
 

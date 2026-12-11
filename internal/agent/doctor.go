@@ -296,6 +296,12 @@ func doctorLocal(cfg *Config) []DoctorCheck {
 		if p.Installer == "msi" {
 			cmds = append(cmds, []string{"msiexec.exe"})
 		}
+		if d := p.Deploy; d != nil {
+			cmds = append(cmds, d.RestartCommand)
+			if d.Service != "" && len(d.RestartCommand) == 0 {
+				cmds = append(cmds, serviceCommand("restart", d.Service))
+			}
+		}
 		for _, cmd := range cmds {
 			if len(cmd) == 0 {
 				continue
@@ -305,6 +311,23 @@ func doctorLocal(cfg *Config) []DoctorCheck {
 			}
 		}
 		title := "Package " + name
+		if d := p.Deploy; d != nil && len(missing) == 0 {
+			if err := d.checkCurrent(); err != nil {
+				out = append(out, DoctorCheck{DoctorFail, title, "Deploy can't switch releases: " + err.Error() + ".", "Move it into the releases folder and make current a link to it."})
+				continue
+			}
+			parent := d.Dir
+			for {
+				if _, err := os.Stat(parent); err == nil || filepath.Dir(parent) == parent {
+					break
+				}
+				parent = filepath.Dir(parent) // created on the first install
+			}
+			if err := writableDir(parent); err != nil {
+				out = append(out, DoctorCheck{DoctorFail, title, "Can't write to " + parent + " for deploy: " + err.Error() + ".", "Make " + d.Dir + " writable by the agent's user."})
+				continue
+			}
+		}
 		if len(missing) > 0 {
 			out = append(out, DoctorCheck{DoctorFail, title, "Can't find " + strings.Join(missing, ", ") + ".", "Install it, or use its full path in the config."})
 		} else {

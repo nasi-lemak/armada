@@ -414,6 +414,11 @@ func (a *Agent) packageVersions(ctx context.Context) map[string]string {
 					continue
 				}
 			}
+		} else if p.Deploy != nil {
+			if v := p.Deploy.currentVersion(); v != "" {
+				out[name] = v
+				continue
+			}
 		}
 		if v := st.Installed[name].Version; v != "" {
 			out[name] = v
@@ -718,8 +723,12 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	}
 	timeout := a.cfg.CommandTimeout.Duration
 
+	switched := true // whether the device may run something new
 	fail := func(why string) (string, string) {
-		if len(pc.RollbackCommand) == 0 {
+		if pc.Deploy != nil && !switched {
+			return api.UpdateFailed, why + "; nothing was changed: " + orUnknown(prevVersion) + " still runs"
+		}
+		if len(pc.RollbackCommand) == 0 && pc.Deploy == nil {
 			return api.UpdateFailed, why
 		}
 		if prevVersion == "" {
@@ -732,6 +741,12 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		// stopping, context cancelled): it gets its own time limit.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
+		if pc.Deploy != nil {
+			if err := a.deployRollback(cctx, pc.Deploy, prevVersion, env); err != nil {
+				return api.UpdateFailed, why + "; rollback also failed: " + err.Error()
+			}
+			return api.UpdateRolledBack, why + "; rolled back to " + prevVersion
+		}
 		out, code, err := runCommand(cctx, pc.RollbackCommand, env)
 		if err != nil || code != 0 {
 			return api.UpdateFailed, why + "; rollback also failed: " + describeRun(out, code, err)
@@ -742,8 +757,19 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if err := fault("install"); err != nil {
 		return fail("install failed: " + err.Error())
 	}
+	if pc.Deploy != nil {
+		var err error
+		if switched, err = a.deployInstall(ctx, pc.Deploy, u.Version, artifact, env); err != nil {
+			return fail("install failed at " + err.Error())
+		}
+	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
-	out, code, err := runCommand(cctx, pc.installArgv(artifact), env)
+	var out string
+	var code int
+	var err error
+	if pc.Deploy == nil {
+		out, code, err = runCommand(cctx, pc.installArgv(artifact), env)
+	}
 	cancel()
 	var restartNote string
 	if err == nil && code != 0 {
@@ -820,12 +846,16 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		os.Remove(stale) // only once the new record no longer needs it
 		os.Remove(stale + ".log")
 	}
+	if pc.Deploy != nil {
+		pc.Deploy.deployCleanup(prevVersion)
+		return api.UpdateSucceeded, "installed " + u.Version + " in " + filepath.Join(pc.Deploy.releases(), u.Version)
+	}
 	return api.UpdateSucceeded, "installed " + u.Version + restartNote
 }
 
 // runHealth runs a package's health command with retries.
 func (a *Agent) runHealth(ctx context.Context, pc PackageConfig, env []string) (bool, string) {
-	if len(pc.HealthCommand) == 0 {
+	if len(pc.HealthCommand) == 0 && pc.Deploy == nil {
 		return true, ""
 	}
 	var last string
@@ -835,6 +865,14 @@ func (a *Agent) runHealth(ctx context.Context, pc PackageConfig, env []string) (
 			case <-ctx.Done():
 				return false, "interrupted during health check"
 			case <-time.After(pc.HealthInterval.Duration):
+			}
+		}
+		if pc.Deploy != nil {
+			if last = a.deployHealth(ctx, pc.Deploy); last != "" {
+				continue
+			}
+			if len(pc.HealthCommand) == 0 {
+				return true, ""
 			}
 		}
 		cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)

@@ -87,6 +87,9 @@ type PackageConfig struct {
 	RebootRequired bool `json:"reboot_required,omitempty"`
 	// ConfirmCommand marks a rebooted update good, e.g. ["rauc", "status", "mark-good"].
 	ConfirmCommand []string `json:"confirm_command,omitempty"`
+	// Deploy installs without scripts: unpack into a release folder, switch
+	// a link, restart, check, and switch back on failure (see DeployConfig).
+	Deploy *DeployConfig `json:"deploy,omitempty"`
 }
 
 // Config is the agent configuration file (JSON).
@@ -283,12 +286,21 @@ func (c *Config) Validate() error {
 		}
 	}
 	for name, p := range c.Packages {
-		switch p.Installer {
-		case "":
+		switch {
+		case p.Deploy != nil:
+			if len(p.InstallCommand) > 0 || p.Installer != "" || len(p.RollbackCommand) > 0 || p.RebootRequired {
+				return fmt.Errorf("package %q: deploy does the install and rollback itself: leave out install_command, installer, rollback_command and reboot_required", name)
+			}
+			d := *p.Deploy
+			if err := d.validate(name); err != nil {
+				return err
+			}
+			p.Deploy = &d
+		case p.Installer == "":
 			if len(p.InstallCommand) == 0 {
 				return fmt.Errorf("package %q: install_command (or installer) is required", name)
 			}
-		case "msi", "exe":
+		case p.Installer == "msi" || p.Installer == "exe":
 			if len(p.InstallCommand) > 0 {
 				return fmt.Errorf("package %q: use install_command or installer, not both", name)
 			}

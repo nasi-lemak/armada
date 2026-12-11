@@ -88,6 +88,9 @@ It has three parts, all in Go with no external services:
 - **Predicted failures** ([details](docs/health.md#trends)). From the health history: which disks will
   fill, which programs leak memory, which SSDs wear out and which devices run hotter, with a date,
   on the overview, in alerts and in `armadactl forecasts`.
+- **Structured deployments** ([details](docs/agent.md#structured-deployments-no-scripts)). For a
+  tarball, zip or binary: unpack into a release folder, switch a link, restart, health-check, and
+  switch back on failure, with no scripts to write.
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.

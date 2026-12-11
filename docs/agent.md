@@ -155,7 +155,58 @@ The update flow is: download, verify the SHA-256 and signature, run `install_com
 then run `health_command` (retried). If install or the health check fails, the agent runs
 `rollback_command` and reports `rolled_back`, or `failed` if there was nothing to roll back
 to. [`examples/myapp/`](../examples/myapp) has a complete set of hooks for a tarball deployed
-by symlink switching.
+by symlink switching, and the [structured deployment](#structured-deployments-no-scripts) that
+replaces them.
+
+### Structured deployments (no scripts)
+
+For an application shipped as a tarball, zip or single binary, `deploy` replaces the install,
+health and rollback scripts. The agent does the steps itself:
+
+```json
+"packages": {
+  "myapp": {
+    "deploy": {
+      "dir": "/opt/myapp",
+      "service": "myapp",
+      "health_url": "http://127.0.0.1:8000/healthz"
+    }
+  }
+}
+```
+
+1. **Unpack** the verified artifact into `/opt/myapp/releases/VERSION`: into a temporary folder
+   first, renamed into place when complete. `unpack` is `auto` (by the file's first bytes),
+   `tar.gz`, `tar`, `zip` or `file` (a single file, saved as `file_name`, default the package name,
+   with `file_mode`, default `0755`).
+2. **Switch** `/opt/myapp/current` to the new folder in one atomic rename. Point your service at
+   `/opt/myapp/current` (for example `ExecStart=/opt/myapp/current/bin/myapp`).
+3. **Restart** the service: `systemctl restart` on Linux, `launchctl kickstart -k system/LABEL` on
+   macOS, or your own `restart_command`. It gets the hook variables plus `ARMADA_RELEASE_VERSION`
+   and `ARMADA_RELEASE_DIR`, the release being started (on a rollback, the previous one).
+4. **Check** health, `health_retries` times `health_interval` apart: the service is active,
+   `health_url` answers 2xx (redirects count as failures), `health_tcp` (host:port) accepts a
+   connection, and `health_command` exits 0. Each one that is set must pass.
+5. **Clean up**: `keep` release folders stay (default 3): the current one, the one before it, and
+   the newest others.
+
+If the restart or the health check fails, the agent switches `current` back to the previous
+release, restarts it and reports `rolled_back`, naming the step and why ("install failed at
+restart: …", "health check failed after 3 attempts: GET …: HTTP 503"). If unpacking fails (a
+damaged archive, too big, an unsafe entry), nothing has changed and the update is reported
+`failed`: "nothing was changed: 1.0.0 still runs". The device's version is the folder `current`
+points at, so a switch made by hand shows on the dashboard.
+
+Archives are unpacked with guards, as release files come from your build system: entries must
+stay inside the release folder (no `..`, no absolute paths, links only to relative places inside
+it, nothing written through a link), only files, folders and links are unpacked, and
+`max_unpacked_mb` (default 4096) and 200,000 entries are the limits. A `current` that is a real
+folder (a manual install) is never deleted: move it into `releases/` and make `current` a link.
+
+`deploy` can't be combined with `install_command`, `installer`, `rollback_command` or
+`reboot_required`, and isn't available on Windows. `armada-agent doctor` checks the restart
+command exists, `current` is a link and the folder is writable (also inside the hardened
+service sandbox).
 
 **Whole-OS (A/B) image updates** with RAUC, SWUpdate or Mender use `reboot_required: true`. The agent
 reboots after `install_command`. On the next start it checks which version booted, runs the health

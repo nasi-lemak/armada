@@ -9,6 +9,19 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — P5-6 structured deployment workflows (done)
+
+- **Agent:** `internal/agent/deploy.go` (`DeployConfig`), wired into `installPackage`,
+  `runHealth`, the rollback path and `packageVersions`; doctor and sandbox checks. No server
+  change: reports carry the step in their message, which the grouped failure reasons pick up.
+- **Found on the way:** the end-to-end test showed a rollback's restart command saw
+  `ARMADA_VERSION` as the failed version (as rollback hooks do). `ARMADA_RELEASE_VERSION` and
+  `ARMADA_RELEASE_DIR` now name the release being started. Reinstalling the version that already
+  runs restarts and checks it rather than unpacking over the live folder.
+- **Lost work:** the session's container was replaced before P5-5 was committed; it was
+  rewritten from the design and the parts kept in the transcript, and its test and mutations
+  were run again in full.
+
 ### 2026-12-11 — P5-5 declarative configuration (done)
 
 - **CLI:** `cmd/armadactl/declare.go`. A table of the ten kinds (API path, server-only fields,
