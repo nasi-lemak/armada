@@ -361,31 +361,59 @@ func (ix *Index) Ecosystems() map[string]int {
 // Covers reports whether any record is for the ecosystem.
 func (ix *Index) Covers(ecosystem string) bool { return ix.ecosystems[ecosystem] > 0 }
 
+// Candidate is one record's entry for one package: what to check a
+// version against.
+type Candidate struct {
+	Vuln   *Vuln // the record (its Affected may be empty: only Target is needed)
+	Target Target
+}
+
+// Source finds the candidates for packages in an ecosystem. The server's
+// is the database, so only the records that name a device's packages are
+// read; Index is an in-memory one.
+type Source interface {
+	Candidates(ecosystem string, names []string) ([]Candidate, error)
+}
+
+// Candidates implements Source.
+func (ix *Index) Candidates(ecosystem string, names []string) ([]Candidate, error) {
+	var out []Candidate
+	for _, n := range names {
+		for _, e := range ix.byKey[ecosystem+"\x00"+n] {
+			out = append(out, Candidate{Vuln: e.v, Target: e.v.Affected[e.t]})
+		}
+	}
+	return out, nil
+}
+
+// Match lists the vulnerabilities affecting an inventory, worst first.
+func (ix *Index) Match(inv *api.SoftwareInventory) []api.VulnFinding {
+	if ix == nil {
+		return nil
+	}
+	fs, _ := Match(ix, inv)
+	return fs
+}
+
 // Match lists the vulnerabilities affecting an inventory, worst first. A
 // package is looked up by its source name (records name source packages)
 // and, for rpm, also by its binary name.
-func (ix *Index) Match(inv *api.SoftwareInventory) []api.VulnFinding {
-	if ix == nil || inv.Ecosystem == "" {
-		return nil
+func Match(src Source, inv *api.SoftwareInventory) ([]api.VulnFinding, error) {
+	if src == nil || inv == nil || inv.Ecosystem == "" {
+		return nil, nil
 	}
-	type key struct{ id, pkg string }
-	found := map[key]api.VulnFinding{}
-	look := func(name, version string) {
-		for _, e := range ix.byKey[inv.Ecosystem+"\x00"+name] {
-			t := &e.v.Affected[e.t]
-			ok, fixed := t.Affects(version)
-			if !ok {
-				continue
-			}
-			k := key{e.v.ID, name}
-			if prev, dup := found[k]; dup && (prev.Fixed == "" || fixed == "" || CompareFor(inv.Ecosystem)(prev.Fixed, fixed) <= 0) {
-				continue
-			}
-			found[k] = api.VulnFinding{ID: e.v.ID, Aliases: e.v.Aliases, Summary: e.v.Summary, Severity: e.v.Severity,
-				Score: e.v.Score, Package: name, Installed: version, Fixed: fixed}
+	type query struct{ name, version string }
+	var queries []query
+	asked := map[query]bool{}
+	names := map[string]bool{}
+	ask := func(name, version string) {
+		q := query{name, version}
+		if !asked[q] {
+			asked[q] = true
+			queries = append(queries, q)
+			names[name] = true
 		}
 	}
-	done := map[[2]string]bool{}
 	for _, p := range inv.Packages {
 		src, srcVer := p.Source, p.SourceVersion
 		if src == "" {
@@ -394,12 +422,40 @@ func (ix *Index) Match(inv *api.SoftwareInventory) []api.VulnFinding {
 		if srcVer == "" {
 			srcVer = p.Version
 		}
-		if !done[[2]string{src, srcVer}] {
-			done[[2]string{src, srcVer}] = true
-			look(src, srcVer)
-		}
+		ask(src, srcVer)
 		if inv.Format == "rpm" && src != p.Name {
-			look(p.Name, p.Version)
+			ask(p.Name, p.Version)
+		}
+	}
+	list := make([]string, 0, len(names))
+	for n := range names {
+		list = append(list, n)
+	}
+	sort.Strings(list)
+	cands, err := src.Candidates(inv.Ecosystem, list)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string][]*Candidate{}
+	for i := range cands {
+		c := &cands[i]
+		byName[c.Target.Name] = append(byName[c.Target.Name], c)
+	}
+	type key struct{ id, pkg string }
+	found := map[key]api.VulnFinding{}
+	cmp := CompareFor(inv.Ecosystem)
+	for _, q := range queries {
+		for _, c := range byName[q.name] {
+			ok, fixed := c.Target.Affects(q.version)
+			if !ok {
+				continue
+			}
+			k := key{c.Vuln.ID, q.name}
+			if prev, dup := found[k]; dup && (prev.Fixed == "" || fixed == "" || cmp(prev.Fixed, fixed) <= 0) {
+				continue
+			}
+			found[k] = api.VulnFinding{ID: c.Vuln.ID, Aliases: c.Vuln.Aliases, Summary: c.Vuln.Summary, Severity: c.Vuln.Severity,
+				Score: c.Vuln.Score, Package: q.name, Installed: q.version, Fixed: fixed}
 		}
 	}
 	out := make([]api.VulnFinding, 0, len(found))
@@ -407,7 +463,7 @@ func (ix *Index) Match(inv *api.SoftwareInventory) []api.VulnFinding {
 		out = append(out, f)
 	}
 	SortFindings(out)
-	return out
+	return out, nil
 }
 
 // SortFindings orders findings worst first, then fixable first, then by ID.

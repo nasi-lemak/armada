@@ -23,8 +23,9 @@ import (
 
 // Vulnerability inventory: agents report the OS packages installed; an
 // admin imports OSV records offline (a zip from the OSV bucket, or JSON);
-// the server matches the two in memory. Nothing is fetched from the
-// internet by the server.
+// the server matches the two. Records are read from the database per
+// package, so memory doesn't grow with the imported data. Nothing is
+// fetched from the internet by the server.
 
 const (
 	// heartbeatMaxBody bounds a heartbeat (compressed and uncompressed): a
@@ -42,12 +43,11 @@ const (
 	fleetVulnDeviceIDs = 50
 )
 
-// vulnState is the in-memory side: the index of imported records, loaded on
-// first use, and findings per inventory set.
+// vulnState is the in-memory side: counts of imported records (loaded on
+// first use) and findings per inventory set, both until the next import.
 type vulnState struct {
 	mu     sync.Mutex
-	loaded bool
-	index  *vuln.Index
+	stats  *vulnStats
 	gen    int                      // bumped by every import
 	cache  map[string]vulnCacheItem // by inventory hash
 	held   map[string]string        // device → inventory hash held, for heartbeats
@@ -58,20 +58,52 @@ type vulnCacheItem struct {
 	findings []api.VulnFinding
 }
 
-// vulnIndex returns the index, loading it from the database once.
-func (s *Server) vulnIndex(ctx context.Context) (*vuln.Index, int, error) {
+// vulnStats counts the imported records.
+type vulnStats struct {
+	records    int
+	ecosystems map[string]int
+}
+
+// Records is the number of records.
+func (v *vulnStats) Records() int { return v.records }
+
+// Covers reports whether any record is for the ecosystem.
+func (v *vulnStats) Covers(eco string) bool { return v.ecosystems[eco] > 0 }
+
+// Ecosystems counts records per ecosystem (a copy).
+func (v *vulnStats) Ecosystems() map[string]int {
+	out := make(map[string]int, len(v.ecosystems))
+	for k, n := range v.ecosystems {
+		out[k] = n
+	}
+	return out
+}
+
+// vulnIndex returns the record counts, read from the database once per
+// import, and the import generation.
+func (s *Server) vulnIndex(ctx context.Context) (*vulnStats, int, error) {
 	v := &s.vulns
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.loaded {
-		recs, err := s.store.Vulns(ctx)
+	if v.stats == nil {
+		total, ecos, err := s.store.VulnStats(ctx)
 		if err != nil {
 			return nil, 0, err
 		}
-		v.index, v.loaded = vuln.NewIndex(recs), true
+		v.stats = &vulnStats{records: total, ecosystems: ecos}
 		v.gen++
 	}
-	return v.index, v.gen, nil
+	return v.stats, v.gen, nil
+}
+
+// vulnSource reads candidate records from the database.
+type vulnSource struct {
+	ctx context.Context
+	s   *Server
+}
+
+func (v vulnSource) Candidates(eco string, names []string) ([]vuln.Candidate, error) {
+	return v.s.store.VulnCandidates(v.ctx, eco, names)
 }
 
 // findingsFor matches one inventory set, cached until the next import.
@@ -90,7 +122,14 @@ func (s *Server) findingsFor(ctx context.Context, hash string) ([]api.VulnFindin
 	if err != nil || inv == nil {
 		return nil, inv, err
 	}
-	fs := ix.Match(inv)
+	if !ix.Covers(inv.Ecosystem) {
+		fs := []api.VulnFinding{}
+		return fs, inv, nil
+	}
+	fs, err := vuln.Match(vulnSource{ctx, s}, inv)
+	if err != nil {
+		return nil, nil, err
+	}
 	s.vulns.mu.Lock()
 	if s.vulns.cache == nil || len(s.vulns.cache) > 10000 {
 		s.vulns.cache = map[string]vulnCacheItem{}
@@ -529,7 +568,7 @@ func (s *Server) handleVulnImport(w http.ResponseWriter, r *http.Request) {
 	}
 	// Reload the index on next use; cached findings are stale.
 	s.vulns.mu.Lock()
-	s.vulns.loaded, s.vulns.index, s.vulns.cache = false, nil, nil
+	s.vulns.stats, s.vulns.cache = nil, nil
 	s.vulns.mu.Unlock()
 	s.event(ctx, "vulns.imported", "", "", fmt.Sprintf("imported vulnerability data from %s: %d records (%d new, %d updated, %d withdrawn removed, %d for other ecosystems skipped)",
 		im.File, im.Records, im.Added, im.Updated, im.Withdraw, im.Skipped))

@@ -332,6 +332,31 @@ CREATE TABLE IF NOT EXISTS vuln_imports (
 	withdrawn INTEGER NOT NULL
 );
 `},
+	{Version: 35, Name: "device snapshots", SQL: `
+CREATE TABLE IF NOT EXISTS device_snapshots (
+	id TEXT PRIMARY KEY,
+	device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+	taken_at INTEGER NOT NULL,
+	summary TEXT NOT NULL,
+	data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_snapshots_device ON device_snapshots(device_id, taken_at);
+`},
+	{Version: 36, Name: "vulnerability records by package", Apply: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS vuln_targets (
+	ecosystem TEXT NOT NULL,
+	package TEXT NOT NULL,
+	vuln_id TEXT NOT NULL REFERENCES vulns(id) ON DELETE CASCADE,
+	data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vuln_targets_package ON vuln_targets(ecosystem, package);
+CREATE INDEX IF NOT EXISTS vuln_targets_vuln ON vuln_targets(vuln_id);
+`); err != nil {
+			return err
+		}
+		return splitVulnRecords(ctx, tx)
+	}},
 	// Append new migrations here.
 }
 

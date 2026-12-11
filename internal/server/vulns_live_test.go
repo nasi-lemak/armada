@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -75,27 +74,28 @@ func TestVulnLiveData(t *testing.T) {
 		}
 	}
 
-	// Load the index, and measure what it costs.
+	// What the imports cost: the process's peak memory so far, the heap
+	// held now, and the database on disk.
 	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
 	start := time.Now()
-	ix, _, err := r.s.vulnIndex(context.Background())
+	stats, _, err := r.s.vulnIndex(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	loadTook := time.Since(start)
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	heap := max(int64(after.HeapAlloc)-int64(before.HeapAlloc), 0)
-	ecos := ix.Ecosystems()
-	names := make([]string, 0, len(ecos))
-	for e := range ecos {
-		names = append(names, e)
+	statsTook := time.Since(start)
+	dbSize := int64(0)
+	files, _ := filepath.Glob(filepath.Join(r.s.cfg.DataDir, "armada.db*"))
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil {
+			dbSize += fi.Size()
+		}
 	}
-	sort.Strings(names)
-	fmt.Fprintf(&sum, "\nIndex: %d records, %d releases, loaded in %s, about %d MB of heap.\n", ix.Records(), len(ecos), loadTook.Round(time.Millisecond), heap>>20)
-	t.Logf("index: %d records, %d releases, %s, heap +%d MB", ix.Records(), len(ecos), loadTook, heap>>20)
+	ecos := stats.Ecosystems()
+	fmt.Fprintf(&sum, "\nStored: %d records, %d releases; database %d MB. Counting them took %s. Peak memory of the test process during the imports %s; heap held afterwards %d MB.\n",
+		stats.Records(), len(ecos), dbSize>>20, statsTook.Round(time.Millisecond), peakRSS(), ms.HeapAlloc>>20)
+	t.Logf("stored: %d records, %d releases, database %d MB, counted in %s, peak RSS %s, heap %d MB", stats.Records(), len(ecos), dbSize>>20, statsTook, peakRSS(), ms.HeapAlloc>>20)
 
 	sum.WriteString("\n## Distribution images\n\n| Image | Release | Packages | Findings | Critical | High | Fixable | Expected |\n|---|---|---|---|---|---|---|---|\n")
 	invs, _ := filepath.Glob(filepath.Join(dir, "inventory", "*.json"))
@@ -180,5 +180,23 @@ func TestVulnLiveData(t *testing.T) {
 	start = time.Now()
 	call(t, r.ts, admin, "GET", "/api/v1/vulnerabilities?limit=20", nil, &fv)
 	fmt.Fprintf(&sum, "\nFleet view: %d devices, %d affected, answered in %s.\n", fv.Devices, fv.DevicesAffected, time.Since(start).Round(time.Millisecond))
+	runtime.GC()
+	runtime.ReadMemStats(&ms)
+	fmt.Fprintf(&sum, "Peak memory of the test process overall %s; heap held at the end %d MB.\n", peakRSS(), ms.HeapAlloc>>20)
+	t.Logf("end: peak RSS %s, heap %d MB", peakRSS(), ms.HeapAlloc>>20)
 	os.WriteFile(filepath.Join(dir, "summary.md"), []byte(sum.String()), 0o644)
+}
+
+// peakRSS is the process's peak resident memory (Linux), or "?".
+func peakRSS() string {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return "?"
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return "?"
 }

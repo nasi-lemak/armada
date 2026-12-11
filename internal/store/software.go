@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
@@ -162,6 +163,13 @@ func (s *Store) SoftwareSetInfos(ctx context.Context) (map[string]SoftwareSetInf
 // VulnPutResult counts what PutVulns changed.
 type VulnPutResult struct{ Added, Updated, Unchanged, Withdrawn int }
 
+// Records are stored twice over: the record's own details (id, summary,
+// severity) once in vulns, and one row per affected package in
+// vuln_targets, indexed by (ecosystem, package). Matching a device reads
+// only the rows for its packages, so memory doesn't grow with the size of
+// the imported data (all of Ubuntu's records are about 70,000 records and
+// several GB of JSON).
+
 // PutVulns stores vulnerability records, keeping the newer copy of each,
 // and removes the withdrawn ones; all in one transaction.
 func (s *Store) PutVulns(ctx context.Context, vs []*vuln.Vuln, withdrawn []string) (VulnPutResult, error) {
@@ -171,6 +179,7 @@ func (s *Store) PutVulns(ctx context.Context, vs []*vuln.Vuln, withdrawn []strin
 		return res, err
 	}
 	defer tx.Rollback()
+	var z zipper
 	for _, v := range vs {
 		var mod int64
 		err := tx.QueryRowContext(ctx, `SELECT modified FROM vulns WHERE id=?`, v.ID).Scan(&mod)
@@ -182,12 +191,7 @@ func (s *Store) PutVulns(ctx context.Context, vs []*vuln.Vuln, withdrawn []strin
 			res.Unchanged++
 			continue
 		}
-		data, err := gzipJSON(v)
-		if err != nil {
-			return res, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO vulns (id, modified, data) VALUES (?,?,?)
-			ON CONFLICT(id) DO UPDATE SET modified=excluded.modified, data=excluded.data`, v.ID, ts(v.Modified), data); err != nil {
+		if err := putVuln(ctx, tx, &z, v); err != nil {
 			return res, err
 		}
 		if exists {
@@ -197,6 +201,9 @@ func (s *Store) PutVulns(ctx context.Context, vs []*vuln.Vuln, withdrawn []strin
 		}
 	}
 	for _, id := range withdrawn {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM vuln_targets WHERE vuln_id=?`, id); err != nil {
+			return res, err
+		}
 		r, err := tx.ExecContext(ctx, `DELETE FROM vulns WHERE id=?`, id)
 		if err != nil {
 			return res, err
@@ -207,26 +214,169 @@ func (s *Store) PutVulns(ctx context.Context, vs []*vuln.Vuln, withdrawn []strin
 	return res, tx.Commit()
 }
 
-// Vulns loads every stored vulnerability record.
-func (s *Store) Vulns(ctx context.Context) ([]*vuln.Vuln, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT data FROM vulns`)
+// putVuln writes one record: its details, and a row per affected package.
+func putVuln(ctx context.Context, tx *sql.Tx, z *zipper, v *vuln.Vuln) error {
+	meta := *v
+	meta.Affected = nil
+	data, err := z.json(meta)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO vulns (id, modified, data) VALUES (?,?,?)
+		ON CONFLICT(id) DO UPDATE SET modified=excluded.modified, data=excluded.data`, v.ID, ts(v.Modified), data); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vuln_targets WHERE vuln_id=?`, v.ID); err != nil {
+		return err
+	}
+	for _, t := range v.Affected {
+		td, err := z.json(t)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO vuln_targets (ecosystem, package, vuln_id, data) VALUES (?,?,?,?)`,
+			t.Ecosystem, t.Name, v.ID, td); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// zipper compresses JSON reusing one gzip writer (a new writer costs
+// hundreds of KB; an import writes hundreds of thousands of rows).
+type zipper struct {
+	buf bytes.Buffer
+	zw  *gzip.Writer
+}
+
+func (z *zipper) json(v any) ([]byte, error) {
+	z.buf.Reset()
+	if z.zw == nil {
+		z.zw = gzip.NewWriter(&z.buf)
+	} else {
+		z.zw.Reset(&z.buf)
+	}
+	if err := json.NewEncoder(z.zw).Encode(v); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*vuln.Vuln
-	for rows.Next() {
-		var data []byte
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		v := &vuln.Vuln{}
-		if err := gunzipJSON(data, v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
+	if err := z.zw.Close(); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return bytes.Clone(z.buf.Bytes()), nil
+}
+
+// VulnStats counts stored records, in all and per ecosystem.
+func (s *Store) VulnStats(ctx context.Context) (int, map[string]int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vulns`).Scan(&total); err != nil {
+		return 0, nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT ecosystem, COUNT(DISTINCT vuln_id) FROM vuln_targets GROUP BY ecosystem`)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	ecos := map[string]int{}
+	for rows.Next() {
+		var eco string
+		var n int
+		if err := rows.Scan(&eco, &n); err != nil {
+			return 0, nil, err
+		}
+		ecos[eco] = n
+	}
+	return total, ecos, rows.Err()
+}
+
+// VulnCandidates returns the records' entries for packages in an
+// ecosystem (vuln.Source).
+func (s *Store) VulnCandidates(ctx context.Context, ecosystem string, names []string) ([]vuln.Candidate, error) {
+	var out []vuln.Candidate
+	metas := map[string]*vuln.Vuln{}
+	const batch = 400
+	for len(names) > 0 {
+		n := min(batch, len(names))
+		part := names[:n]
+		names = names[n:]
+		args := make([]any, 0, n+1)
+		args = append(args, ecosystem)
+		for _, name := range part {
+			args = append(args, name)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT t.vuln_id, t.data, v.data FROM vuln_targets t JOIN vulns v ON v.id=t.vuln_id
+			WHERE t.ecosystem=? AND t.package IN (`+strings.TrimSuffix(strings.Repeat("?,", n), ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var td, vd []byte
+			if err := rows.Scan(&id, &td, &vd); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			c := vuln.Candidate{Vuln: metas[id]}
+			if c.Vuln == nil {
+				c.Vuln = &vuln.Vuln{}
+				if err := gunzipJSON(vd, c.Vuln); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				metas[id] = c.Vuln
+			}
+			if err := gunzipJSON(td, &c.Target); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, c)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// splitVulnRecords moves the affected packages of records stored whole
+// (before migration 36) into vuln_targets.
+func splitVulnRecords(ctx context.Context, tx *sql.Tx) error {
+	var z zipper
+	last := ""
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT id, data FROM vulns WHERE id > ? ORDER BY id LIMIT 1000`, last)
+		if err != nil {
+			return err
+		}
+		var vs []*vuln.Vuln
+		for rows.Next() {
+			var data []byte
+			if err := rows.Scan(&last, &data); err != nil {
+				rows.Close()
+				return err
+			}
+			v := &vuln.Vuln{}
+			if err := gunzipJSON(data, v); err != nil {
+				rows.Close()
+				return err
+			}
+			vs = append(vs, v)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(vs) == 0 {
+			return nil
+		}
+		for _, v := range vs {
+			if err := putVuln(ctx, tx, &z, v); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // AddVulnImport records an import.
