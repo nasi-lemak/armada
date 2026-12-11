@@ -179,7 +179,7 @@ type server struct {
 	url   string
 	cmd   *exec.Cmd
 	dir   string
-	logs  *bytes.Buffer
+	logs  *logBuffer // the server's output
 	hc    *http.Client
 	debug string // the profiler's address, with -pprof
 }
@@ -229,7 +229,7 @@ func startServer(bin string, interval time.Duration) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{url: "http://" + addr, dir: dir, logs: &bytes.Buffer{}}
+	s := &server{url: "http://" + addr, dir: dir, logs: &logBuffer{}}
 	s.hc = &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{MaxIdleConns: 0, MaxIdleConnsPerHost: 20000, MaxConnsPerHost: 0, IdleConnTimeout: time.Minute}}
 	s.cmd = exec.Command(bin, "-data-dir", filepath.Join(dir, "data"), "-admin-token", adminToken, "-listen", addr,
 		"-public-url", s.url, "-heartbeat-interval", interval.String(), "-rollout-approval", "off", "-engine-interval", engineInterval.String())
@@ -239,7 +239,7 @@ func startServer(bin string, interval time.Duration) (*server, error) {
 		}
 		s.cmd.Args = append(s.cmd.Args, "-debug-listen", s.debug)
 	}
-	s.cmd.Stdout, s.cmd.Stderr = &lockedWriter{w: s.logs}, &lockedWriter{w: s.logs}
+	s.cmd.Stdout, s.cmd.Stderr = s.logs, s.logs
 	if err := s.cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -251,18 +251,26 @@ func startServer(bin string, interval time.Duration) (*server, error) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	s.stop(false)
-	return nil, fmt.Errorf("server didn't start:\n%s", s.logs)
+	return nil, fmt.Errorf("server didn't start:\n%s", s.logs.String())
 }
 
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+// logBuffer collects the server's stdout and stderr (written from two
+// goroutines) and is read while the server still runs.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
-func (l *lockedWriter) Write(p []byte) (int, error) {
+func (l *logBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.w.Write(p)
+	return l.buf.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 func (s *server) stop(keep bool) {
