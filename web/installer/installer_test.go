@@ -79,3 +79,11 @@ func TestPinsRejectUnsafeValues(t *testing.T) {
 		}
 	}
 }
+
+// install.sh runs under sh on devices: a carriage return (a Windows checkout
+// without .gitattributes) would break every line of it.
+func TestShellHasUnixLineEndings(t *testing.T) {
+	if i := strings.IndexByte(string(Shell), '\r'); i >= 0 {
+		t.Fatalf("install.sh has a carriage return at byte %d; it must keep LF line endings (see .gitattributes)", i)
+	}
+}

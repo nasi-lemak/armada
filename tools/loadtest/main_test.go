@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -25,7 +26,7 @@ func TestSmallRun(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the server")
 	}
-	bin := filepath.Join(t.TempDir(), "armada-server")
+	bin := filepath.Join(t.TempDir(), "armada-server"+exeSuffix())
 	c := exec.Command("go", "build", "-o", bin, "../../cmd/armada-server")
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -44,7 +45,8 @@ func TestSmallRun(t *testing.T) {
 	if r.RolloutDone != 20 || r.RolloutSeconds == 0 {
 		t.Errorf("rollout reached %d/20 devices (%.0f s)", r.RolloutDone, r.RolloutSeconds)
 	}
-	if r.PeakRSSMB == 0 || r.DBMB == 0 {
+	// The server's CPU and memory are read from /proc, so only on Linux.
+	if r.DBMB == 0 || runtime.GOOS == "linux" && r.PeakRSSMB == 0 {
 		t.Errorf("no server measurements: %+v", r)
 	}
 }

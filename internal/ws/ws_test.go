@@ -186,3 +186,45 @@ func TestFrames(t *testing.T) {
 		t.Errorf("oversized: %s", s)
 	}
 }
+
+// The other end gets the close frame even when the closing side hasn't read
+// everything it was sent: closing a socket with unread data resets the
+// connection, which can make the other end lose the frame.
+func TestCloseFrameArrivesWithUnreadData(t *testing.T) {
+	for _, tls := range []bool{false, true} {
+		got := make(chan string, 1)
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c, err := Accept(w, r)
+			if err != nil {
+				return
+			}
+			// Send the client more than it will read, then read only after
+			// it has closed.
+			for i := 0; i < 64; i++ {
+				c.WriteMessage(OpBinary, bytes.Repeat([]byte{1}, 4096))
+			}
+			time.Sleep(200 * time.Millisecond)
+			_, _, err = c.ReadMessage()
+			code, reason := c.CloseReason()
+			got <- strings.TrimSpace(strconv.Itoa(code) + " " + reason + " " + errString(err))
+		})
+		var ts *httptest.Server
+		if tls {
+			ts = httptest.NewTLSServer(h)
+		} else {
+			ts = httptest.NewServer(h)
+		}
+		c := dial(t, ts)
+		time.Sleep(100 * time.Millisecond) // the server's messages are waiting, unread
+		c.Close(4000, "tunnel closed")
+		select {
+		case s := <-got:
+			if s != "4000 tunnel closed EOF" {
+				t.Errorf("tls=%v: server saw %q", tls, s)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("tls=%v: server didn't see the close", tls)
+		}
+		ts.Close()
+	}
+}

@@ -156,6 +156,8 @@ isn't enough to ship code.
 
 **What it doesn't cover yet:**
 
+- On Windows, a key file `armadactl trust keygen` writes has no Unix mode to restrict it: it gets
+  the folder's permissions. Write keys to a folder only you can read, ideally on removable media.
 - The Android agent still uses only the server's signature.
 - Agents older than this release ignore manifests.
 - Trust on first use trusts whatever the server offers the first time; pin `release_root` in the

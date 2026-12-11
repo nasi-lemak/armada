@@ -243,7 +243,8 @@ and hold a root-key ceremony before the first release.
   - SLSA provenance attestations for each file and for the image;
   - SECURITY.md, CONTRIBUTING.md and CHANGELOG.md alongside.
 - **Rehearsal:** the Release workflow can now be run by hand. It builds everything, including both
-  image architectures, without publishing anything.
+  image architectures, without publishing anything. Its first run (48829436539) passed, with the
+  publishing steps skipped.
 - **Not yet exercised:** attesting and publishing run only on a version tag, and none has been
   pushed.
 

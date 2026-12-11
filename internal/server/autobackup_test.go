@@ -114,8 +114,9 @@ func TestAutomaticBackups(t *testing.T) {
 	}
 	// The folder copy is encrypted too.
 	f, _ := os.Open(files[1])
-	defer f.Close()
-	if _, err := MaybeDecrypt(f, nil); err == nil {
+	_, err = MaybeDecrypt(f, nil)
+	f.Close() // now: a backup held open can't be pruned on Windows
+	if err == nil {
 		t.Fatal("encrypted file opened without a key")
 	}
 

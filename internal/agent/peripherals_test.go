@@ -81,7 +81,7 @@ func TestEndToEndPeripheralFirmware(t *testing.T) {
 grep -q "acme firmware 1.1.0" "$ARMADA_FIRMWARE"
 echo "$ARMADA_PERIPHERAL_ADDRESS $ARMADA_PREVIOUS_VERSION->$ARMADA_FIRMWARE_VERSION $ARMADA_PROTOCOL" >> ` + log + `
 case "$ARMADA_PERIPHERAL_ADDRESS" in *:03) exit 0;; esac
-sed -i "/$ARMADA_PERIPHERAL_ADDRESS/s/\"firmware_version\":\"[^\"]*\"/\"firmware_version\":\"$ARMADA_FIRMWARE_VERSION\"/" ` + radio
+sed -i.bak "/$ARMADA_PERIPHERAL_ADDRESS/s/\"firmware_version\":\"[^\"]*\"/\"firmware_version\":\"$ARMADA_FIRMWARE_VERSION\"/" ` + radio
 	cfg := &Config{
 		EnrollmentToken: h.token(), StateDir: t.TempDir(), Health: HealthConfig{Disabled: true},
 		Peripherals: &PeripheralsConfig{

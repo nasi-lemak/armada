@@ -304,7 +304,9 @@ func TestHookOutboxDeadLetters(t *testing.T) {
 func TestHookOutboxDisabledHook(t *testing.T) {
 	s, ts := setupWith(t, func(c *Config) {
 		fastHookRetries(1000)(c)
-		c.NotifyMaxAge = 300 * time.Millisecond
+		// Long enough for the first delivery to be sent on a slow, busy
+		// machine; the test then waits past it.
+		c.NotifyMaxAge = 2 * time.Second
 	})
 	rv := newOutboxReceiver(t)
 	rv.block = make(chan struct{})
@@ -318,7 +320,7 @@ func TestHookOutboxDisabledHook(t *testing.T) {
 	s.logEvent(ctx, "custom.c", "", "", "not queued: the webhook is off")
 	rv.failing.Store(true)
 	close(rv.block)
-	time.Sleep(400 * time.Millisecond) // past the deadline
+	time.Sleep(2200 * time.Millisecond) // past the deadline
 	rv.failing.Store(false)
 	if n := rv.received.Load(); n != 1 {
 		t.Fatalf("a turned-off webhook was sent %d requests", n)

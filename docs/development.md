@@ -53,7 +53,7 @@ of them; see `internal/platformtest`.
 `tools/loadtest` starts a real `armada-server` for each fleet size, enrolls simulated devices and
 runs them: heartbeats with realistic payloads, a push connection each, a staged rollout to every
 device and an operator's dashboard reads. It prints latencies, errors, the server's CPU and memory
-and the database size:
+(on Linux only: it reads them from `/proc`) and the database size:
 
 ```bash
 go run ./tools/loadtest -devices 1000,5000 -duration 3m

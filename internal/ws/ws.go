@@ -40,6 +40,13 @@ const MaxMessage = 1 << 20
 
 const acceptGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+// After sending its close frame a connection reads what the other end still
+// sends for this long (and at most this much) before closing the socket.
+const (
+	closeDrain    = time.Second
+	closeDrainMax = 1 << 20
+)
+
 // ErrClosed is returned after the connection is closed.
 var ErrClosed = errors.New("websocket closed")
 
@@ -376,7 +383,23 @@ func (c *Conn) closeWith(code int, reason string) {
 		c.writeFrameLocked(opClose, append(binary.BigEndian.AppendUint16(nil, uint16(code)), reason...))
 		c.wmu.Unlock()
 		close(c.closed)
-		c.closer.Close()
+		if c.netc == nil {
+			c.closer.Close()
+			return
+		}
+		// Closing a socket with unread data in it resets the connection, and
+		// the other end can then lose what it hadn't read yet: our close
+		// frame (Windows does this). So say we're done writing, and read what
+		// is still coming (the other end's close frame) for up to a second
+		// before closing.
+		if cw, ok := c.netc.(interface{ CloseWrite() error }); ok {
+			cw.CloseWrite()
+		}
+		go func() {
+			c.netc.SetReadDeadline(time.Now().Add(closeDrain))
+			io.Copy(io.Discard, io.LimitReader(c.netc, closeDrainMax))
+			c.closer.Close()
+		}()
 	})
 }
 

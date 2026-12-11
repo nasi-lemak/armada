@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,9 @@ import (
 // TestAgentPostinstWritesConfig runs the .deb's postinst with its paths
 // moved into a temporary directory.
 func TestAgentPostinstWritesConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a .deb's postinst runs only on Linux")
+	}
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("needs sh")
 	}

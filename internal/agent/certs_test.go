@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +124,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	if err != nil || csr.Subject.CommonName != "broker-07.acme.local" || csr.IPAddresses[0].String() != "10.0.0.7" || certs.KeyTypeOf(csr.PublicKey) != "rsa-2048" {
 		t.Fatalf("csr: %v %+v", err, csr)
 	}
-	if st, err := os.Stat(a.pendingKeyPath("mosquitto", "rnw1")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(a.pendingKeyPath("mosquitto", "rnw1")); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Fatalf("pending key: %v", err)
 	}
 	if strings.Contains(csrPEM, "PRIVATE KEY") {
@@ -163,7 +164,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	if len(written) != 2 || written[1].Subject.CommonName != "Client CA" {
 		t.Fatalf("full chain not written: %d certs", len(written))
 	}
-	if st, _ := os.Stat(m.Key); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(m.Key); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Fatalf("key mode: %v", st.Mode())
 	}
 	if _, err := os.Stat(a.pendingKeyPath("mosquitto", "rnw1")); !os.IsNotExist(err) {

@@ -255,7 +255,8 @@ func saveBody(resp *http.Response, dst string, have, size int64) error {
 	flags := os.O_WRONLY | os.O_CREATE
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
-		flags |= os.O_APPEND
+		// Written at offset have, not with O_APPEND: on Windows an
+		// append-only file can't be truncated back below.
 	case http.StatusOK:
 		flags |= os.O_TRUNC
 		have = 0
@@ -272,10 +273,16 @@ func saveBody(resp *http.Response, dst string, have, size int64) error {
 	if err != nil {
 		return err
 	}
+	if _, err := f.Seek(have, io.SeekStart); err != nil {
+		f.Close()
+		return err
+	}
 	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
 	if err == nil && n > limit {
 		err = fmt.Errorf("sent more than the %d bytes expected", limit)
-		f.Truncate(have + limit)
+		if terr := f.Truncate(have + limit); terr != nil {
+			err = fmt.Errorf("%w; and the extra couldn't be cut off: %v", err, terr)
+		}
 	}
 	if err != nil {
 		f.Close()

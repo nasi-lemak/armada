@@ -327,7 +327,8 @@ Status: partly done.
     image, with how to verify in `docs/security.md`;
   - SECURITY.md, CONTRIBUTING.md and CHANGELOG.md.
 - Release rehearsal: running the Release workflow by hand checks, builds every release file and both
-  image architectures without attesting, publishing or pushing anything.
+  image architectures without attesting, publishing or pushing anything. First run 48829436539
+  passed, with the attest, login, publish and push steps skipped and no release created.
 - Not verified: the attestation and publish steps run only on a version tag, and none has been
   pushed.
 - Blocked on the owner: the licence, and the versioning/deprecation policy (a proposal is in

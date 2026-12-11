@@ -55,6 +55,25 @@ func readKeys(paths []string) ([]ed25519.PrivateKey, error) {
 
 func publicOf(k ed25519.PrivateKey) trust.Key { return trust.KeyFor(k.Public().(ed25519.PublicKey)) }
 
+// keyAndPackages reads KEY[:package+package]. KEY may be a Windows path
+// (C:\keys\ci.key), so the packages are what follows the last colon, and
+// only when what comes before it is a key.
+func keyAndPackages(s string) (trust.Key, []string, error) {
+	if pub, err := parsePublic(s); err == nil {
+		return pub, nil, nil
+	}
+	if i := strings.LastIndex(s, ":"); i > 0 && !strings.ContainsAny(s[i+1:], `/\`) {
+		if pub, err := parsePublic(s[:i]); err == nil {
+			var pkgs []string
+			if s[i+1:] != "" {
+				pkgs = strings.Split(s[i+1:], "+")
+			}
+			return pub, pkgs, nil
+		}
+	}
+	return trust.Key{}, nil, fmt.Errorf("%q is neither a base64 public key nor a key file (optionally followed by :package+package)", s)
+}
+
 // parsePublic reads a public key given as base64 or as a key file (whose
 // public half is used).
 func parsePublic(s string) (trust.Key, error) {
@@ -303,16 +322,11 @@ func (c *cli) trustDelegate(args []string) error {
 			if !ok || name == "" {
 				return fmt.Errorf("--key %q: use NAME=PUBLIC-KEY-OR-FILE[:package+package]", k)
 			}
-			keyPart, pkgs, _ := strings.Cut(rest, ":")
-			pub, err := parsePublic(keyPart)
+			pub, pkgs, err := keyAndPackages(rest)
 			if err != nil {
 				return err
 			}
-			dl := trust.Delegation{Name: name, Key: pub}
-			if pkgs != "" {
-				dl.Packages = strings.Split(pkgs, "+")
-			}
-			d.Keys = append(d.Keys, dl)
+			d.Keys = append(d.Keys, trust.Delegation{Name: name, Key: pub, Packages: pkgs})
 		}
 		if len(d.Keys) == 0 {
 			return errors.New("delegate at least one key (--server, --key) or keep the current ones with --renew; this list replaces the current one")

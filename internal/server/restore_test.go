@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestRestoreAndVerifyBackup(t *testing.T) {
 	if _, err := RestoreBackup(bytes.NewReader(archive), dir); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := os.Stat(filepath.Join(dir, "signing.key")); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(filepath.Join(dir, "signing.key")); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Fatalf("key mode: %v", st.Mode())
 	}
 	_, ts2 := setupWith(t, func(c *Config) { c.DataDir = dir })

@@ -47,7 +47,7 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 | Mode | Validation | Notes |
 |---|---|---|
 | Linux, SQLite, single process | Unit + integration + upgrade-from-old-releases + browser tests | Reference deployment. |
-| Docker image (`linux/amd64`, `linux/arm64`) | Built on release | No container-level test job. |
+| Docker image (`linux/amd64`, `linux/arm64`) | Built on release; both architectures built in the release rehearsal (run 48829436539) | No container-level test job. |
 | macOS / Windows server | Compiled | Not a supported production target yet. |
 | PostgreSQL | Not implemented | Backlog P6. |
 | Multiple replicas / HA | Not implemented | Design in `docs/scaling.md`; backlog P6. |

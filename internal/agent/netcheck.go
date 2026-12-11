@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -169,12 +170,22 @@ func errText(err error) string {
 		return "DNS timeout"
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "i/o timeout"):
 		return "timed out"
-	case strings.Contains(err.Error(), "connection refused"):
+	case errors.Is(err, syscall.ECONNREFUSED), containsAny(err.Error(), "connection refused", "actively refused"): // Unix, Windows
 		return "connection refused"
-	case strings.Contains(err.Error(), "no route to host"), strings.Contains(err.Error(), "network is unreachable"):
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH),
+		containsAny(err.Error(), "no route to host", "network is unreachable", "unreachable host", "unreachable network"):
 		return "no route to the network"
 	}
 	return err.Error()
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func ms(d time.Duration) string {

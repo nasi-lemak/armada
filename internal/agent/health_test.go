@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,14 +52,18 @@ func TestMonitorChecks(t *testing.T) {
 		t.Fatalf("tcp closed: %+v", r)
 	}
 
-	// Nagios plugin convention.
+	// Nagios plugin convention, played by this test binary.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for code, want := range map[string]string{"0": api.HealthOK, "1": api.HealthWarning, "2": api.HealthCritical, "3": api.HealthUnknown} {
-		r := run(api.CheckSpec{Type: "command", Command: []string{"/bin/sh", "-c", "echo 'QUEUE " + code + " | depth=5'; exit " + code}})
+		r := run(api.CheckSpec{Type: "command", Command: []string{self, "fake-plugin", code}})
 		if r.Status != want || r.Message != "QUEUE "+code {
 			t.Errorf("exit %s: got %s %q", code, r.Status, r.Message)
 		}
 	}
-	if r := run(api.CheckSpec{Type: "command", Command: []string{"/bin/sleep", "5"}, TimeoutSeconds: 1}); r.Status != api.HealthUnknown {
+	if r := run(api.CheckSpec{Type: "command", Command: []string{self, "fake-plugin", "sleep", "5s"}, TimeoutSeconds: 1}); r.Status != api.HealthUnknown {
 		t.Fatalf("command timeout: %+v", r)
 	}
 }
@@ -167,20 +172,12 @@ func TestHealthRunnerHungCheck(t *testing.T) {
 
 func TestStorageScanWithFakeSmartctl(t *testing.T) {
 	dir := t.TempDir()
-	fake := dir + "/smartctl"
-	script := `#!/bin/sh
-case "$*" in
-  *--scan-open*) echo '{"devices":[{"name":"/dev/disk0","type":"nvme"},{"name":"/dev/disk4","type":"sat"},{"name":"/dev/disk9","type":"sat"}]}';;
-  */dev/disk0) echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":true},"nvme_smart_health_information_log":{"available_spare":100,"available_spare_threshold":10,"percentage_used":85}}';;
-  */dev/disk4) echo '{"smartctl":{"exit_status":2}}';;
-  */dev/disk9) echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":false}}';;
-esac`
-	os.WriteFile(fake, []byte(script), 0o755)
+	fake := selfAs(t, dir, "smartctl") // answers as smartctl: see fakeSmartctl
 	res := checkStorageScan(context.Background(), &HealthConfig{Smartctl: fake, IgnoreDevices: []string{"disk9"}})
 	if len(res) != 1 || res[0].Name != "storage /dev/disk0" || res[0].Status != api.HealthWarning {
 		t.Fatalf("scan: %+v", res) // disk4 has no SMART (USB bridge), disk9 is ignored
 	}
-	res = checkStorageScan(context.Background(), &HealthConfig{Smartctl: dir + "/missing"})
+	res = checkStorageScan(context.Background(), &HealthConfig{Smartctl: filepath.Join(dir, "missing")})
 	if len(res) != 1 || res[0].Status != api.HealthUnknown {
 		t.Fatalf("missing smartctl: %+v", res)
 	}

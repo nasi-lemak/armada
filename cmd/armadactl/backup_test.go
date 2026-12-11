@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,7 @@ func TestBackupNamesEncryptedDownloads(t *testing.T) {
 	if len(plain) != 1 || len(aged) != 1 {
 		t.Fatalf("files: %v %v", plain, aged)
 	}
-	if fi, err := os.Stat(aged[0]); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(aged[0]); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Errorf("mode: %v %v", fi.Mode(), err)
 	}
 	// An explicit name is kept.

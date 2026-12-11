@@ -66,7 +66,7 @@ func main() {
 			log.Fatal(err)
 		}
 		defer os.RemoveAll(dir)
-		bin = filepath.Join(dir, "armada-server")
+		bin = filepath.Join(dir, "armada-server"+exeSuffix())
 		c := exec.Command("go", "build", "-o", bin, "./cmd/armada-server")
 		c.Stdout, c.Stderr = os.Stderr, os.Stderr
 		if err := c.Run(); err != nil {
@@ -734,4 +734,12 @@ func printTable(rs []result) {
 		fmt.Printf("| %d | %.0f | %.1f / %.1f ms | %d | %.1f ms | %s | %.0f%% | %.0f MB | %.1f MB |\n",
 			r.Devices, hb.PerSec, hb.P50ms, hb.P99ms, errs, dl.P99ms, ro, r.CPUPercent, r.PeakRSSMB, r.DBMB)
 	}
+}
+
+// exeSuffix is what Windows needs at the end of a program's name.
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }

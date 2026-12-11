@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,7 +74,7 @@ func TestTrustWorkflow(t *testing.T) {
 		if out := run("trust", "keygen", "--out", k); !strings.Contains(out, "public key:") {
 			t.Fatalf("keygen: %s", out)
 		}
-		if fi, _ := os.Stat(k); fi.Mode().Perm() != 0o600 {
+		if fi, _ := os.Stat(k); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows has no Unix modes
 			t.Fatalf("%s mode %v", k, fi.Mode())
 		}
 	}
@@ -141,5 +146,39 @@ func TestTrustWorkflow(t *testing.T) {
 	json.Unmarshal(st.Roots[0], &e)
 	if e.Hash() != st.FirstRootHash {
 		t.Fatal("first root hash")
+	}
+}
+
+// A key file's path may hold a colon (a Windows drive, C:\keys\ci.key), so
+// the package list is what follows the last colon.
+func TestKeyAndPackages(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "C:ci.key") // a drive-like colon, on any system
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	if err := os.WriteFile(file, []byte(base64.StdEncoding.EncodeToString(priv.Seed())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := trust.KeyFor(priv.Public().(ed25519.PublicKey))
+	pubB64 := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
+	for _, c := range []struct {
+		in   string
+		pkgs []string
+	}{
+		{file, nil},
+		{file + ":app", []string{"app"}},
+		{file + ":app+kiosk-config", []string{"app", "kiosk-config"}},
+		{file + ":", nil},
+		{pubB64, nil},
+		{pubB64 + ":app", []string{"app"}},
+	} {
+		got, pkgs, err := keyAndPackages(c.in)
+		if err != nil || got != want || !slices.Equal(pkgs, c.pkgs) {
+			t.Errorf("%q: %v %v %v, want %v", c.in, got, pkgs, err, c.pkgs)
+		}
+	}
+	for _, bad := range []string{filepath.Join(dir, "missing.key") + ":app", "C:" + filepath.Join(dir, "x", "ci.key"), "nope"} {
+		if _, _, err := keyAndPackages(bad); err == nil || !strings.Contains(err.Error(), "neither") {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }

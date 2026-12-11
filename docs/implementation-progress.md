@@ -9,6 +9,45 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — Every Go test on Windows, macOS and arm64 (Platforms run 48830089408)
+
+- **First native run.** The Platforms workflow gained Linux arm64 and a step running the whole Go
+  suite on each machine. Installs, restarts, self-updates and supervisor rollbacks passed on all
+  five, arm64 included. The test step failed on Windows (25 tests), macOS (2) and arm64 (1).
+- **Product bugs found and fixed:**
+  - `armadactl trust delegate --key NAME=FILE:pkg` cut a Windows path at its drive letter
+    (`C:\...`). The package list now follows the last colon, only when what's before it is a key
+    (`TestKeyAndPackages`, which a first-colon split fails).
+  - A resumed download was opened append-only, which on Windows can't be truncated: an oversized
+    response left the extra byte (later caught by the checksum, at the cost of a fresh download).
+    Now written at its offset; a failed truncate is reported.
+  - The network check's "connection refused" and "no route" labels matched Linux wording only
+    (`TestNetCheckErrorText` with Windows messages fails on the old code).
+  - The WebSocket close sent its frame and closed the socket at once. With unread data that
+    resets the connection, and Windows then drops the close frame, so the other end saw an abort,
+    not the tunnel's close code. It now half-closes, reads what is still coming for up to a second,
+    then closes. `TestCloseFrameArrivesWithUnreadData` covers it, but Linux delivers the frame
+    either way, so only the Windows run tells the difference.
+  - No `.gitattributes`: a Windows checkout converts to CRLF, so a server built there would embed
+    a broken `install.sh`. Scripts, units and the Dockerfile now keep LF, and
+    `TestShellHasUnixLineEndings` checks the embedded script.
+  - `tools/loadtest` built the server without `.exe` on Windows.
+- **Tests that assumed Linux, made portable:**
+  - The supervisor tests now name the fake agent `.exe` on Windows.
+  - The "no success report without confirming" check put a folder where the confirmation goes
+    instead of using `chmod`, which Windows and root ignore. It now runs as root too, and a
+    mutation that reports anyway is caught.
+  - The fake Nagios plugin and fake smartctl are played by the test binary instead of `/bin/sh`.
+  - `sed -i.bak` instead of GNU `sed -i`.
+  - A test held a backup file open, which stopped pruning on Windows.
+  - The hook outbox expiry test allowed only 300 ms for the first send, which a busy arm64
+    runner missed.
+- **Skipped only where the feature doesn't exist:**
+  - permission-mode assertions on Windows (no Unix modes; noted for key files in security.md);
+  - the systemd sandbox tests off Linux;
+  - the `.deb` postinst on Windows;
+  - the load test's CPU and memory figures off Linux (they come from `/proc`).
+
 ### 2026-12-11 — Regression pass: compiled programs in the repository
 
 - Two Linux executables were tracked at the repository root: `armada-agent` (11.5 MB, since

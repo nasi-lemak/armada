@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,10 +30,64 @@ import (
 //
 // Every boot appends "<slot> <behavior>" to <state>/boots.log.
 func TestMain(m *testing.M) {
-	if os.Getenv("ARMADA_FAKE_AGENT") == "1" {
+	// This test binary also plays the programs the agent runs, so the tests
+	// need no shell and work the same on every system.
+	switch {
+	case os.Getenv("ARMADA_FAKE_AGENT") == "1":
 		os.Exit(fakeAgent())
+	case strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "smartctl":
+		os.Exit(fakeSmartctl(os.Args[1:]))
+	case len(os.Args) > 1 && os.Args[1] == "fake-plugin":
+		os.Exit(fakePlugin(os.Args[2:]))
 	}
 	os.Exit(m.Run())
+}
+
+// fakePlugin acts as a Nagios-style plugin: "fake-plugin N" prints a
+// status line and exits N; "fake-plugin sleep D" sleeps for D.
+func fakePlugin(args []string) int {
+	if len(args) == 2 && args[0] == "sleep" {
+		d, _ := time.ParseDuration(args[1])
+		time.Sleep(d)
+		return 0
+	}
+	code, _ := strconv.Atoi(args[0])
+	fmt.Printf("QUEUE %d | depth=5\n", code)
+	return code
+}
+
+// fakeSmartctl answers like smartctl --json for three disks.
+func fakeSmartctl(args []string) int {
+	all := strings.Join(args, " ")
+	switch {
+	case strings.Contains(all, "--scan-open"):
+		fmt.Println(`{"devices":[{"name":"/dev/disk0","type":"nvme"},{"name":"/dev/disk4","type":"sat"},{"name":"/dev/disk9","type":"sat"}]}`)
+	case strings.HasSuffix(all, "/dev/disk0"):
+		fmt.Println(`{"smartctl":{"exit_status":0},"smart_status":{"passed":true},"nvme_smart_health_information_log":{"available_spare":100,"available_spare_threshold":10,"percentage_used":85}}`)
+	case strings.HasSuffix(all, "/dev/disk4"):
+		fmt.Println(`{"smartctl":{"exit_status":2}}`)
+	case strings.HasSuffix(all, "/dev/disk9"):
+		fmt.Println(`{"smartctl":{"exit_status":0},"smart_status":{"passed":false}}`)
+	}
+	return 0
+}
+
+// selfAs copies this test binary into dir under name (plus .exe on
+// Windows) and returns its path.
+func selfAs(t *testing.T, dir, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := copyExeDurable(self, p); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func fakeAgent() int {
@@ -99,6 +155,10 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+// agentExe is the agent's file name on this system (Windows runs only .exe
+// files).
+var agentExe = map[bool]string{true: "armada-agent.exe", false: "armada-agent"}[runtime.GOOS == "windows"]
+
 // installFake copies this test binary to path, with a behavior.
 func installFake(t *testing.T, path, behavior string) {
 	t.Helper()
@@ -116,7 +176,7 @@ func installFake(t *testing.T, path, behavior string) {
 
 func newSupEnv(t *testing.T, launcherBehavior string) *supEnv {
 	e := &supEnv{t: t, state: t.TempDir(), out: &syncBuffer{}}
-	e.launcher = filepath.Join(t.TempDir(), "armada-agent")
+	e.launcher = filepath.Join(t.TempDir(), agentExe)
 	installFake(t, e.launcher, launcherBehavior)
 	return e
 }
@@ -199,7 +259,7 @@ func (e *supEnv) waitSlots(what string, cond func(*SlotState) bool) *SlotState {
 // into it, as a self-update does.
 func (e *supEnv) offer(slot, behavior, version string) {
 	e.t.Helper()
-	installFake(e.t, slotExe(e.state, slot, "armada-agent"), behavior)
+	installFake(e.t, slotExe(e.state, slot, agentExe), behavior)
 	if err := writeJSONDurable(activationPath(e.state), activation{Slot: slot, Version: version, FromVersion: "1.0.0", RequestedAt: time.Now()}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -378,7 +438,7 @@ func supervisedAgent(t *testing.T) (*Agent, string) {
 	t.Setenv(EnvSupervised, "1")
 	t.Setenv(envBootID, "boot-1")
 	t.Setenv(envSlot, slotBase)
-	t.Setenv(envLauncher, filepath.Join(t.TempDir(), "armada-agent"))
+	t.Setenv(envLauncher, filepath.Join(t.TempDir(), agentExe))
 	dir := t.TempDir()
 	a, err := New(&Config{ServerURL: "http://127.0.0.1:1", StateDir: dir}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -414,7 +474,7 @@ func TestSelfUpdateToSlot(t *testing.T) {
 		reexecSaw = &activation{}
 		json.Unmarshal(b, reexecSaw)
 		pendingSaw = a.state.get().SelfUpdate
-		if exe != slotExe(dir, slotA, "armada-agent") {
+		if exe != slotExe(dir, slotA, agentExe) {
 			t.Errorf("restart into %s", exe)
 		}
 		return nil
@@ -428,7 +488,7 @@ func TestSelfUpdateToSlot(t *testing.T) {
 	if pendingSaw == nil || pendingSaw.Version != "9.9.9" || pendingSaw.Slot != slotA {
 		t.Fatalf("pending %+v", pendingSaw)
 	}
-	if _, err := os.Stat(slotExe(dir, slotA, "armada-agent")); err != nil {
+	if _, err := os.Stat(slotExe(dir, slotA, agentExe)); err != nil {
 		t.Fatal("slot binary missing")
 	}
 	// A binary that doesn't report the right version is refused, and
@@ -470,15 +530,18 @@ func TestSupervisedUpdateReports(t *testing.T) {
 	if err := a.checkSelfUpdateOnStart(); err != nil || a.state.get().SelfUpdate == nil {
 		t.Fatalf("candidate cleared its own pending record: %v", err)
 	}
-	// Confirmation can't be written: no success report.
-	os.Chmod(supervisorDir(dir), 0o500)
-	if os.Geteuid() != 0 { // root ignores permissions
-		a.confirmSelfUpdate()
-		if len(a.state.get().Outbox) != 0 {
-			t.Fatal("reported success without confirming to the supervisor")
-		}
+	// Confirmation can't be written (a folder is in its place, which stops
+	// the write on every system and for root too): no success report.
+	if err := os.MkdirAll(filepath.Join(confirmPath(dir), "blocker"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	os.Chmod(supervisorDir(dir), 0o700)
+	a.confirmSelfUpdate()
+	if len(a.state.get().Outbox) != 0 {
+		t.Fatal("reported success without confirming to the supervisor")
+	}
+	if err := os.RemoveAll(confirmPath(dir)); err != nil {
+		t.Fatal(err)
+	}
 	a.confirmSelfUpdate()
 	b, err := os.ReadFile(confirmPath(dir))
 	var c confirmation

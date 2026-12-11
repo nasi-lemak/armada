@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,6 +16,9 @@ NoNewPrivileges=yes
 `
 
 func TestSandboxReadOnly(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd sandboxes exist only on Linux (the agent checks them only there)")
+	}
 	p := parseSandboxProps(hardenedShow)
 	for path, ro := range map[string]bool{
 		"/var/lib/armada": false, "/var/lib/armada/agent/slots/a": false, "/etc/kiosk": false, "/etc/kiosk/sub": false,
@@ -43,6 +47,9 @@ func TestSandboxReadOnly(t *testing.T) {
 }
 
 func TestDoctorSandbox(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd sandboxes exist only on Linux (the agent checks them only there)")
+	}
 	cfg := &Config{StateDir: "/var/lib/armada", AllowScreenshots: true,
 		ManagedConfig: map[string]ManagedConfigTarget{
 			"kiosk": {Dir: "/etc/kiosk", ReloadCommand: []string{"systemctl", "reload", "kiosk"}},
