@@ -134,7 +134,7 @@ Each record: the decision, why, and what was rejected.
   `internal/agent/agent.go` (1.3k). Splitting is planned by domain (backlog P4), not by line
   count, and only alongside functional work in that area. `internal/api` is split by domain
   (devices and rollouts in `types.go`; `agent.go`, `alerts.go`, `users.go`, `certs.go`,
-  `reports.go`, `history.go`, `selfhealing.go`, `config.go`).
+  `reports.go`, `history.go`, `selfhealing.go`, `overview.go`, `config.go`).
 - Dashboard sessions are `HttpOnly` cookies with a per-session CSRF token
   (`internal/server/sessions.go`); the API also takes bearer tokens.
 - Client isolation is by label selectors (`client_scope`), which are mutable device metadata
