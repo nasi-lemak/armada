@@ -91,10 +91,38 @@ Acknowledge a firing alert to say someone is on it, from the **Monitoring** page
 - **Getting worse still notifies.** If the severity escalates (warning to critical), the alert
   notifies as usual and the acknowledgement is cleared.
 - `armadactl alerts unack <id>` brings repeats back.
-- **Who can acknowledge:** anyone with the operator role on the alert's device. A client operator can
-  acknowledge their own devices' alerts. Rollout alerts (`update_failed`, `deployment_paused`) need a
-  fleet-wide operator.
+- **Who can acknowledge:** anyone with the support role or above on the alert's device. A client's
+  support staff can acknowledge their own devices' alerts. Rollout alerts (`update_failed`,
+  `deployment_paused`) need the support role fleet-wide.
 - The activity log records who acknowledged an alert and their note.
+
+## Incidents
+
+When a site loses its internet, every device there goes offline at once. Armada pages for that
+**once**, as the site:
+
+- A `device_offline` alert whose device is one of a firing `site_outage`'s offline devices is
+  **grouped under it**. It is recorded (and shown, marked *grouped*), but not notified, repeated or
+  escalated on its own.
+- It is grouped only when that costs nobody a notification: the site rule belongs to the same client
+  (or both are vendor rules) and reaches every channel the device rule does, escalation steps
+  included. Otherwise both notify, as before.
+- When the site recovers, any of its devices **still** offline is notified then, on its own: that is
+  now its own problem. Devices that came back with the site resolve quietly: nobody was told about
+  them, so there is no "resolved" either.
+
+The **Incidents** card at the top of the Monitoring page (and `GET /api/v1/incidents`,
+`armadactl incidents`) groups firing alerts that are probably one problem:
+
+- a site outage with the device alerts grouped under it;
+- alerts from one rule with the same reason, started within 30 minutes of each other (the same disk
+  filling up on a batch of kiosks after a release). Reasons are compared with numbers, addresses
+  and IDs taken out, as for a rollout's failures (*Why devices failed* in [the server guide](server.md)).
+
+Each incident shows its severity, how many alerts and devices it has, which devices, and when it
+started. **Acknowledge all** acknowledges every alert in it at once (`armadactl incidents --ack KEY
+--note …`, or `POST /api/v1/alerts/ack` with the alert IDs); alerts you may not acknowledge are
+skipped with the reason.
 
 ## Maintenance
 

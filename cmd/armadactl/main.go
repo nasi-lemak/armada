@@ -229,6 +229,8 @@ Maintenance (alerts held and updates paused for the covered devices):
   backup status | backup run                 automatic backups: how they're doing, or make one now
   attention [--strict]                       what needs someone now, most urgent first, with the next step;
                                              exits non-zero if anything is critical (--strict: if anything is listed)
+  incidents [--ack KEY [--note TEXT]]        firing alerts grouped by cause (a site outage with its devices,
+                                             one problem on many devices); --ack acknowledges a whole incident
   doctor [--strict] [--quiet]                the setup check (admin): backups, TLS, admin token, alert rules,
                                              2FA, old agents; exits non-zero on problems (--strict: on warnings too)
   offboard plan --label K=V [--retire]       what offboarding a customer removes (admin)
@@ -347,6 +349,8 @@ func (c *cli) run(args []string) error {
 		return c.doctor(append([]string{verb}, rest...))
 	case "attention":
 		return c.attention(append([]string{verb}, rest...))
+	case "incidents", "incident":
+		return c.incidents(append([]string{verb}, rest...))
 	case "installer":
 		return c.installer(append([]string{verb}, rest...))
 	case "audit":

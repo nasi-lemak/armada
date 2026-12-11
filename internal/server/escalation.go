@@ -47,8 +47,8 @@ func (s *Server) escalateAlerts(ctx context.Context, now time.Time) error {
 	var rules map[string]*api.AlertRule
 	var mn *maintenanceNow
 	for _, a := range alerts {
-		if a.AckedAt != nil {
-			continue
+		if a.AckedAt != nil || a.GroupedUnder != "" {
+			continue // grouped: its site outage alert escalates instead
 		}
 		if rules == nil {
 			list, err := s.store.ListAlertRules(ctx)

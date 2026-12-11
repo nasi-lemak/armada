@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,21 @@ func setup(t *testing.T) (*Server, *httptest.Server) {
 func setupWith(t *testing.T, mod func(*Config)) (*Server, *httptest.Server) {
 	t.Helper()
 	cfg := DefaultConfig()
+	// Registered before TempDir, so it runs after TempDir's removal: if
+	// that failed because something wrote into the data directory after
+	// the server closed, say what was left.
+	var dataDir string
+	t.Cleanup(func() {
+		if entries, err := os.ReadDir(dataDir); err == nil {
+			var left []string
+			for _, e := range entries {
+				left = append(left, e.Name())
+			}
+			t.Logf("data directory not removed; it holds %v", left)
+		}
+	})
 	cfg.DataDir = t.TempDir()
+	dataDir = cfg.DataDir
 	cfg.AdminTokens = []string{admin}
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	if mod != nil {

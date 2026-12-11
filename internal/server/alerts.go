@@ -29,6 +29,8 @@ type candidate struct {
 	summary  string
 	device   *api.Device
 	depID    string
+	// members are the offline devices of a site outage.
+	members []string
 }
 
 // evaluateAlerts fires and resolves state-based alerts. Called every engine tick.
@@ -282,16 +284,43 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	parentOf := siteOutageParents(want, keys)
 	for _, k := range keys {
 		c := want[k]
 		a := activeByKey[k]
+		parent := parentOf[k]
 		if a == nil {
 			a = &api.Alert{ID: newID("alr"), RuleID: c.rule.ID, RuleName: c.rule.Name, Condition: c.rule.Condition, Key: k,
 				Status: api.AlertFiring, Severity: c.severity, Summary: c.summary, DeploymentID: c.depID,
-				StartedAt: now, UpdatedAt: now, Count: 1}
+				StartedAt: now, UpdatedAt: now, Count: 1, GroupedUnder: parent}
 			if c.device != nil {
 				a.DeviceID, a.DeviceName = c.device.ID, c.device.Name
 			}
+			if parent != "" {
+				// The site outage alert notifies for it.
+				if err := s.store.PutAlert(ctx, a); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := s.fire(ctx, c.rule, a, c.device, now); err != nil {
+				return err
+			}
+			continue
+		}
+		wasGrouped := a.GroupedUnder != ""
+		a.GroupedUnder = parent
+		if parent != "" {
+			a.Severity, a.Summary, a.UpdatedAt = c.severity, c.summary, now
+			if err := s.store.PutAlert(ctx, a); err != nil {
+				return err
+			}
+			continue
+		}
+		if wasGrouped {
+			// Its site recovered but this device did not: now it is its
+			// own problem.
+			a.Severity, a.Summary, a.UpdatedAt = c.severity, c.summary, now
 			if err := s.fire(ctx, c.rule, a, c.device, now); err != nil {
 				return err
 			}
@@ -356,7 +385,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			s.logEvent(ctx, "alert.closed", a.DeviceID, "", "closed (device out of service): "+a.RuleName+" — "+a.Summary)
 			continue
 		}
-		if r != nil && r.Enabled && r.NotifyResolved && a.Condition != api.ConditionUpdateFailed {
+		if r != nil && r.Enabled && r.NotifyResolved && a.Condition != api.ConditionUpdateFailed && !a.LastNotifiedAt.IsZero() {
 			s.logEvent(ctx, "alert.resolved", a.DeviceID, a.DeploymentID, "resolved: "+a.RuleName+" — "+a.Summary)
 			s.dispatch(ctx, r, a, nil)
 		}
@@ -1173,6 +1202,7 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 		total, offline int
 		since          time.Time
 		first          *api.Device // the first to go offline; the alert hangs off it so clients see it
+		members        []string
 	}
 	groups := map[string]*group{}
 	for _, d := range devices {
@@ -1188,6 +1218,7 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 		g.total++
 		if now.Sub(d.LastSeenAt) >= limit {
 			g.offline++
+			g.members = append(g.members, d.ID)
 			if g.since.IsZero() || d.LastSeenAt.Before(g.since) {
 				g.since, g.first = d.LastSeenAt, d
 			}
@@ -1204,8 +1235,62 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 			// (and its counts) off one client's device.
 			dev = nil
 		}
-		want[k] = candidate{rule: r, key: k, severity: api.HealthCritical, device: dev,
+		want[k] = candidate{rule: r, key: k, severity: api.HealthCritical, device: dev, members: g.members,
 			summary: fmt.Sprintf("%d of %d devices at %s=%s are offline (the first since %s): the site's internet, power or proxy may be down",
 				g.offline, g.total, key, v, g.since.UTC().Format("15:04 MST"))}
 	}
+}
+
+// siteOutageParents finds, for each device_offline candidate, a site
+// outage candidate that explains it: the device is one of the site's
+// offline devices, both rules belong to the same client (or both are
+// vendor rules), and the site rule reaches every channel the device rule
+// would (escalation steps included), so grouping costs nobody a
+// notification. It returns the parent's key by child key.
+func siteOutageParents(want map[string]candidate, keys []string) map[string]string {
+	sites := map[string][]string{} // device ID -> site outage candidate keys
+	for _, k := range keys {
+		c := want[k]
+		if c.rule.Condition != api.ConditionSiteOutage {
+			continue
+		}
+		for _, id := range c.members {
+			sites[id] = append(sites[id], k)
+		}
+	}
+	if len(sites) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for _, k := range keys {
+		c := want[k]
+		if c.rule.Condition != api.ConditionDeviceOffline || c.device == nil {
+			continue
+		}
+		for _, sk := range sites[c.device.ID] {
+			if covers(want[sk].rule, c.rule) {
+				out[k] = sk
+				break
+			}
+		}
+	}
+	return out
+}
+
+// covers reports whether alerts of rule site reach everyone alerts of rule
+// dev would.
+func covers(site, dev *api.AlertRule) bool {
+	if !sameScope(site.ClientScope, dev.ClientScope) {
+		return false
+	}
+	all := func(r *api.AlertRule) []string {
+		return reachedChannels(r, &api.Alert{EscalationLevel: len(r.Escalation)})
+	}
+	have := all(site)
+	for _, ch := range all(dev) {
+		if !slices.Contains(have, ch) {
+			return false
+		}
+	}
+	return true
 }

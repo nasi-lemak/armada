@@ -1436,11 +1436,61 @@ type Alert struct {
 	// InMaintenance is set (on read) when the alert's device is in a
 	// maintenance window: the alert neither repeats nor resolves meanwhile.
 	InMaintenance bool `json:"in_maintenance,omitempty"`
+	// GroupedUnder is the key of a site outage alert that explains this
+	// one (its device is offline with the rest of its site). While set,
+	// the alert is not notified, repeated or escalated on its own: the
+	// site outage alert reaches the same channels. If the site recovers
+	// and this device does not, it is notified then.
+	GroupedUnder string `json:"grouped_under,omitempty"`
 }
 
 // AckRequest acknowledges a firing alert.
 type AckRequest struct {
 	Note string `json:"note,omitempty"`
+}
+
+// BulkAckRequest acknowledges several firing alerts, e.g. an incident's.
+type BulkAckRequest struct {
+	IDs  []string `json:"ids"`
+	Note string   `json:"note,omitempty"`
+}
+
+// BulkAckResult says which alerts were acknowledged and why others were not.
+type BulkAckResult struct {
+	Acked   []string      `json:"acked"`
+	Skipped []BulkAckSkip `json:"skipped"`
+}
+
+// BulkAckSkip is an alert a bulk acknowledgement left alone.
+type BulkAckSkip struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+// Incident is a set of firing alerts that are probably one problem: the
+// devices of a site outage, or alerts from one rule with the same reason
+// that started together (within IncidentWindow of each other).
+type Incident struct {
+	// Key identifies the incident while it lasts: the site outage alert's
+	// key, or the rule, reason and first alert.
+	Key       string `json:"key"`
+	Title     string `json:"title"`
+	Condition string `json:"condition"`
+	RuleName  string `json:"rule_name"`
+	Severity  string `json:"severity"`
+	// Summary is the root alert's summary, or the latest alert's.
+	Summary string `json:"summary"`
+	// RootAlertID is the alert that explains the others (a site outage).
+	RootAlertID string `json:"root_alert_id,omitempty"`
+	Alerts      int    `json:"alerts"`
+	Acked       int    `json:"acked"`
+	// Devices counts distinct devices; DeviceNames lists the first 20.
+	Devices     int       `json:"devices"`
+	DeviceNames []string  `json:"device_names"`
+	StartedAt   time.Time `json:"started_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	// AlertIDs lists the incident's alerts (at most 500), for acknowledging.
+	AlertIDs []string `json:"alert_ids"`
 }
 
 // Maintenance is a planned period during which devices are expected to be

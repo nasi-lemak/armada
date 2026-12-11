@@ -61,7 +61,8 @@ Tick each one off, and note anything surprising.
   - its health charts have no gap.
 - [ ] Power a device off for 5 minutes. Expect a *restart* disconnection.
 - [ ] Block the server at a site's firewall for 10 minutes. Expect:
-  - the `site_outage` alert fires once, for that site;
+  - the `site_outage` alert fires once, for that site, and its devices' `device_offline` alerts are
+    grouped under it (one incident on the Monitoring page, no page per device);
   - it resolves when the firewall opens.
 - [ ] Run **Network check** on a healthy device, then on one whose DNS you've broken. The second
   report should stop at DNS and say so.

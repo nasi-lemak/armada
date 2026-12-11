@@ -209,6 +209,22 @@ async function visit(page, who, hash, expectHeading) {
         .catch(e => fail('failed notification not shown as retrying' + why(e)));
       await admin.click('#view tr:has-text("smoke") button:has-text("Retry now")').catch(e => fail('no Retry now button: ' + e.message));
       await admin.waitForSelector(':text("Sending again")', { timeout: 5000 }).catch(e => fail('retry not confirmed' + why(e)));
+      // Incidents: a real site outage needs devices silent for minutes, so
+      // this response is stubbed; the card is rendered (and checked for
+      // accessibility) from it, and Acknowledge all goes to the real
+      // server, which skips alerts it doesn't know.
+      const started = new Date(Date.now() - 600e3).toISOString();
+      await admin.route('**/api/v1/incidents', r => r.fulfill({ json: [{ key: 'rul_x/site=sg', title: 'Site down', condition: 'site_outage',
+        rule_name: 'Site down', severity: 'critical', summary: '3 of 4 devices at site=sg are offline', root_alert_id: 'alr_root', alerts: 4, acked: 0,
+        devices: 3, device_names: ['sg-1', 'sg-2', 'sg-3'], started_at: started, updated_at: started, alert_ids: ['alr_root', 'alr_a', 'alr_b', 'alr_c'] }] }));
+      await visit(admin, 'admin', '#/monitoring', 'Monitoring');
+      await admin.waitForSelector('#incidents:has-text("3 of 4 devices at site=sg"):has-text("sg-1, sg-2, sg-3")', { timeout: 5000 })
+        .catch(e => fail('incident not shown' + why(e)));
+      admin.once('dialog', d => d.accept('ISP ticket'));
+      await admin.click('#incidents button:has-text("Acknowledge all")').catch(e => fail('no Acknowledge all button: ' + e.message));
+      await admin.waitForSelector(':text("Acknowledged 0; 4 skipped (alert not found)")', { timeout: 5000 })
+        .catch(e => fail('bulk acknowledgement result not shown' + why(e)));
+      await admin.unroute('**/api/v1/incidents');
     }
   }
 

@@ -50,6 +50,10 @@ verified and how.
   `armadactl attention`.
 - A rollout's failures are grouped by reason, with the versions, platforms and customers in each
   group.
+- Incidents: a site outage pages once, with its devices' offline alerts grouped under it; firing
+  alerts that are one problem are shown and acknowledged together (`GET /api/v1/incidents`,
+  `POST /api/v1/alerts/ack`, `armadactl incidents`).
+- The Android agent acknowledges and journals remote actions, so each runs once.
 - Faster under load: check-in p99 at 8,000 devices fell from 551 ms to 14 ms. Push holds vary so
   devices don't reconnect in lockstep, the device list isn't locked during database writes, and
   SQL statements are prepared once.
@@ -70,3 +74,6 @@ verified and how.
   sensitive operations. API tokens are unaffected.
 - `deploy/armada-server.service` and `deploy/docker-compose.yml` raise the open-file limit to
   65,536 (one socket per device with push).
+- A `device_offline` alert for a device that is part of a firing `site_outage` is no longer notified
+  on its own, if the site rule reaches the same channels (it is notified if the site recovers and
+  the device doesn't). An alert that was never notified no longer sends a "resolved".

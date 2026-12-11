@@ -152,6 +152,8 @@ armadactl webhooks retry <id>
 | `GET /api/v1/reports?label=k=v&period=last-month\|this-month\|last-week\|last-7d\|last-30d` (or `from=&to=`, `tz=`, `format=json\|csv\|html`) | Customer report |
 | `GET/POST /api/v1/report-schedules`, `DELETE …/{id}`, `POST …/{id}/send` | Scheduled report emails |
 | `POST /api/v1/alerts/{id}/ack` (`{"note": …}`), `POST …/{id}/unack` | Acknowledge a firing alert, or undo it |
+| `POST /api/v1/alerts/ack` (`{"ids": […], "note": …}`) | Acknowledge several firing alerts (up to 1,000), e.g. an incident's. Returns `acked` and `skipped` (with each reason: not found, not firing, already acknowledged, or not allowed) |
+| `GET /api/v1/incidents` | Firing alerts grouped by probable cause: a site outage with the device alerts grouped under it, or one rule's alerts with the same reason that started within 30 minutes of each other. Each with severity, counts, device names, start and alert IDs (see [Incidents](alerts.md#incidents)) |
 | `GET/POST /api/v1/maintenance`, `POST …/{id}/end`, `DELETE …/{id}` | Maintenance (`?all=1` includes long-ended ones) |
 | `GET /api/v1/devices/{id}/history?range=24h\|7d\|30d\|90d` | A device's check and metric history (raw or hourly) |
 | `GET /api/v1/history/fleet?range=…` | Devices online, health problems and firing alerts over time |

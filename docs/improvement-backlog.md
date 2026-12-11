@@ -109,8 +109,17 @@ Status: in progress.
   actions interrupted by a restart as `unknown` (re-running only the network check) and
   recognises repeats for a day. `ActionJournalTest` (JVM) covers repeats, unrecordable actions,
   restarts, interruption and pruning. Not run on a physical device.
-- Remaining: device detail consolidation, incident grouping, remote support tunnels, Windows
-  features, splitting large files.
+- P4-4 done: incidents. A `device_offline` alert explained by a firing `site_outage` is grouped
+  under it and not notified on its own (only when the site rule reaches the same client's same
+  channels, escalation included); it pages if the site recovers without it. Firing alerts are
+  grouped into incidents (site outage + devices; one rule, same normalised reason, started within
+  30 minutes) on the Monitoring page, `GET /api/v1/incidents` and `armadactl incidents`, with
+  bulk acknowledgement (`POST /api/v1/alerts/ack`, checked per alert). An alert never notified no
+  longer sends "resolved". `TestIncidentGroupsSiteOutage` (real rules, webhooks and ticks),
+  `TestSiteOutageCovers`, `TestIncidentClustering`, the CLI test and the browser smoke test (the
+  card rendered from a stubbed list; Acknowledge all against the real server).
+- Remaining: device detail consolidation, remote support tunnels, Windows features, splitting
+  large files.
 
 ## P5 — Advanced operations
 

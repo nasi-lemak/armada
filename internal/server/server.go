@@ -723,6 +723,8 @@ func (s *Server) Handler() http.Handler {
 	operator(scopedOK, "DELETE /api/v1/report-schedules/{id}", s.handleDeleteReportSchedule)
 	operator(scopedOK, "POST /api/v1/report-schedules/{id}/send", s.handleSendReportNow)
 	route(api.RoleSupport, scopedOK, "POST /api/v1/alerts/{id}/ack", s.handleAckAlert)
+	route(api.RoleSupport, scopedOK, "POST /api/v1/alerts/ack", s.handleBulkAck)
+	viewer(scopedOK, "GET /api/v1/incidents", s.handleListIncidents)
 	viewer(fleetOnly, "GET /api/v1/groups", s.handleListGroups)
 	operator(fleetOnly, "POST /api/v1/groups", s.handleSaveGroup)
 	operator(fleetOnly, "PUT /api/v1/groups/{id}", s.handleSaveGroup)

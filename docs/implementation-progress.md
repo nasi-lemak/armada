@@ -5,9 +5,30 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is in progress: P4-1, P4-2 and P4-3 are done. Next: further P4 items, then P5.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is in progress: P4-1 to P4-4 are done. Next: further P4 items, then P5.
 
 ## Log
+
+### 2026-12-11 — P4-4 Incidents (done)
+
+- **What changed:** a `device_offline` alert for a device among a firing `site_outage`'s offline
+  devices is grouped under it (`grouped_under`): stored and shown, but not notified, repeated or
+  escalated on its own. Only when nobody loses a page: same client scope, and the site rule reaches
+  every channel the device rule does (escalation steps included). If the site recovers and the
+  device doesn't, it pages then; alerts never notified resolve without a "resolved". Firing alerts
+  are grouped into incidents (site outage + devices; else one rule, same normalised reason, starts
+  chained within 30 minutes): `GET /api/v1/incidents`, an Incidents card on Monitoring,
+  `armadactl incidents`, and bulk acknowledgement `POST /api/v1/alerts/ack` (each alert checked as
+  a single ack would be; skipped ones say why).
+- **Verified:** `TestIncidentGroupsSiteOutage` (real rules, enrolled devices, engine ticks, webhook
+  deliveries: one page for the site, none per device; the unrelated device pages; incidents;
+  bulk ack incl. viewer refused, unknown ID skipped, re-ack skipped, input bounds; site recovery
+  pages the still-offline device and no "resolved" for silent ones). Mutations (grouping off;
+  "resolved" for never-notified alerts) both fail it. `TestSiteOutageCovers`,
+  `TestIncidentClustering`, `TestClientAlerts` (another client sees no incident and can't
+  acknowledge by ID), `TestIncidentsCommand`, and the browser smoke test (card rendered from a
+  stubbed list, accessibility-checked, Acknowledge all against the real server).
+- **Not verified:** a real site outage on hardware (pilot checklist item updated).
 
 ### 2026-12-11 — P4-3 Android action acknowledgements (done)
 

@@ -15,6 +15,10 @@ function kvLines(text) {
 
 async function viewMonitoring(root) {
   const alertsBox = h('div', { class: 'card flush' });
+  // Incidents: firing alerts that are one problem (a site outage with its
+  // devices, the same fault on many devices). Hidden when every incident
+  // is a single alert: the table below says it all.
+  const incidentsBox = h('div', { class: 'card mb hidden', id: 'incidents' });
   const monitorsBox = h('div', { class: 'card flush' });
   const healBox = h('div', { class: 'card flush fleet-only' });
   const hName = h('input', { required: true, placeholder: 'e.g. restart kiosk app', 'aria-label': 'Self-healing rule name' });
@@ -207,7 +211,7 @@ async function viewMonitoring(root) {
   h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Plan maintenance'))));
 
   append(root, pageHead('Monitoring', 'Health checks on devices, and who gets told when something goes wrong', h('a', { class: 'btn', href: '#/runbooks' }, 'Runbooks')),
-    alertsBox,
+    incidentsBox, alertsBox,
     section('Maintenance', 'Planned work: alerts for the covered devices are held and rollouts skip them. For one device, use its page.'),
     maintForm, maintBox,
     section('Health monitors', 'Program checks run by every matching device. Hardware checks (storage, temperature, power, battery) run automatically.', 'fleet-only'),
@@ -321,8 +325,9 @@ async function viewMonitoring(root) {
   rFor.input.addEventListener(isAdmin ? 'input' : 'change', syncRuleChannels);
 
   async function refresh() {
-    const [alerts, monitors, rules, chs, maint, heals, sends] = await Promise.all([
+    const [alerts, incidents, monitors, rules, chs, maint, heals, sends] = await Promise.all([
       api('GET', '/api/v1/alerts'),
+      api('GET', '/api/v1/incidents'),
       fleetWide() ? api('GET', '/api/v1/monitors') : [],
       api('GET', '/api/v1/alert-rules'),
       api('GET', '/api/v1/channels'),
@@ -346,12 +351,35 @@ async function viewMonitoring(root) {
     };
     const unack = a => async () => { if (await guard(() => api('POST', `/api/v1/alerts/${a.id}/unack`))) refresh(); };
     const unacked = firing.filter(a => !a.acked_at).length;
+    const ackIncident = inc => async () => {
+      const note = prompt(`Acknowledge all ${inc.alerts} alerts of "${inc.title}"? Repeat notifications stop until they resolve or get worse.\n\nNote (optional):`, '');
+      if (note === null) return;
+      const res = await guard(() => api('POST', '/api/v1/alerts/ack', { ids: inc.alert_ids, note: note.trim() }));
+      if (!res) return;
+      toast(`Acknowledged ${res.acked.length}` + (res.skipped.length ? `; ${res.skipped.length} skipped (${res.skipped[0].reason})` : ''));
+      refresh();
+    };
+    const grouped = incidents.filter(i => i.alerts > 1);
+    incidentsBox.classList.toggle('hidden', !grouped.length);
+    replace(incidentsBox, h('h2', {}, `Incidents — ${grouped.length}`),
+      h('p', { class: 'muted' }, 'Firing alerts that are probably one problem: a site outage with its offline devices (paged once, as the site), or the same fault on several devices that started together.'),
+      grouped.map(inc => h('div', { class: 'incident' },
+        h('div', { class: 'card-head' },
+          h('div', {}, badge(inc.severity), ' ', h('strong', {}, inc.title), ' ',
+            h('span', { class: 'muted' }, `${inc.alerts} alerts, ${inc.devices} ${inc.devices === 1 ? 'device' : 'devices'}, started ${ago(inc.started_at)}`),
+            inc.acked === inc.alerts ? h('span', {}, ' ', badge('acked')) : inc.acked ? h('span', { class: 'muted' }, ` (${inc.acked} acknowledged)`) : null),
+          inc.acked < inc.alerts && (fleetSupport || ackScopes.length)
+            ? h('button', { class: 'btn small', onclick: ackIncident(inc) }, 'Acknowledge all') : null),
+        h('div', {}, inc.summary),
+        inc.device_names.length ? h('div', { class: 'muted' }, inc.device_names.join(', '),
+          inc.devices > inc.device_names.length ? ` and ${inc.devices - inc.device_names.length} more` : '') : null)));
     replace(alertsBox, h('h2', {}, `Alerts${firing.length ? ` — ${firing.length} firing` : ''}${unacked && unacked < firing.length ? `, ${unacked} not acknowledged` : ''}`),
       table(['Status', 'Severity', 'Rule', 'What', 'Since', ''],
       alerts.slice(0, 50).map(a => h('tr', {},
         h('td', {}, badge(a.status),
           a.status === 'firing' && a.acked_at ? h('div', { title: 'Acknowledged ' + ago(a.acked_at) }, badge('acked')) : null,
           a.status === 'firing' && a.in_maintenance ? h('div', { title: 'Held: the device is in maintenance' }, badge('maintenance')) : null,
+          a.status === 'firing' && a.grouped_under ? h('div', { title: 'Part of a site outage: notified with the site, not on its own' }, badge('grouped')) : null,
           a.status === 'firing' && a.escalation_level ? h('div', { title: 'Escalated ' + ago(a.escalated_at) + ': nobody acknowledged it' }, badge('escalated')) : null),
         h('td', {}, badge(a.severity)), h('td', {}, a.rule_name),
         h('td', {}, a.summary, a.count > 1 ? h('span', { class: 'muted' }, ` (×${a.count})`) : null,

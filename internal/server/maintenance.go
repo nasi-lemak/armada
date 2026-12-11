@@ -424,28 +424,38 @@ func (s *Server) pruneMaintenance(ctx context.Context, now time.Time) error {
 // ---- acknowledgement ----
 
 // loadAlertForAck loads the alert in the path and checks the caller may
-// acknowledge it: operator on its device, or fleet operator for alerts
+// acknowledge it: support or above on its device, or fleet-wide for alerts
 // about a rollout.
 func (s *Server) loadAlertForAck(w http.ResponseWriter, r *http.Request) (*api.Alert, bool) {
-	ctx := r.Context()
-	a, err := s.store.GetAlert(ctx, r.PathValue("id"))
+	a, code, msg := s.alertForAck(r.Context(), r.PathValue("id"))
+	if code != 0 {
+		if code == http.StatusInternalServerError {
+			s.internalError(w, errors.New(msg))
+		} else {
+			writeError(w, code, msg)
+		}
+		return nil, false
+	}
+	return a, true
+}
+
+// alertForAck loads an alert and checks the caller may acknowledge it. On
+// refusal it returns the HTTP status and reason.
+func (s *Server) alertForAck(ctx context.Context, id string) (*api.Alert, int, string) {
+	a, err := s.store.GetAlert(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "alert not found")
-		return nil, false
+		return nil, http.StatusNotFound, "alert not found"
 	} else if err != nil {
-		s.internalError(w, err)
-		return nil, false
+		return nil, http.StatusInternalServerError, err.Error()
 	}
 	p := principalFrom(ctx)
 	if len(s.visibleAlerts(ctx, p, []*api.Alert{a})) == 0 {
-		writeError(w, http.StatusNotFound, "alert not found")
-		return nil, false
+		return nil, http.StatusNotFound, "alert not found"
 	}
 	var d *api.Device
 	if a.DeviceID != "" && a.DeploymentID == "" {
 		if d, err = s.store.GetDevice(ctx, a.DeviceID); err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.internalError(w, err)
-			return nil, false
+			return nil, http.StatusInternalServerError, err.Error()
 		}
 	}
 	role := p.fleetRole()
@@ -453,14 +463,12 @@ func (s *Server) loadAlertForAck(w http.ResponseWriter, r *http.Request) (*api.A
 		role = p.roleFor(d)
 	}
 	if api.RoleRank(role) < api.RoleRank(api.RoleSupport) {
-		writeError(w, http.StatusForbidden, "acknowledging this alert needs the support role or above")
-		return nil, false
+		return nil, http.StatusForbidden, "acknowledging this alert needs the support role or above"
 	}
 	if a.Status != api.AlertFiring {
-		writeError(w, http.StatusConflict, "this alert is no longer firing")
-		return nil, false
+		return nil, http.StatusConflict, "this alert is no longer firing"
 	}
-	return a, true
+	return a, 0, ""
 }
 
 func (s *Server) handleAckAlert(w http.ResponseWriter, r *http.Request) {
@@ -477,18 +485,26 @@ func (s *Server) handleAckAlert(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	now := s.now()
-	a.AckedBy, a.AckedAt, a.AckNote = principalFrom(r.Context()).name, &now, req.Note
-	if err := s.store.PutAlert(r.Context(), a); err != nil {
+	if err := s.ackAlert(r.Context(), a, req.Note); err != nil {
 		s.internalError(w, err)
 		return
 	}
-	msg := "acknowledged: " + a.RuleName + " — " + a.Summary
-	if req.Note != "" {
-		msg += " (" + req.Note + ")"
-	}
-	s.logEvent(r.Context(), "alert.acknowledged", a.DeviceID, a.DeploymentID, msg)
 	writeJSON(w, http.StatusOK, a)
+}
+
+// ackAlert records who acknowledged a firing alert, and logs it.
+func (s *Server) ackAlert(ctx context.Context, a *api.Alert, note string) error {
+	now := s.now()
+	a.AckedBy, a.AckedAt, a.AckNote = principalFrom(ctx).name, &now, note
+	if err := s.store.PutAlert(ctx, a); err != nil {
+		return err
+	}
+	msg := "acknowledged: " + a.RuleName + " — " + a.Summary
+	if note != "" {
+		msg += " (" + note + ")"
+	}
+	s.logEvent(ctx, "alert.acknowledged", a.DeviceID, a.DeploymentID, msg)
+	return nil
 }
 
 func (s *Server) handleUnackAlert(w http.ResponseWriter, r *http.Request) {
