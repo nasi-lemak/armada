@@ -16,6 +16,7 @@
   --bad-text: #b91c1c;
   /* Primary buttons: white text needs a dark enough fill. */
   --accent-fill: #2563eb;
+  --bad-fill: #dc2626;
   --idle: #98a2b3;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06);
   --radius: 10px;
@@ -38,6 +39,7 @@
     --warn-text: #f59e0b;
     --bad-text: #f87171;
     --accent-fill: #2563eb;
+    --bad-fill: #b91c1c;
     --idle: #6b7280;
     --shadow: none;
     color-scheme: dark;
@@ -277,7 +279,7 @@ body[data-fleet-role="support"] .fleet-only.need-operator { display: none !impor
   position: fixed; bottom: 20px; right: 20px; max-width: 420px; z-index: 20;
   background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 8px; font-weight: 500;
 }
-.toast.bad { background: var(--bad); color: #fff; }
+.toast.bad { background: var(--bad-fill); color: #fff; }
 
 /* ---- spacing utilities ---- */
 .mt { margin-top: 16px; }

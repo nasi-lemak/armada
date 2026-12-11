@@ -118,7 +118,7 @@ async function visit(page, who, hash, expectHeading) {
   const browser = await chromium.launch();
   const watch = (page, who) => {
     page.on('pageerror', e => fail(`${who}: page error: ${e.message}`));
-    page.on('console', m => { if (m.type() === 'error' && !/status of 40[134]/.test(m.text())) fail(`${who}: console error: ${m.text()}`); });
+    page.on('console', m => { if (m.type() === 'error' && !/status of 40[1349]/.test(m.text())) fail(`${who}: console error: ${m.text()}`); });
   };
 
   // Admin, signed in with the admin token.
@@ -219,6 +219,10 @@ async function visit(page, who, hash, expectHeading) {
     if (hash === '#/monitoring') {
       const text = await admin.textContent('#view');
       if (!text.includes('Smoke maintenance')) fail('monitoring page does not list the maintenance');
+      // A forecast rule asks how far ahead to look, and which kinds.
+      await admin.selectOption('select[aria-label="Condition"]', 'forecast');
+      if (!await admin.isVisible('input[aria-label="Days ahead"]') || !await admin.isVisible('input[aria-label="Check kinds"]')) fail('forecast rule lacks its fields');
+      await admin.selectOption('select[aria-label="Condition"]', 'health');
       admin.once('dialog', d => d.accept('looking into it'));
       await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
       await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(e => fail('acknowledgement not shown' + why(e)));
@@ -573,6 +577,27 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForSelector('#view h1:has-text("acme")', { timeout: 5000 }).catch(e => fail('overview did not switch to acme' + why(e)));
   if (!admin.url().includes('customer=acme')) fail('picker choice is not in the address');
   await admin.waitForSelector('.insight[data-insight="connectivity"]', { timeout: 5000 }).catch(e => fail('needs-attention section missing' + why(e)));
+  await admin.waitForSelector('.insight[data-insight="forecasts"]:has-text("Nothing heading for a limit")', { timeout: 5000 })
+    .catch(e => fail('forecasts card missing' + why(e)));
+  // Forecasts need days of history, so this response is stubbed; the card
+  // is rendered (and checked for accessibility) from it.
+  await admin.route('**/api/v1/forecasts', r => r.fulfill({ json: { checked_at: new Date().toISOString(), forecasts: [
+    { device_id: ids.globex, device_name: 'acme-nvr', check: 'disk-space /var', kind: 'disk_space', unit: '%', what: 'disk full', current: 88.5,
+      limit: 100, rate_per_day: 2.1, days: 5.4, at: new Date(Date.now() + 5.4 * 864e5).toISOString(), basis_days: 13.8, severity: 'critical', summary: '' },
+    { device_id: ids.globex, device_name: 'acme-nvr', check: 'storage /dev/nvme0n1', kind: 'storage', unit: '% life used', what: 'storage worn out',
+      current: 91, limit: 100, rate_per_day: 0.06, days: 150, at: new Date(Date.now() + 150 * 864e5).toISOString(), basis_days: 88, severity: 'warning', summary: '' }] } }));
+  await admin.reload();
+  await admin.waitForSelector('.insight[data-insight="forecasts"]:has-text("disk full in 5 days"):has-text("2 forecasts")', { timeout: 5000 })
+    .catch(e => fail('forecast not shown' + why(e)));
+  const fcText = await admin.textContent('.insight[data-insight="forecasts"]');
+  // Each line names its device (the second line too).
+  if ((await admin.locator('.insight[data-insight="forecasts"] li a:has-text("acme-nvr")').count()) !== 2) fail('a forecast line lacks its device');
+  for (const want of ['88.5% now, rising 2.1% a day', 'based on 14 days', 'storage worn out in 150 days']) {
+    if (!fcText.includes(want)) fail(`forecast card lacks "${want}": ${fcText.slice(0, 300)}`);
+  }
+  for (const p of await a11y.check(admin, 'admin overview with forecasts')) fail('accessibility: ' + p);
+  if (process.env.ARMADA_SHOTS) await admin.locator('.insight[data-insight="forecasts"]').screenshot({ path: process.env.ARMADA_SHOTS + '/forecasts.png' });
+  await admin.unroute('**/api/v1/forecasts');
   // A newer myapp: acme's devices are behind, and one click rolls it out to them.
   const form = new FormData();
   form.append('package', 'myapp');
@@ -674,6 +699,29 @@ async function visit(page, who, hash, expectHeading) {
   const relText = await admin.textContent('#view');
   if (!relText.includes('manifest signed by server') || !relText.includes('security version 1')) fail('releases list does not show the signed manifest');
   if (!relText.includes(root.key.id) && !relText.includes(st.server_key_id)) fail('release keys table missing');
+
+  // Site caches: the admin registers a device as its site's cache from the
+  // releases page, sees it listed, and removes it. (A cache can't be told to
+  // serve another customer's devices: that is refused, with a message.)
+  const cacheCard = '#view [data-section="caches"]';
+  await admin.click(cacheCard + ' button:has-text("Add site cache…")').catch(e => fail('no "Add site cache" button' + why(e)));
+  await admin.fill(cacheCard + ' input[aria-label="Cache name"]', 'Globex HQ');
+  await admin.fill(cacheCard + ' input[aria-label="Device ID of the cache"]', ids.globex);
+  await admin.fill(cacheCard + ' input[aria-label="Cache URL"]', 'http://10.9.0.2:8089');
+  await admin.fill(cacheCard + ' input[aria-label="Devices it serves (labels)"]', 'customer=nobody-else');
+  await admin.click(cacheCard + ' button:has-text("Add site cache")[type="submit"]');
+  await admin.waitForSelector('#toast:has-text("can only serve that customer")', { timeout: 5000 }).catch(e => fail('cross-customer cache not refused' + why(e)));
+  for (const p of await a11y.check(admin, 'admin site cache refused')) fail('accessibility: ' + p);
+  await admin.fill(cacheCard + ' input[aria-label="Devices it serves (labels)"]', 'site=hq');
+  await admin.click(cacheCard + ' button:has-text("Add site cache")[type="submit"]');
+  await admin.waitForSelector(cacheCard + ' td:has-text("Globex HQ")', { timeout: 5000 }).catch(e => fail('site cache not listed after adding' + why(e)));
+  const cacheText = await admin.textContent(cacheCard);
+  for (const want of ['http://10.9.0.2:8089', 'site=hq', 'No report yet']) {
+    if (!cacheText.includes(want)) fail(`site cache row lacks "${want}": ${cacheText.slice(0, 400)}`);
+  }
+  for (const p of await a11y.check(admin, 'admin site caches')) fail('accessibility: ' + p);
+  await admin.click(cacheCard + ' button:has-text("Remove")');
+  await admin.waitForSelector(cacheCard + ' p:has-text("No site caches.")', { timeout: 5000 }).catch(e => fail('site cache not removed' + why(e)));
 
   // Device identity: the kiosk's key checks in from other hardware; the
   // device page warns, and the admin clears it (with a new key).

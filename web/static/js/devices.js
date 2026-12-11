@@ -492,6 +492,19 @@ async function viewDevice(root, id) {
   const actionLog = h('div', { class: 'card flush' });
   const timeline = timelineCard(id);
   const healthCard = h('div', { class: 'card flush' });
+  // Forecasts: what this device is heading for at the current rate.
+  const forecastCard = h('section', { class: 'card hidden', 'aria-label': 'Predicted to fail', 'data-section': 'device-forecasts' });
+  let forecastsAt = 0;
+  async function refreshForecasts() {
+    if (Date.now() - forecastsAt < 60_000) return;
+    forecastsAt = Date.now();
+    const fc = await api('GET', `/api/v1/devices/${id}/forecasts`).catch(() => null);
+    const fs = fc ? fc.forecasts : [];
+    forecastCard.classList.toggle('hidden', fs.length === 0);
+    replace(forecastCard, h('h2', {}, 'Predicted to fail'),
+      h('p', { class: 'muted' }, 'At the rate these have risen recently. Short spikes are ignored; a cleanup or restart starts the count again.'),
+      h('ul', { class: 'mini-list' }, fs.map(f => forecastItem(f, true))));
+  }
   const periphCard = h('div', { class: 'card flush hidden' });
   const logs = logsCard(id, () => dev);
   const configCard = h('div', { class: 'card flush hidden fleet-only' });
@@ -521,7 +534,7 @@ async function viewDevice(root, id) {
     h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
   append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
-      h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, vulns.el, logs.el, updates, actionLog),
+      h('div', { class: 'stack' }, info, healthCard, forecastCard, periphCard, configCard, certCard, vulns.el, logs.el, updates, actionLog),
       h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, snapshots.el, timeline.el)),
     hist.el);
   let dev;
@@ -913,6 +926,7 @@ async function viewDevice(root, id) {
     await tunnels.refresh(dev);
     await vulns.refresh(dev);
     await snapshots.refresh(dev);
+    await refreshForecasts();
     shotBtn.classList.toggle('hidden', !(me.features && me.features.screenshots) || (dev.info.os || '').toLowerCase() === 'android');
   }
   // A screenshot: fetched with the token (an <img> can't send it), shown as a data: URL.

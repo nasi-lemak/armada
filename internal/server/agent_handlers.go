@@ -152,7 +152,13 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		s.internalError(w, err)
 		return
 	}
+	if update != nil {
+		update.Caches = s.cachesFor(ctx, dev)
+	}
 	resp.Update = update
+	if req.Cache != nil {
+		s.recordCacheReport(ctx, dev, req.Cache, now)
+	}
 
 	actions, err := s.store.ClaimActions(ctx, dev.ID, now, store.ActionDelivery{Acks: slices.Contains(req.Capabilities, api.CapActionAck), Lease: s.cfg.ActionLease})
 	if err != nil {
@@ -188,6 +194,12 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		if resp.PeripheralUpdates, err = s.handlePeripherals(ctx, dev, req.Peripherals); err != nil {
 			s.internalError(w, err)
 			return
+		}
+		if len(resp.PeripheralUpdates) > 0 {
+			caches := s.cachesFor(ctx, dev) // the gateway downloads the firmware
+			for i := range resp.PeripheralUpdates {
+				resp.PeripheralUpdates[i].Caches = caches
+			}
 		}
 	}
 	if req.Config != nil {

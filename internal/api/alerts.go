@@ -89,6 +89,11 @@ const (
 	// ConditionDeviceIdentity: a device's identity is in question (two
 	// copies of it check in, or it reports different hardware).
 	ConditionDeviceIdentity = "device_identity"
+	// ConditionForecast: at the current rate, a device's disk fills, its
+	// memory runs out, its storage wears out or it gets too hot within
+	// WithinDays (default 7). CheckKinds limits it to some of disk_space,
+	// memory, storage and temperature.
+	ConditionForecast = "forecast"
 )
 
 // AlertRule decides when to notify whom.
@@ -96,7 +101,7 @@ type AlertRule struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
-	// Condition is device_offline | health | cert_expiry | flaky_connectivity |
+	// Condition is device_offline | health | cert_expiry | forecast | flaky_connectivity |
 	// site_outage | update_failed | deployment_paused | server_cert_expiry.
 	Condition string `json:"condition"`
 	// Selector limits the rule to some devices (ignored for deployment_paused).
@@ -110,6 +115,8 @@ type AlertRule struct {
 	MinSeverity string `json:"min_severity,omitempty"`
 	// ExpiryDays is how early a cert_expiry rule fires (default 30).
 	ExpiryDays int `json:"expiry_days,omitempty"`
+	// WithinDays is how far ahead a forecast rule looks (default 7).
+	WithinDays int `json:"within_days,omitempty"`
 	// CheckKinds limits a health rule to some kinds of check, e.g. ["storage", "power"].
 	CheckKinds []string `json:"check_kinds,omitempty"`
 	// Disconnections and WindowHours tune flaky_connectivity (default 5 in 24).

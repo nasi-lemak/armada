@@ -31,12 +31,20 @@ func setupWith(t *testing.T, mod func(*Config)) (*Server, *httptest.Server) {
 	// Registered before TempDir, so it runs after TempDir's removal: if
 	// that failed because something wrote into the data directory after
 	// the server closed, say what was left.
+	// Each file's modification time is given relative to the server's
+	// close: written after it means something outlived the server; before
+	// it, that the removal itself failed.
 	var dataDir string
+	var closedAt time.Time
 	t.Cleanup(func() {
 		if entries, err := os.ReadDir(dataDir); err == nil {
 			var left []string
 			for _, e := range entries {
-				left = append(left, e.Name())
+				desc := e.Name()
+				if info, err := e.Info(); err == nil {
+					desc += fmt.Sprintf(" (modified %+v from close)", info.ModTime().Sub(closedAt).Round(time.Millisecond))
+				}
+				left = append(left, desc)
 			}
 			t.Logf("data directory not removed; it holds %v", left)
 		}
@@ -53,7 +61,7 @@ func setupWith(t *testing.T, mod func(*Config)) (*Server, *httptest.Server) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(func() { ts.Close(); s.Close() })
+	t.Cleanup(func() { ts.Close(); s.Close(); closedAt = time.Now() })
 	return s, ts
 }
 

@@ -298,6 +298,8 @@ type Server struct {
 	// httptest servers on 127.0.0.1.
 	allowPrivateClientTargets bool
 	push                      *pushHub
+	caches                    cacheSet // site artifact caches
+	forecasts                 forecastCache
 	tunnels                   *tunnelHub
 	vulns                     vulnState
 	chunks                    chunkIndexes
@@ -580,6 +582,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agent/updates", s.deviceAuth(s.handleUpdateReport))
 	mux.Handle("POST /api/v1/agent/actions/ack", s.deviceAuth(s.handleActionAck))
 	mux.Handle("GET /api/v1/agent/releases/{id}/artifact", s.deviceAuth(s.handleAgentArtifact))
+	mux.Handle("GET /api/v1/agent/cache/artifacts/{sha256}", s.deviceAuth(s.handleCacheArtifact))
 	mux.Handle("POST /api/v1/agent/actions/{id}/result", s.deviceAuth(s.handleActionResult))
 	mux.Handle("GET /api/v1/agent/wait", s.deviceAuth(s.handleAgentWait))
 	mux.Handle("GET /api/v1/agent/whoami", s.deviceAuth(func(w http.ResponseWriter, r *http.Request, dev *api.Device) {
@@ -658,6 +661,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/devices", s.handleListDevices)
 	viewer(scopedOK, "GET /api/v1/devices/{id}", s.handleGetDevice)
 	viewer(scopedOK, "GET /api/v1/devices/{id}/history", s.handleDeviceHistory)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/forecasts", s.handleDeviceForecasts)
 	viewer(scopedOK, "GET /api/v1/devices/{id}/actions", s.handleListActions)
 	operator(scopedOK, "GET /api/v1/actions/{id}/attachment", s.handleGetAttachment)
 	operator(scopedOK, "PATCH /api/v1/devices/{id}", s.handlePatchDevice)
@@ -719,6 +723,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/labels", s.handleLabels)
 	viewer(scopedOK, "GET /api/v1/groupings", s.handleGroupings)
 	viewer(scopedOK, "GET /api/v1/insights", s.handleInsights)
+	viewer(scopedOK, "GET /api/v1/forecasts", s.handleForecasts)
 	viewer(scopedOK, "GET /api/v1/attention", s.handleAttention)
 	viewer(scopedOK, "GET /api/v1/devices/{id}/outages", s.handleDeviceOutages)
 	viewer(scopedOK, "GET /api/v1/openapi.json", s.handleOpenAPI)
@@ -778,6 +783,9 @@ func (s *Server) Handler() http.Handler {
 	viewer(fleetOnly, "GET /api/v1/releases", s.handleListReleases)
 	viewer(fleetOnly, "GET /api/v1/releases/{id}", s.handleGetRelease)
 	operator(fleetOnly, "GET /api/v1/releases/{id}/artifact", s.handleAdminArtifact)
+	viewer(fleetOnly, "GET /api/v1/artifact-caches", s.handleListCaches)
+	admin("POST /api/v1/artifact-caches", s.handleAddCache)
+	admin("DELETE /api/v1/artifact-caches/{id}", s.handleDeleteCache)
 	operator(fleetOnly, "POST /api/v1/releases", s.handleUploadRelease)
 	operator(fleetOnly, "DELETE /api/v1/releases/{id}", s.handleDeleteRelease)
 	viewer(fleetOnly, "GET /api/v1/deployments", s.handleListDeployments)

@@ -13,6 +13,8 @@ were considered and rejected. Status of individual improvements is tracked in
 | Desktop/embedded agent (`armada-agent`) | `cmd/armada-agent`, `internal/agent` | Linux (amd64/arm64/armv7/386), macOS, Windows, FreeBSD | Heartbeats, long-poll push, package updates through operator-defined install/health/rollback hooks, self-update, health checks, config profiles, certificates, logs, screenshots, BLE peripherals (Linux/BlueZ). |
 | Android agent | `android/agent`, `android/client` | Android 10+ as Device Owner | Silent app updates, lock-task policy, OS update policy, key attestation enrollment, hardware-bound licensing. |
 | CLI (`armadactl`) | `cmd/armadactl` | Operator workstation / CI | Thin client over the REST API. |
+| Trends | `internal/trend`, `internal/server/forecasts.go` | Server | Forecasts from the history's hourly summaries (predictive maintenance); see [health.md](health.md#trends). |
+| Site caches | `internal/agent/sitecache.go`, `internal/server/caches.go` | An agent at a site | Keeps release files for nearby devices; see [artifact-caches.md](artifact-caches.md). |
 | Sites | `internal/server/sites.go` | Customer premises | A full server reporting a summary to a central one (federation, not replication). |
 | Activity log checkpoints | `internal/eventchain` | Server (signs, stores, exports), `armadactl audit` (checks away from the server) | The event hash, signed checkpoints and the verifier both sides share. See [security.md](security.md#checkpoints). |
 | Release trust | `internal/trust` | Offline machine (keys), server (documents), agent (`trust.json`) | Root, delegations and release manifests; the server stores and serves them, the agent verifies before installing. See [security.md](security.md#release-trust). |
@@ -24,6 +26,8 @@ device ──heartbeat (POST /api/v1/agent/heartbeat, device key)──▶ serve
        ◀── update offer / queued actions / config ───────────────┘
 device ──long-poll (GET /api/v1/agent/push)──▶ push hub (in memory) — wakes the device early
 device ──download (GET /api/v1/agent/artifacts/{id}, range + delta)──▶ artifact files
+device ──GET /v1/artifacts/{sha256} (no credentials)──▶ site cache agent ──GET /api/v1/agent/cache/artifacts/{sha256}──▶ server
+       (optional, per site; the device checks the file and falls back to the server)
 operator ──dashboard / armadactl (session or token)──▶ role + scope check ──▶ handlers
 engine tick (every -engine-interval) ──▶ scheduled starts, stale updates, rollout evaluation,
                                         alerts, retention, backups

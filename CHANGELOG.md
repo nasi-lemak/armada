@@ -45,6 +45,15 @@ verified and how.
   sign-on).
 
 ### Operations
+- Predicted failures: forecasts of disks filling, memory running out, storage wearing out and
+  temperatures rising, from the health history (robust trend fits that ignore spikes and restart
+  after a cleanup). On the overview and device page, in What needs attention, as a `forecast` alert
+  condition and in `armadactl forecasts`.
+- Site caches: an agent with `artifact_cache` keeps release files for the devices at its site, so
+  each file crosses the site's link once. Devices check each file against the release and fall back
+  to the server; they send the cache no credentials, and the cache only gets files offered to
+  devices it serves (`armadactl caches`, a Site caches card on the Releases page).
+- Error messages in the dashboard (red toasts) are readable in dark mode (contrast was 2.8:1).
 - Device snapshots and restore: replacing a device saves a snapshot of the old one (exact package
   versions, managed certificates' names, location, configuration and OS packages). A restore
   brings the replacement to the same versions through a one-device deployment, renews the

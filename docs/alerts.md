@@ -12,6 +12,7 @@ page or with the CLI.
 | `site_outage` | at least N devices (default 3) **and** P% (default 50) of the devices sharing a label value (`group_by`, default `site`) have been offline for M minutes (default 5). One alert per site: usually its internet, power or proxy is down. | enough of them are back |
 | `update_failed` | an update fails or rolls back. All failures in one rollout fold into one alert. | after an hour |
 | `deployment_paused` | a rollout auto-paused (or was paused) | it is resumed or aborted |
+| `forecast` | at the current rate, a device's [disk fills, memory runs out, storage wears out or a sensor reaches 90 °C](health.md#trends) within `within_days` (default 7). `check_kinds` limits it to some of `disk_space`, `memory`, `storage`, `temperature`. Critical when it is close (disk and heat 7 days, memory 3, wear 30). | the trend stops (space freed, a program restarted) or the date moves out of the window |
 | `cert_expiry` | a managed certificate on a device is within N days of expiring (default 30; critical within 7) | it's renewed |
 | `server_cert_expiry` | the server's own TLS certificate is within N days of expiring (default 21; critical within 7), or devices may not trust it | it's renewed |
 | `device_identity` | a device's identity is [in question](security.md#copied-keys): two machines seem to use its key, or it reports different hardware. Not held by maintenance. Not for client rules. | an admin clears it |
@@ -192,8 +193,8 @@ client's.
   (narrowed further by its own labels), however it was written.
 - **A client's alerts only go to that client's channels**, and vendor alerts only to vendor channels.
   No notification about one customer's devices can reach another customer.
-- Client rules can watch `device_offline`, `health`, `cert_expiry`, `flaky_connectivity` and
-  `site_outage` on their own devices. `update_failed` and `deployment_paused` summarise rollouts
+- Client rules can watch `device_offline`, `health`, `cert_expiry`, `flaky_connectivity`,
+  `site_outage` and `forecast` on their own devices. `update_failed` and `deployment_paused` summarise rollouts
   across customers, and `server_cert_expiry` is about the vendor's server, so those stay
   vendor-only.
 - Everyone with access to a client sees its rules and channels. Its operators can change them, and

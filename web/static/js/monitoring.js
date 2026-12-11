@@ -69,12 +69,14 @@ async function viewMonitoring(root) {
   const rName = h('input', { required: true, placeholder: 'Storage failing', 'aria-label': 'Rule name' });
   const rCond = h('select', { 'aria-label': 'Condition' }, [['health', 'Health check failing'], ['device_offline', 'Device offline'], ['cert_expiry', 'Certificate expiring'],
     ['flaky_connectivity', 'Device keeps losing its connection'], ['site_outage', 'Many devices at a site offline at once'],
+    ['forecast', 'Predicted to fail soon (disk, memory, storage wear, heat)'],
     ...(isAdmin ? [['update_failed', 'Update failed'], ['deployment_paused', 'Rollout paused'], ['server_cert_expiry', "Server's own certificate expiring"], ['site_silent', 'A site server stopped reporting'],
       ['config', 'Configuration failed or changed on the device'], ['device_identity', 'Two devices share one identity (copied key)']] : [])].map(([v, l]) => h('option', { value: v }, l)));
   const rSev = h('select', { 'aria-label': 'Minimum severity' }, ['critical', 'warning'].map(v => h('option', { value: v }, v)));
   const rKinds = h('input', { placeholder: 'any, or storage power temperature', 'aria-label': 'Check kinds' });
   const rOffline = h('input', { type: 'number', min: '1', value: '10', 'aria-label': 'Offline minutes' });
   const rForMin = h('input', { type: 'number', min: '1', max: '10080', value: '10', 'aria-label': 'Lasting at least minutes' });
+  const rWithin = h('input', { type: 'number', min: '1', max: '365', value: '7', 'aria-label': 'Days ahead' });
   const rExpiry = h('input', { type: 'number', min: '1', max: '365', value: '30', 'aria-label': 'Days before expiry' });
   const rDrops = h('input', { type: 'number', min: '1', value: '5', 'aria-label': 'Disconnections' });
   const rWindow = h('input', { type: 'number', min: '1', max: '720', value: '24', 'aria-label': 'Within hours' });
@@ -94,7 +96,9 @@ async function viewMonitoring(root) {
   }));
   const syncCond = () => {
     rSev.closest('label').classList.toggle('hidden', rCond.value !== 'health');
-    rKinds.closest('label').classList.toggle('hidden', rCond.value !== 'health');
+    rKinds.closest('label').classList.toggle('hidden', rCond.value !== 'health' && rCond.value !== 'forecast');
+    rKinds.placeholder = rCond.value === 'forecast' ? 'any, or disk_space memory storage temperature' : 'any, or storage power temperature';
+    rWithin.closest('label').classList.toggle('hidden', rCond.value !== 'forecast');
     rOffline.closest('label').classList.toggle('hidden', !['device_offline', 'site_outage', 'site_silent'].includes(rCond.value));
     if (rCond.value === 'site_silent' && rOffline.value === '10') rOffline.value = '30';
     if (rCond.value === 'site_outage' && rOffline.value === '10') rOffline.value = '5';
@@ -261,6 +265,7 @@ async function viewMonitoring(root) {
         min_severity: rSev.value, check_kinds: rKinds.value.split(/[\s,]+/).filter(Boolean), offline_minutes: parseInt(rOffline.value || '10', 10),
         for_minutes: rCond.value === 'config' ? parseInt(rForMin.value || '10', 10) : 0,
         expiry_days: ['cert_expiry', 'server_cert_expiry'].includes(rCond.value) ? parseInt(rExpiry.value || '30', 10) : 0,
+        within_days: rCond.value === 'forecast' ? parseInt(rWithin.value || '7', 10) : 0,
         disconnections: parseInt(rDrops.value || '5', 10), window_hours: parseInt(rWindow.value || '24', 10),
         group_by: rCond.value === 'site_outage' ? rGroup.value.trim() : '', min_devices: parseInt(rMinDev.value || '3', 10), min_percent: parseInt(rMinPct.value || '50', 10),
         repeat_minutes: parseInt(rRepeat.value || '0', 10), notify_resolved: rResolved.checked, client_scope: clientScope,
@@ -276,6 +281,7 @@ async function viewMonitoring(root) {
       h('label', { class: 'hidden', title: 'Devices with the same value of this label count as one site, e.g. site, project or customer' }, 'Group by label', rGroup),
       h('label', { class: 'hidden' }, 'At least (devices)', rMinDev), h('label', { class: 'hidden' }, 'And at least (%)', rMinPct),
       h('label', { class: 'hidden' }, 'Days before expiry (critical within 7)', rExpiry),
+      h('label', { class: 'hidden' }, 'Within days (at the current rate)', rWithin),
       h('label', {}, 'Devices (labels)', rLabels), h('label', {}, 'Repeat every (minutes, 0 = never)', rRepeat),
       h('label', { class: 'wide' }, 'Runbook link (what to do)', rRunbook)),
     h('label', { class: 'check' }, rResolved, 'Also notify when it resolves'),
@@ -441,7 +447,7 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
       'No self-healing rules yet.'));
     const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring",
-      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent', device_identity: 'identity in question' };
+      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent', device_identity: 'identity in question', forecast: 'predicted to fail' };
     const forCell = sc => scopeText(sc) ? labelChips(sc.labels) : h('span', { class: 'muted' }, 'vendor-wide');
     replace(rulesBox, table(['Rule', 'For', 'When', 'Devices', 'Notify', ''],
       rules.map(r => h('tr', {},
@@ -451,6 +457,7 @@ async function viewMonitoring(root) {
           r.condition === 'health' ? h('div', { class: 'muted' }, `${r.min_severity || 'critical'}+${(r.check_kinds || []).length ? ' · ' + r.check_kinds.join(', ') : ''}`) : null,
           r.condition === 'device_offline' ? h('div', { class: 'muted' }, `${r.offline_minutes || 10} min`) : null,
           r.condition === 'cert_expiry' ? h('div', { class: 'muted' }, `${r.expiry_days || 30} days before`) : null,
+          r.condition === 'forecast' ? h('div', { class: 'muted' }, `within ${r.within_days || 7} days${(r.check_kinds || []).length ? ' · ' + r.check_kinds.join(', ') : ''}`) : null,
           r.condition === 'site_silent' ? h('div', { class: 'muted' }, `silent ${r.offline_minutes || 30} min`) : null,
           r.condition === 'flaky_connectivity' ? h('div', { class: 'muted' }, `${r.disconnections || 5}+ drops in ${r.window_hours || 24} h`) : null,
           r.condition === 'site_outage' ? h('div', { class: 'muted' }, `${r.min_devices || 3}+ devices and ${r.min_percent || 50}%+ per ${r.group_by || 'site'}, offline ${r.offline_minutes || 5} min`) : null,

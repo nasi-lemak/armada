@@ -47,6 +47,7 @@
 | `software_inventory` | `true` | Report the OS packages installed (dpkg, apk or rpm) for [vulnerability matching](vulnerabilities.md). The list is sent only when it changes. |
 | `disable_push` | `false` | Turn off the long-poll connection; actions then wait for the next heartbeat |
 | `disable_delta` | `false` | Always download updates in full instead of reusing chunks of the installed version |
+| `artifact_cache` | none | Run a [site cache](artifact-caches.md) for the devices near this one: `listen`, optional `dir`, `max_size_mb`, `tls_cert`, `tls_key` |
 | `managed_config` | none | Directories configuration profiles may write files into, by name, each with an optional `reload_command` |
 | `managed_certs` | none | Certificates the server may renew by CSR, by name: files, owner, `reload_command`, `verify_address` (see [Certificates on devices](certificates.md)) |
 | `allow_remote_settings` | `true` | Whether `agent` profiles may override `maintenance_window` and `auto_update` |

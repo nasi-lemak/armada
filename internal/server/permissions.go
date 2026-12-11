@@ -28,11 +28,13 @@ var routePermissions = map[string]string{
 	"POST /api/v1/devices/{id}/tunnels": api.PermTunnels,
 	"GET /api/v1/tunnels/{id}/connect":  api.PermTunnels,
 
-	"GET /api/v1/releases/{id}/artifact": api.PermReleases,
-	"POST /api/v1/releases":              api.PermReleases,
-	"PUT /api/v1/trust/root":             api.PermReleases,
-	"PUT /api/v1/trust/delegations":      api.PermReleases,
-	"DELETE /api/v1/releases/{id}":       api.PermReleases,
+	"GET /api/v1/releases/{id}/artifact":  api.PermReleases,
+	"POST /api/v1/releases":               api.PermReleases,
+	"PUT /api/v1/trust/root":              api.PermReleases,
+	"PUT /api/v1/trust/delegations":       api.PermReleases,
+	"DELETE /api/v1/releases/{id}":        api.PermReleases,
+	"POST /api/v1/artifact-caches":        api.PermReleases,
+	"DELETE /api/v1/artifact-caches/{id}": api.PermReleases,
 
 	"POST /api/v1/deployments":         api.PermDeploy,
 	"POST /api/v1/deployments/preview": api.PermDeploy,

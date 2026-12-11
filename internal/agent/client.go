@@ -38,6 +38,9 @@ type client struct {
 	key      func() string
 	api      *http.Client
 	download *http.Client
+	// cache fetches from site caches: no redirects, and an answer within
+	// 30 seconds (a cache still fetching a file says so at once).
+	cache *http.Client
 	// tls is the TLS setup the transport started from, kept apart from it:
 	// the transport changes its own copy on first use (HTTP/2 setup), so
 	// reading that one from another goroutine races.
@@ -69,12 +72,15 @@ func newClient(cfg *Config, key func() string) (*client, error) {
 		tlsConf.RootCAs = pool
 		tr.TLSClientConfig = tlsConf.Clone()
 	}
+	cacheTr := tr.Clone()
+	cacheTr.ResponseHeaderTimeout = 30 * time.Second
 	return &client{
 		base:     cfg.ServerURL,
 		tls:      tlsConf,
 		key:      key,
 		api:      &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)},
 		download: &http.Client{Transport: tr, CheckRedirect: redirectPolicy(false)}, // bounded by context instead
+		cache:    &http.Client{Transport: cacheTr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }
 
@@ -240,6 +246,12 @@ func (c *client) downloadTo(ctx context.Context, path, dst string, size int64) e
 		return err
 	}
 	defer resp.Body.Close()
+	return saveBody(resp, dst, have, size)
+}
+
+// saveBody writes a download's response to dst: appended to the have bytes
+// already there for a 206, from the start for a 200.
+func saveBody(resp *http.Response, dst string, have, size int64) error {
 	flags := os.O_WRONLY | os.O_CREATE
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
@@ -262,7 +274,7 @@ func (c *client) downloadTo(ctx context.Context, path, dst string, size int64) e
 	}
 	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
 	if err == nil && n > limit {
-		err = fmt.Errorf("the server sent more than the %d bytes expected", limit)
+		err = fmt.Errorf("sent more than the %d bytes expected", limit)
 		f.Truncate(have + limit)
 	}
 	if err != nil {

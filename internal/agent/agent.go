@@ -37,13 +37,15 @@ type Agent struct {
 	backlog *backlog    // readings taken while cut off, uploaded when back
 	// software tracks the OS package inventory (nil when turned off).
 	software *softwareTracker
-	cfg      *Config
-	log      *slog.Logger
-	state    *stateFile
-	trust    *trustFile // release trust (trust.json)
-	actions  *actionJournal
-	client   *client
-	windows  []Window
+	// cache is the site cache this agent runs (nil if none).
+	cache   *siteCache
+	cfg     *Config
+	log     *slog.Logger
+	state   *stateFile
+	trust   *trustFile // release trust (trust.json)
+	actions *actionJournal
+	client  *client
+	windows []Window
 
 	// ExePath is the agent binary replaced by self-updates (default: os.Executable).
 	ExePath string
@@ -115,6 +117,9 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.ArtifactCache != nil {
+		a.cache = newSiteCache(*cfg.ArtifactCache, cfg.StateDir, a.client, log)
+	}
 	if exe, err := os.Executable(); err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
@@ -138,6 +143,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	// update, so a root offered by the server is pinned as early as possible.
 	if err := a.refreshTrust(ctx); err != nil {
 		a.log.Warn("release trust not refreshed", "err", err)
+	}
+	if a.cache != nil {
+		a.cache.start(ctx, &a.wg)
 	}
 	a.wg.Add(1)
 	go func() {
@@ -321,6 +329,9 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	}
 	if a.gw != nil {
 		req.Peripherals = a.gw.reports()
+	}
+	if a.cache != nil {
+		req.Cache = a.cache.report()
 	}
 	req.Connectivity = a.conn.report()
 	req.Backlog = a.backlog.batch(api.MaxBacklogPerHeartbeat)
@@ -570,6 +581,9 @@ func (a *Agent) applyUpdate(ctx context.Context, u api.UpdateInstruction) {
 		return
 	}
 	if status, msg := a.installPackage(ctx, u, path); status != "" {
+		if status == api.UpdateSucceeded && len(u.Caches) > 0 && note != "" {
+			msg += " (" + note + ")" // where it came from, for the deployment page
+		}
 		rep(status, msg)
 	}
 }
@@ -593,8 +607,14 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 	path := filepath.Join(dir, filepath.Base(u.ReleaseID)+".part")
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	note := ""
-	if seed := a.deltaSeed(u); seed != "" && !a.cfg.DisableDelta {
+	note, cacheNote := "", ""
+	if len(u.Caches) > 0 {
+		var ok bool
+		if cacheNote, ok = a.fromCaches(dctx, u, path); ok {
+			note = cacheNote
+		}
+	}
+	if seed := a.deltaSeed(u); seed != "" && !a.cfg.DisableDelta && note == "" {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) { // not resuming a full download
 			n, err := a.client.deltaDownload(dctx, u, seed, path)
 			if err == nil {
@@ -614,6 +634,11 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 		if err := a.client.downloadTo(dctx, u.ArtifactPath, path, u.Size); err != nil {
 			return "", "", fmt.Errorf("download: %w", err)
 		}
+		if cacheNote != "" {
+			note = cacheNote + "; downloaded from the server" // why no cache was used
+		}
+	} else if cacheNote != "" && cacheNote != note {
+		note = cacheNote + "; " + note // a cache failed, then a delta update
 	}
 	sum, size, err := fileSHA256(path)
 	if err != nil {

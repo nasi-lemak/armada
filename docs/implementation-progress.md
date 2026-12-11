@@ -5,9 +5,61 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is in progress: P5-1 (vulnerability inventory) and P5-2 (snapshots and replacement restore) are done. Next: the other P5 items (site-local artifact cache, predictive maintenance trends, declarative configuration, structured deployment workflows).
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is in progress: P5-1 (vulnerability inventory), P5-2 (snapshots and replacement restore) and P5-3 (site artifact cache) and P5-4 (predictive maintenance trends) are done. Next: the other P5 items (declarative configuration, structured deployment workflows).
 
 ## Log
+
+### 2026-12-11 — P5-4 predictive maintenance trends (done)
+
+- **Fit:** `internal/trend`. The Theil–Sen slope (pairs subsampled above 200 points) and the
+  intercept as a median. A forecast needs the rise over the span to exceed 3 × 1.4826 × the MAD of
+  the residuals, and starts again after a fall of at least the reset size. The level now is the
+  higher of the median of the last three readings and the line's value.
+- **Server:** `store.TrendHistory` streams bucketed hourly summaries one series at a time (6-hour
+  buckets over 14 days; daily over 90 days for wear). `internal/server/forecasts.go` has the rules
+  per check kind and unit, a 30-minute fleet cache, the routes, the attention item and the
+  `forecast` alert condition (`within_days`, `check_kinds`), plus a runbook.
+- **Dashboard:** a Predicted to fail card on the overview and on the device page; the alert rule
+  form has the condition.
+- **Tests:** seven unit tests; two server tests driven through real heartbeats, `Tick` and the
+  history roll-up (disk: 2%/day, 90% after ten days gives about 5 days, critical, the alert fires
+  once and resolves after a cleanup; a memory leak whose restart hides the faster earlier leak;
+  wear in whole-percent steps); a CLI test.
+  - Mutations: no reset, mean instead of median slope, no noise test, no scoping and the kinds
+    filter ignored were caught; the memory bucket mutation survives (see the backlog).
+- **Found on the way:** two files of the site cache change weren't gofmt'd. The full Go check
+  caught it, and `TestServerResponsesAreBounded` caught a reworded error message in the shared
+  download code. The wording is back to "more than the N bytes expected".
+
+### 2026-12-11 — P5-3 site artifact cache (done)
+
+- **Server:** migration 38 (`artifact_caches`, and an index on `device_updates(release_id)` for
+  the offer check), `internal/server/caches.go`.
+  - Update instructions carry the device's caches (`caches`); a gateway's peripherals get the
+    gateway's.
+  - `GET /api/v1/agent/cache/artifacts/{sha256}` serves a cache device only files offered to a
+    device it serves.
+  - Registration is refused for retired, Android or peripheral devices, duplicates and
+    cross-customer labels.
+- **Agent:** `internal/agent/sitecache.go`.
+  - The cache side: a listener (optional TLS), one fetch per file, `503` with progress while
+    filling, failures held for a minute, LRU eviction, and a report in each heartbeat.
+  - The device side: no credentials sent, `Range` resume, two-minute stall and one-minute idle
+    limits, size and SHA-256 checked before the usual signature check, then delta or full
+    download from the server. `downloadTo` and the cache share `saveBody`.
+- **Tests:** `TestArtifactCaches`, `TestSiteCacheFetchesOnce`, `TestSiteCacheServerRefuses`,
+  `TestSiteCacheEvicts`, `TestSiteCacheStalls`, `TestSiteCacheEndToEnd`, `TestCachesCommand`;
+  the dashboard smoke test adds, is refused for another customer's label, lists and removes a
+  cache.
+  - Mutations caught: no customer guard, fetch authorisation always allowed, no SHA-256 check on
+    the device, no single fetch per file, the device key sent to the cache.
+- **Dashboard:** red toasts in dark mode had 2.77:1 contrast (found by the smoke test's
+  accessibility check on the new refusal); they use a darker red fill now.
+- **Vulnerability data:** after migration 37 the weekly run (48717480053) rates AlmaLinux 9.2's
+  findings critical 1, high 117, medium 230, low 18 (all 366 were `unknown` before).
+- **CI flake:** `TestProductionProfile` failed once in CI (48717484416) because files were left in
+  its data directory after the server closed. The test now logs each file's age relative to the
+  close, to tell a late writer from a slow close next time.
 
 ### 2026-12-11 — P5-2 snapshots and replacement restore; vulnerability data at full size (done)
 

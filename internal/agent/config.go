@@ -171,6 +171,10 @@ type Config struct {
 	// ManagedCerts names certificates the server may renew (with a CSR made
 	// on the device and the signed certificate sent back).
 	ManagedCerts map[string]ManagedCert `json:"managed_certs,omitempty"`
+	// ArtifactCache makes this agent a site cache: it keeps release files
+	// for the devices near it. Register it on the server too
+	// (docs/artifact-caches.md).
+	ArtifactCache *ArtifactCacheConfig `json:"artifact_cache,omitempty"`
 	// AllowRemoteSettings lets config profiles override maintenance_window
 	// and auto_update (default true).
 	AllowRemoteSettings *bool `json:"allow_remote_settings,omitempty"`
@@ -215,6 +219,17 @@ func (c *Config) Validate() error {
 	}
 	if c.StateDir == "" {
 		c.StateDir = DefaultStateDir()
+	}
+	if ac := c.ArtifactCache; ac != nil {
+		if ac.Listen == "" {
+			return errors.New("artifact_cache.listen is required, e.g. \":8089\"")
+		}
+		if (ac.TLSCert == "") != (ac.TLSKey == "") {
+			return errors.New("artifact_cache needs both tls_cert and tls_key, or neither")
+		}
+		if ac.MaxSizeMB < 0 {
+			return errors.New("artifact_cache.max_size_mb can't be negative")
+		}
 	}
 	if c.ReleaseRoot != "" && !rootPinRe.MatchString(c.ReleaseRoot) {
 		return errors.New(`release_root must look like "sha256:" followed by 64 hex digits (armadactl trust status shows it)`)
@@ -364,4 +379,19 @@ func (p PackageConfig) describeInstallFailure(artifact, out string, code int, er
 		s += "; the msiexec log is " + artifact + ".log"
 	}
 	return s
+}
+
+// ArtifactCacheConfig sets up a site cache.
+type ArtifactCacheConfig struct {
+	// Listen is the address devices reach it on, e.g. ":8089".
+	Listen string `json:"listen"`
+	// Dir holds the files (default: <state_dir>/cache).
+	Dir string `json:"dir,omitempty"`
+	// MaxSizeMB bounds the files kept (default 20480); the least recently
+	// used go first.
+	MaxSizeMB int64 `json:"max_size_mb,omitempty"`
+	// TLSCert and TLSKey serve HTTPS (devices must trust the certificate:
+	// a public CA, or their ca_cert).
+	TLSCert string `json:"tls_cert,omitempty"`
+	TLSKey  string `json:"tls_key,omitempty"`
 }

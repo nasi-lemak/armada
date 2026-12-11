@@ -201,6 +201,36 @@ trends, declarative configuration (plan/apply). Status: in progress.
     agents through the CLI (`TestReplaceAndRestore`: the spare installs the old version and makes
     a CSR for the old names, the signed certificate is installed), and in the dashboard smoke test.
 
+- **P5-3 Site artifact cache: done.** See [artifact-caches.md](artifact-caches.md).
+  - Any Linux, macOS or Windows agent can run one (`artifact_cache`); an admin registers it with
+    the labels it serves. Update instructions list the device's caches.
+  - The cache fetches each file from the server once, however many devices ask, and tells them
+    its progress (`503` with `Retry-After`); it removes least recently used files above its size.
+  - Devices send the cache no credentials, check size, SHA-256 and signature, try up to three
+    caches, give up on one after two minutes without progress, and fall back to the server.
+  - Guards: the server gives a cache only files offered to devices it serves; a cache can't serve
+    another customer's devices, the cache device itself or anything once it is retired.
+  - Tested in `TestArtifactCaches` (API and authorisation), the agent's site cache tests (one
+    fetch for five devices, refusal, eviction, stall, and end to end with real agents: from the
+    cache, fallback when it is down, a cache sending the wrong file), `TestCachesCommand` (CLI,
+    real server and agents) and the dashboard smoke test. Five mutations were all caught.
+
+- **P5-4 Predictive maintenance trends: done.** See [health.md](health.md#trends).
+  - Forecasts of disk full, out of memory, storage worn out and too hot, from the hourly history
+    summaries (`internal/trend`): Theil–Sen slope, a noise test (the rise must exceed three robust
+    standard deviations), a restart after a cleanup or restart, a horizon and a critical window per
+    kind.
+  - On the overview and device page, in What needs attention, as the `forecast` alert condition
+    (also for client rules), in `armadactl forecasts` and the API, scoped like everything else.
+  - The fleet list is worked out at most every 30 minutes, one series at a time.
+  - Tested: `internal/trend` (steady, noisy, spikes, cycles, resets, staircase wear, 2,160 points),
+    `TestForecastsFromHistory` and `TestForecastLeakAndWear` (ten and forty days of real check-ins
+    through the history roll-up, alert firing and resolving, attention, client scoping), and
+    `TestForecastsCommand`. Of 7 mutations, 6 were caught. Reading the bucket's highest memory use
+    instead of its lowest available survives: the test's noise is too small to tell them apart.
+  - Not validated against devices that really failed: the thresholds are the agent's own and the
+    fit is conservative, but how early real failures show is unmeasured.
+
 ## P6 — Scale and enterprise
 
 Optional PostgreSQL backend, leader election and multi-replica operation (see `docs/scaling.md`),

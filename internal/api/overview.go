@@ -50,7 +50,7 @@ const (
 
 // AttentionItem is one kind of problem, counted.
 type AttentionItem struct {
-	// Kind: identity, alerts, health, offline, certificates, deployment_paused,
+	// Kind: identity, alerts, health, offline, certificates, forecast, deployment_paused,
 	// deployment_blocked, approval, freeze, notifications, backup.
 	Kind     string `json:"kind"`
 	Severity string `json:"severity"`

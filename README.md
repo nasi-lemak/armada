@@ -85,9 +85,15 @@ It has three parts, all in Go with no external services:
   packages (dpkg, apk, rpm); the server matches them against OSV records you import offline
   (Debian, Ubuntu, Alpine, AlmaLinux, Rocky Linux) and lists which devices have which known
   vulnerabilities, and the version that fixes each.
+- **Predicted failures** ([details](docs/health.md#trends)). From the health history: which disks will
+  fill, which programs leak memory, which SSDs wear out and which devices run hotter, with a date,
+  on the overview, in alerts and in `armadactl forecasts`.
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.
+- **Site caches** ([details](docs/artifact-caches.md)). An agent at a site can keep release files for
+  the devices near it, so each file crosses a slow link once. Devices check every file against the
+  signed release and fall back to the server.
 - **Activity log** of enrollments, updates, failures, pauses and actions, with who did each:
   - filter by type, who did it, text and dates;
   - export as CSV;
@@ -340,6 +346,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
 | [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |
 | [Remote support tunnels](docs/tunnels.md) | SSH, RDP or a local web UI on a device through the server, opt-in and audited |
+| [Site caches](docs/artifact-caches.md) | Release files kept at a site for the devices there |
 | [Vulnerability inventory](docs/vulnerabilities.md) | OS packages on Linux devices matched against offline OSV data |
 | [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |
 | [Certificates on devices](docs/certificates.md) | Certificates on devices: inventory, renewal, policies |

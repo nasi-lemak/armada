@@ -351,6 +351,7 @@ async function viewReleases(root) {
   const autoIn = h('input', { type: 'checkbox', checked: true });
   const progress = h('div', { class: 'bar hidden' }, h('span', { class: 'info' }));
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Upload');
+  const caches = cachesCard();
 
   append(root, pageHead('Releases', 'Signed artifacts that can be rolled out'),
     h('div', { class: 'card need-operator' }, h('h2', {}, 'Upload a release'),
@@ -394,6 +395,7 @@ async function viewReleases(root) {
       h('div', {}, submit))),
     h('div', { class: 'spacer' }),
     trustCard,
+    caches.el,
     list);
 
   // Release signing: the root and the keys it lets sign (armadactl trust).
@@ -416,6 +418,7 @@ async function viewReleases(root) {
 
   async function refresh() {
     api('GET', '/api/v1/trust').then(renderTrust).catch(() => {});
+    caches.refresh().catch(() => {});
     const rels = await api('GET', '/api/v1/releases');
     replace(list, table(['Release', 'Channel', 'Platform', 'Size', 'Uploaded', ''],
       rels.map(r => h('tr', {},

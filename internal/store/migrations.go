@@ -359,6 +359,20 @@ CREATE INDEX IF NOT EXISTS vuln_targets_vuln ON vuln_targets(vuln_id);
 	}},
 	// Append new migrations here.
 	{Version: 37, Name: "advisory ratings from titles", Apply: rateVulnsBySummary},
+	{Version: 38, Name: "site artifact caches", SQL: `
+CREATE TABLE IF NOT EXISTS artifact_caches (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	device_id TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
+	url TEXT NOT NULL,
+	serves TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	created_by TEXT NOT NULL DEFAULT '',
+	report TEXT NOT NULL DEFAULT '',
+	report_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS device_updates_release ON device_updates(release_id);
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

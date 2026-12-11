@@ -84,6 +84,25 @@ Through reverse proxies: needs WebSocket upgrades passed through (nginx config i
 | Android agent | Not tested. Packages go through the same deployments; Android has no managed certificates. |
 | Peripherals | Not part of a snapshot. |
 
+## Predicted failures
+
+| Agent / system | Forecasts |
+|---|---|
+| Linux agent | Disk full (every filesystem), out of memory, storage wear (SMART on SSD/NVMe, eMMC), temperature. Fitted on simulated history through real check-ins in tests; not yet compared with real devices that went on to fail. |
+| macOS, Windows, BSD agents | Disk full and SSD/NVMe wear (SMART through `smartctl`); memory from the heartbeat. No temperature. |
+| Android agent | Disk full (`/data`) and out of memory. |
+| Peripherals | None (no history of a level that runs out). |
+
+## Site caches
+
+| Agent / system | Site cache |
+|---|---|
+| Linux agent | Runs a cache and uses one. Tested with real agents and a real server (`TestSiteCacheEndToEnd`, `TestCachesCommand`). |
+| macOS / Windows agent | Same code; not run as a cache or a client of one. |
+| Android agent | Can't run or use a cache; downloads from the server. |
+| Peripherals | Their gateway uses its caches for their firmware. |
+| Older agents | Ignore `caches` and download from the server. |
+
 ## Peripherals
 
 | Feature | Validation |

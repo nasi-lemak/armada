@@ -238,6 +238,45 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 			Link:   "#/certificates"}, nil)
 	}
 
+	// Forecasts: what will fail soon at the current rate (disk full, out of
+	// memory, storage worn out, too hot).
+	if byDevice, _, err := s.fleetForecasts(ctx); err != nil {
+		s.log.Warn("forecasts not worked out", "err", err)
+	} else {
+		t := customerTally{}
+		var soon []*api.Device
+		whats := map[string]bool{}
+		for id, fs := range byDevice {
+			d := inView[id]
+			if d == nil {
+				continue
+			}
+			hit := false
+			for _, f := range fs {
+				if f.Severity == api.HealthCritical {
+					hit, whats[f.What] = true, true
+				}
+			}
+			if hit {
+				soon = append(soon, d)
+				t.add(customerOf(d))
+			}
+		}
+		if n := len(soon); n > 0 {
+			sort.Slice(soon, func(i, j int) bool { return soon[i].Name < soon[j].Name })
+			kinds := make([]string, 0, len(whats))
+			for w := range whats {
+				kinds = append(kinds, w)
+			}
+			sort.Strings(kinds)
+			add(api.AttentionItem{Kind: "forecast", Severity: api.AttentionWarning, Count: n,
+				Title:  countOf(n, "device predicted to fail soon", "devices predicted to fail soon") + ": " + strings.Join(kinds, ", "),
+				Detail: "At the current rate, within days: " + listSome(deviceNames(soon), 5) + ".",
+				Action: "Free space, restart the leaking program, plan a replacement or check the cooling before it happens.",
+				Link:   deviceLink(soon, "#/")}, t)
+		}
+	}
+
 	// Fleet-wide matters: rollouts, freezes, notifications, backups.
 	if !p.scoped() {
 		if err := s.attentionFleet(ctx, p, now, a); err != nil {

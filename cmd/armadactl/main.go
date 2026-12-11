@@ -226,6 +226,8 @@ Maintenance (alerts held and updates paused for the covered devices):
   webhooks retry ID [DELIVERY]               send one delivery, or all given up on, again now
   openapi                                    print the API's OpenAPI document (JSON)
   sites list | sites add NAME [NOTE] | sites token|delete ID | sites import ID FILE   (on a central server)
+  caches list | caches remove ID             site caches: agents keeping release files for the devices near them
+  caches add NAME --device ID --url http://ADDRESS:8089 --serve KEY=VALUE [--serve ...]
   site status | site export [-o FILE]        (on a site server: its reports to the central one)
   schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C] [--group ID]
                    [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MINUTES] [--command "..."] [--paused]
@@ -242,6 +244,8 @@ Maintenance (alerts held and updates paused for the covered devices):
   backup status | backup run                 automatic backups: how they're doing, or make one now
   attention [--strict]                       what needs someone now, most urgent first, with the next step;
                                              exits non-zero if anything is critical (--strict: if anything is listed)
+  forecasts [--device ID]                    predicted to fail at the current rate: disk full, out of memory,
+                                             storage worn out, too hot; soonest first
   incidents [--ack KEY [--note TEXT]]        firing alerts grouped by cause (a site outage with its devices,
                                              one problem on many devices); --ack acknowledges a whole incident
   doctor [--strict] [--quiet]                the setup check (admin): backups, TLS, admin token, alert rules,
@@ -362,6 +366,11 @@ func (c *cli) run(args []string) error {
 		return c.doctor(append([]string{verb}, rest...))
 	case "attention":
 		return c.attention(append([]string{verb}, rest...))
+	case "forecasts", "forecast":
+		if verb == "" {
+			return c.forecasts(rest)
+		}
+		return c.forecasts(append([]string{verb}, rest...))
 	case "incidents", "incident":
 		return c.incidents(append([]string{verb}, rest...))
 	case "installer":
@@ -401,6 +410,8 @@ func (c *cli) run(args []string) error {
 		return c.maintenance(verb, rest)
 	case "schedules", "schedule", "scheduled":
 		return c.schedules(verb, rest)
+	case "caches", "cache":
+		return c.caches(verb, rest)
 	case "sites":
 		return c.sites(verb, rest)
 	case "trust":

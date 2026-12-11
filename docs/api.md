@@ -105,6 +105,8 @@ armadactl webhooks retry <id>
 | `GET /api/v1/config-profiles/{id}/versions`, `GET …/versions/{n}`, `GET …/versions/{n}/diff?against=m`, `POST …/versions/{n}/restore` | [Profile history](configuration.md#history): saved versions, a unified diff between two, restoring one (also brings back a deleted profile) |
 | `GET /api/v1/config/drift` | [Configuration drift](configuration.md#drift): devices whose configuration doesn't match their profiles. Filters: `state` (drifted, failed, pending, removing; repeatable), `group`, `label`, `profile` |
 | `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}` | Enrollment tokens (`"lifecycle": "spare"` enrolls devices as spares) |
+| `GET /api/v1/artifact-caches` | [Site caches](artifact-caches.md) with the devices each serves, whether it is online and its last report (fleet-wide users) |
+| `POST /api/v1/artifact-caches` (`{"name": …, "device_id": …, "url": "http://10.9.0.2:8089", "serves": {"site": "hq"}}`), `DELETE /api/v1/artifact-caches/{id}` | Register or remove a site cache (admin, `releases` permission). `409` if the device is retired, an Android device or a peripheral, already a cache, or would serve another customer's devices |
 | `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`; optional fields `security_version` and `manifest`, a signed manifest that must match the file; releases show `signed_by`) |
 | `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments; one deployment includes its devices, the stage evidence (`progression`) and failures grouped by reason (`failures`) |
 | `POST /api/v1/deployments/preview` | What a deployment (same body as creating one) would do: each matching device updates, gets it later (offline, maintenance) or is skipped, and why. Creates nothing |
@@ -128,6 +130,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/site/snapshot`, `GET /api/v1/site/central` | This server's snapshot (for export), and how its reports to the central one are doing |
 | `GET /api/v1/groupings` | Customers and projects (the `-group-labels` keys) among your devices, for the picker |
 | `GET /api/v1/attention` | What needs someone now, most urgent first: each item's severity, count, customers it touches and next step; customers most affected (only what the caller may see) |
+| `GET /api/v1/forecasts`, `GET /api/v1/devices/{id}/forecasts` | [Predicted to fail](health.md#trends): disk full, out of memory, storage worn out, too hot, with the level now, the rate, the days left and the history it is based on; soonest first (only devices the caller may see). The fleet list is worked out at most every 30 minutes |
 | `GET /api/v1/insights?range=7d` | What needs attention among the devices in view: software behind, certificates, disconnections |
 | `GET /api/v1/devices/{id}/outages` | A device's outages, with cause (network or restart) and the agent's last error |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1 document of the admin API |
@@ -141,7 +144,7 @@ armadactl webhooks retry <id>
 | `PUT /api/v1/trust/root` | A signed root (version 1 first, then each next version signed by the old and new root); step-up |
 | `PUT /api/v1/trust/delegations` | Signed delegations with a higher version than the current one; 409 without a root; step-up |
 | `GET /api/v1/agent/trust` | Agent: the root chain and current delegations |
-| `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/ack`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact`, `GET /api/v1/agent/wait`, `GET /api/v1/agent/releases/{id}/chunks` | Agent protocol (`wait` is the push long-poll; `chunks` the delta-update index) |
+| `POST /api/v1/agent/enroll`, `/heartbeat`, `/updates`, `/actions/ack`, `/actions/{id}/result`, `GET /api/v1/agent/releases/{id}/artifact`, `GET /api/v1/agent/wait`, `GET /api/v1/agent/releases/{id}/chunks`, `GET /api/v1/agent/cache/artifacts/{sha256}` | Agent protocol (`wait` is the push long-poll; `chunks` the delta-update index; `cache/artifacts` gives a registered site cache a file offered to a device it serves). Update instructions list the device's site caches in `caches`; a cache's heartbeat carries its `cache` report |
 | `GET /install.sh`, `GET /install.ps1`, `GET /api/v1/agent/download?os=&arch=&package=&version=` | Public bootstrap (agent binaries and APK only). `version` picks that release whatever its channel; without it, the newest in `channel` (default `stable`) |
 | `GET/PUT/DELETE /api/v1/apps[/{package}]` | Android apps: signing certificates and licensing |
 | `POST /api/v1/android/provisioning` | Android setup QR code for an enrollment token |

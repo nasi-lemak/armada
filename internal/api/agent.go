@@ -120,10 +120,12 @@ type IdentityClearRequest struct {
 type HeartbeatRequest struct {
 	// Capabilities this agent supports (Cap* constants). Older agents send
 	// none and get the behaviour they were built for.
-	Capabilities []string          `json:"capabilities,omitempty"`
-	Info         DeviceInfo        `json:"info"`
-	Metrics      Metrics           `json:"metrics"`
-	Packages     map[string]string `json:"packages"`
+	Capabilities []string   `json:"capabilities,omitempty"`
+	Info         DeviceInfo `json:"info"`
+	// Cache is set when this agent runs a site cache.
+	Cache    *CacheReport      `json:"cache,omitempty"`
+	Metrics  Metrics           `json:"metrics"`
+	Packages map[string]string `json:"packages"`
 	// Busy is true while the agent is applying an update; the server will not offer another.
 	Busy bool `json:"busy"`
 	// Status is a short human-readable note, e.g. "update to myapp 1.2.0 deferred: outside maintenance window".
@@ -226,6 +228,9 @@ type UpdateInstruction struct {
 	Size         int64  `json:"size"`
 	Signature    string `json:"signature"`
 	ArtifactPath string `json:"artifact_path"` // relative to the server URL
+	// Caches are the site caches to try first, in order (URL + "/v1/artifacts/" + SHA256);
+	// the server is the fallback.
+	Caches []string `json:"caches,omitempty"`
 	// VersionCode and Signers let an Android agent check the APK itself
 	// (package name, versionCode, signing certificate) before installing it.
 	VersionCode int64    `json:"version_code,omitempty"`
