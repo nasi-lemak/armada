@@ -46,11 +46,11 @@ const (
 // vulnState is the in-memory side: counts of imported records (loaded on
 // first use) and findings per inventory set, both until the next import.
 type vulnState struct {
-	mu     sync.Mutex
-	stats  *vulnStats
-	gen    int                      // bumped by every import
-	cache  map[string]vulnCacheItem // by inventory hash
-	held   map[string]string        // device → inventory hash held, for heartbeats
+	mu    sync.Mutex
+	stats *vulnStats
+	gen   int                      // bumped by every import
+	cache map[string]vulnCacheItem // by inventory hash
+	held  map[string]string        // device → inventory hash held, for heartbeats
 }
 
 type vulnCacheItem struct {
