@@ -373,6 +373,8 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Operations runbook](docs/operations.md) | Runbook: monitoring, the setup check, backups, restoring, upgrades, incidents, capacity |
 | [Pilot checklist](docs/pilot.md) | Checklist for a pilot on real devices |
 | [Scaling and high availability (design)](docs/scaling.md) | Beyond one server |
+| [Production readiness](docs/production-readiness.md) | An honest verdict per area, and the deployment checklist |
+| [Final audit (December 2026)](docs/final-audit.md) | Where the hardening programme left Armada: scenarios, evidence, risks, decisions for the owner |
 
 ## Limitations and next steps
 

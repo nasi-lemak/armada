@@ -5,7 +5,7 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). Next: the remaining P7 items and the final audit.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). The final audit is in [final-audit.md](final-audit.md). Not done: multi-replica HA (P6, design only), P2-7b and P2-10b, physical hardware, and the owner's decisions (licence, versioning, root-key ceremony).
 
 ## Log
 

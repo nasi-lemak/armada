@@ -332,7 +332,7 @@ Status: partly done.
   pushed.
 - Blocked on the owner: the licence, and the versioning/deprecation policy (a proposal is in
   CHANGELOG.md).
-- Remaining: a full regression pass and the final audit.
+- Regression pass and final audit: done ([final-audit.md](final-audit.md)).
 
 ## Needs the owner
 

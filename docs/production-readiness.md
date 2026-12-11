@@ -2,7 +2,7 @@
 
 An honest verdict per area, updated as backlog items land. "Pilot-ready" means usable on a small
 supervised fleet with the stated precautions; "production-ready" means safe to rely on for a large
-unattended fleet. Last updated 2026-12-10.
+unattended fleet. Last updated 2026-12-11.
 
 ## Verdicts
 
