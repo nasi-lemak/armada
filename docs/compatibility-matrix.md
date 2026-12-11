@@ -58,7 +58,7 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 
 | Agent | Tunnels |
 |---|---|
-| Linux / macOS / Windows agent from this release | Supported (integration tests with a real server, agent and TCP service; the Windows build compiles, not run on the VM yet) |
+| Linux / macOS / Windows agent from this release | Supported. Integration tests with a real server, agent and TCP service on Linux; the same tests and `armadactl tunnel` against a real server and agent on the hosted Windows Server 2025 VM (Platforms run 48698714123). macOS not run. |
 | Older Go agents | Reject the `tunnel` action ("unsupported action type"); the tunnel closes with "the device refused: …" |
 | Android agent | Not supported (refused by the server) |
 

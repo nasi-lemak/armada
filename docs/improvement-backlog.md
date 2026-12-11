@@ -95,7 +95,6 @@ Windows first-class features (MSI/EXE installers, Event Log, BitLocker/Defender 
 macOS/Linux/Android improvements (Android agent: action acknowledgements + journal, matching the Go
 agent's P0-3 behaviour), splitting large files by domain.
 
-Status: in progress.
 - P4-1 done: "what needs attention", one prioritised list with next steps and affected customers.
   It is on the overview, at `GET /api/v1/attention` and in `armadactl attention` (non-zero exit
   for scripts). It is scoped: client accounts see only their own devices and no fleet-wide items.
@@ -152,7 +151,14 @@ Status: in progress.
   a real server and agent: 3 concurrent 200 KB echoes, Ctrl-C, closed on the server), browser
   smoke test (card and Close). Not yet: tunnels survive a server restart (they don't, by design:
   in memory), UDP, a browser-based terminal.
-- Remaining: further file splits (CLI, store, admin handlers).
+- File splits done: `internal/store/store.go` (2,078 lines) into devices, tokens, releases,
+  deployments, actions, events, apps and alerts; `internal/server/admin_handlers.go` (1,665) into
+  devices, actions, tokens, releases and deployments; `cmd/armadactl/main.go` (2,453) into one
+  file per command group. Moved by a tool that copies whole declarations; checked that the
+  moved lines match the originals exactly (1,870 + 1,569 + 2,361 lines); build, vet, tests
+  unchanged.
+
+Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 
 ## P5 — Advanced operations
 

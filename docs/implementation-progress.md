@@ -38,6 +38,11 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   armadactl tunnel test (3× with `-race`); `scripts/ci.sh dashboard` (smoke + a11y, with the
   tunnels card and Close); Windows and macOS cross-builds; `go vet`.
 - **CI:** runs 48691848144 (32a41f4) and 48693502126 (e681c18) green in every job.
+- **Windows VM:** Platforms run 48698714123 green on all four platforms; on Windows it ran
+  `TestTunnelEndToEnd`, `TestTunnelRefusedByDevice` and armadactl's `TestTunnelCommand` (they
+  need no shell, so they no longer skip there), plus the Windows checks and exe installer.
+- **File splits:** store.go, admin_handlers.go and armadactl's main.go split by domain; a
+  verbatim check compares the moved lines with the originals (all identical).
 
 ### 2026-12-11 — P4 device page summary; `internal/api` split
 
