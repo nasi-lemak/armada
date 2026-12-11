@@ -81,7 +81,18 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 		t.Fatalf("unlisted file: %+v", act)
 	}
 
-	// Waking without an action still triggers a prompt check-in.
+	// Waking without an action still triggers a prompt check-in: the agent
+	// sends a new heartbeat (nothing else would within 8s: the interval is
+	// 30s), and the server records it. The server keeps last-seen to the
+	// millisecond, so a check-in in the wake's own millisecond counts; it
+	// used to be compared with the nanosecond, and a quick machine's answer
+	// to the wake read as older than the wake.
+	seq := func() int64 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.seq
+	}
+	sent := seq()
 	before := time.Now()
 	var wr api.WakeResponse
 	h.admin("POST", "/api/v1/devices/"+dev.ID+"/wake", nil, &wr)
@@ -92,12 +103,13 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		var d struct{ Device api.Device }
 		h.admin("GET", "/api/v1/devices/"+dev.ID, nil, &d)
-		if lastSeen = d.Device.LastSeenAt; lastSeen.After(before) {
+		lastSeen = d.Device.LastSeenAt
+		if seq() > sent && !lastSeen.Before(before.Truncate(time.Millisecond)) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no check-in within 8s of the wake (sent %s, last seen %s)\nagent log:\n%s",
-				before.Format(time.RFC3339Nano), lastSeen.Format(time.RFC3339Nano), agentLog.String())
+			t.Fatalf("no check-in within 8s of the wake (sent %s; last seen %s; heartbeats %d before the wake, %d now)\nagent log:\n%s",
+				before.Format(time.RFC3339Nano), lastSeen.Format(time.RFC3339Nano), sent, seq(), agentLog.String())
 		}
 	}
 }

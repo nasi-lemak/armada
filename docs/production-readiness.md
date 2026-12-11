@@ -10,7 +10,7 @@ unattended fleet. Last updated 2026-12-11.
 |---|---|---|
 | Server, Linux, SQLite, single host | **Pilot-ready** | Well tested; backups and restore tested. Run nightly encrypted backups off-host, `-disable-admin-token`, second-person approval. |
 | Agent, Linux amd64 | **Pilot-ready** | VM-validated install/update. Self-updates run under a supervisor (P0-5) that rolls back a release that crashes, hangs or can't reach the server; verified with real binaries, including a deliberately crashing release and migration from a pre-supervisor agent. Still roll agent releases out through a canary stage. |
-| Agent, macOS / Windows | **Pilot-ready (VM only)** | Validated on hosted VMs, not physical machines. The supervisor (P0-5) rolled back a deliberately crashing release and took over from a pre-supervisor agent on the hosted macOS and Windows VMs; not yet on physical machines. |
+| Agent, macOS / Windows | **Pilot-ready (VM only)** | Validated on hosted VMs, not physical machines. The supervisor (P0-5) rolled back a deliberately crashing release and took over from a pre-supervisor agent on the hosted macOS and Windows VMs; not yet on physical machines. The whole Go suite passes natively on both (Platforms runs 48842152245 and 48847163530). |
 | Agent, Linux ARM (Raspberry Pi, gateways) | **Pilot-ready (VM only) on arm64; experimental on armv7** | arm64: install, self-update, supervisor rollback and every Go test passed on GitHub's arm64 runner (Platforms run 48842152245). armv7 (32-bit Pi) only compiles. Neither has run on a board. |
 | Android agent | **Experimental** | Builds and unit tests pass; no recorded physical-device validation. |
 | BLE peripherals | **Experimental** | No physical peripheral validation. |

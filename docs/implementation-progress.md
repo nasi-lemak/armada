@@ -69,6 +69,19 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   300 ms it was put down to; the longer max age stays because the test needs it either way.
   Ruled out first: a stale read from the read pool. modernc resets a statement when its rows are
   closed, which ends the read transaction, and `TestReadPool` checks read-after-write.
+- **Sixth run (48847163530):** macOS passed every Go test for the first time since the first run,
+  as did Windows and Linux amd64. arm64 failed `TestPushRunsActionsImmediately`, and the
+  diagnostics added after the fourth run showed why. The wake went out at 50.869360 and the
+  device was last seen at 50.869. The server keeps last-seen to the millisecond (`UnixMilli`),
+  while the test took its "before" to the nanosecond. Nothing else checks in there: the interval
+  is 30 s, and finishing an action doesn't trigger a check-in. So that check-in was the answer to
+  the wake, within 0.64 ms, and read as older than the wake. The next one was 30 s away. The test
+  now requires the agent's heartbeat count to have gone up since just before the wake, and the
+  server's last-seen to be no earlier than the wake's millisecond. The 8 s bound is unchanged.
+  Mutation: a wake endpoint that reports the device connected without waking it fails the new
+  check, with "heartbeats 4 before the wake, 4 now". 30 plain and 10 race runs pass. The fourth
+  run's macOS failure of this test came before these diagnostics, so its cause isn't known; this
+  is the likely one.
 - **Tests that assumed Linux, made portable:**
   - The supervisor tests now name the fake agent `.exe` on Windows.
   - The "no success report without confirming" check put a folder where the confirmation goes

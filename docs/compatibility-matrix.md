@@ -11,7 +11,7 @@ What has actually been validated, and how. Levels, weakest to strongest:
 6. **Physically tested** — on real hardware by the maintainers.
 7. **Production validated** — in a real fleet over time.
 
-Nothing is listed above the level it reached. Last updated 2026-12-10.
+Nothing is listed above the level it reached. Last updated 2026-12-11.
 
 ## Agent platforms
 
@@ -21,7 +21,7 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 | Linux arm64 | ✅ | ✅ native (every Go test) | ✅ | ✅ ubuntu-24.04-arm | — | Install, restart, self-update and supervisor rollback, and the whole Go suite on GitHub's arm64 runner (Platforms run 48842152245). Not run on a Raspberry Pi or other ARM board. |
 | Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
 | Linux 386, riscv64 | ✅ | — | — | — | — | |
-| macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64) | — | Intel not run in CI. Supervisor rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (Platforms runs 48632075220, 48632080920). |
+| macOS arm64 / amd64 (launchd) | ✅ | ✅ native (every Go test, run 48847163530) | ✅ | ✅ macos-latest (arm64) | — | Intel not run in CI. Supervisor rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (Platforms runs 48632075220, 48632080920). |
 | Windows amd64 (SCM service) | ✅ | ✅ native (every Go test, run 48842152245) | ✅ | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | The supervisor runs inside the service and stops the agent by closing its input. Rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (same runs). Windows checks (BitLocker, Defender, event log, certificate store) reported by the LocalSystem service and a real exe installer's 3010 on Windows Server 2025 (Platforms run 48695894755). Not tested: Windows 10/11 desktop editions, domain-joined machines, an MSI from a real vendor. |
 | Windows arm64 | ✅ | — | — | — | — | |
 | FreeBSD | ✅ | — | — | — | — | Health subset only. |
@@ -67,7 +67,7 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 
 | Agent | Tunnels |
 |---|---|
-| Linux / macOS / Windows agent from this release | Supported. Integration tests with a real server, agent and TCP service on Linux; the same tests and `armadactl tunnel` against a real server and agent on the hosted Windows Server 2025 VM (Platforms run 48698714123). macOS not run. |
+| Linux / macOS / Windows agent from this release | Supported. Integration tests with a real server, agent and TCP service on Linux; the same tests and `armadactl tunnel` against a real server and agent on the hosted Windows Server 2025 VM (Platforms run 48698714123). On macOS, the Go tunnel tests with a real server and agent pass on the hosted VM (run 48847163530); `armadactl tunnel` was not run there by hand. |
 | Older Go agents | Reject the `tunnel` action ("unsupported action type"); the tunnel closes with "the device refused: …" |
 | Android agent | Not supported (refused by the server) |
 

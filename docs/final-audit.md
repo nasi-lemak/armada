@@ -182,10 +182,9 @@ and hold a root-key ceremony before the first release.
 - **macOS, Windows and Linux arm64:** run on hosted VMs, covering install, service, self-update and
   supervisor rollback. Linux arm64 was added to the Platforms workflow in this audit.
 - **Every Go test, natively:** the Platforms workflow now runs the whole suite on each machine.
-  Windows, Linux amd64 and Linux arm64 pass it (run 48842152245 and later). On macOS
-  the suite has failed one test per run since the first: a timing failure in the push test (not
-  repeated since; it now prints where the time goes) and lost webhook events after start (a
-  product bug, fixed in `cefd04b`). A macOS run with that fix is pending.
+  Every machine has now passed it: Windows, Linux amd64 and Linux arm64 from run 48842152245,
+  and macOS in run 48847163530, the first macOS run with the webhook fix below. In that run,
+  arm64 failed the push test. The cause was a precision bug in the test, now fixed (see section 13).
 - **Compiled only:** armv7, 386, riscv64, Windows arm64 and FreeBSD.
 - **Android:** builds, its unit tests and lint pass. It hasn't run on a device and doesn't check
   signed manifests.
@@ -238,6 +237,11 @@ and hold a root-key ceremony before the first release.
   - a request the client gave up on was logged as an internal error;
   - events logged in the first moments after the server started could be skipped by webhooks.
     Only a busy macOS runner showed it; on Linux the race was nearly always won.
+  - One test was itself wrong: the push test compared the server's last-seen time, kept to the
+    millisecond, with the nanosecond of the wake. On a quick machine the agent answered within
+    that millisecond, and the answer read as older than the wake. The test now also checks that
+    the agent sent a new heartbeat, and a mutation that answers the wake without waking the agent
+    is caught.
   The runs also found Linux-only assumptions in about 25 tests. These were made portable, or
   skipped only where the feature doesn't exist (Unix file modes on Windows, systemd off Linux).
 - **Mutation testing:**
