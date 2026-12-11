@@ -55,6 +55,9 @@ verified and how.
   `POST /api/v1/alerts/ack`, `armadactl incidents`).
 - The Android agent acknowledges and journals remote actions, so each runs once.
 - A device's page starts with what needs doing on it, most urgent first, each with its next step.
+- Windows agents check BitLocker, Microsoft Defender, the System event log (disk and file system
+  errors, unexpected shutdowns, blue screens, hardware errors) and certificates in
+  `LocalMachine\My`.
 - Faster under load: check-in p99 at 8,000 devices fell from 551 ms to 14 ms. Push holds vary so
   devices don't reconnect in lockstep, the device list isn't locked during database writes, and
   SQL statements are prepared once.
@@ -67,6 +70,11 @@ verified and how.
 - `tools/loadtest`: measured capacity of one server.
 
 ### Behaviour changes to note when upgrading
+- Windows devices report the new checks above, so a drive without BitLocker, Defender turned off
+  or a certificate in `LocalMachine\My` expiring within 30 days now makes the device's health
+  `warning` (or `critical`), and health alert rules fire on it. Fleets that don't use BitLocker
+  or Defender can set `encryption_optional` or `defender_optional` under `health.windows` in the
+  agent config.
 - A managed certificate or config path that is a symbolic link is now refused instead of followed.
 - A notification or webhook-delivery ID that isn't a number now returns 404 instead of 500.
 - With `-backup-encrypt-to`, `GET /api/v1/backup` (`armadactl backup`) returns an age-encrypted

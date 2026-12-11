@@ -191,7 +191,8 @@ type CheckResult struct {
 	// Name is unique per device, e.g. "storage /dev/sda", "temperature cpu", "monitor myapp".
 	Name string `json:"name"`
 	// Kind groups checks: storage, temperature, power, battery, disk_space, memory, raid,
-	// systemd, process, http, tcp, command.
+	// systemd, process, http, tcp, command; on Windows also encryption (BitLocker),
+	// antivirus (Defender), eventlog and certificate (LocalMachine\My).
 	Kind      string            `json:"kind"`
 	Status    string            `json:"status"`
 	Message   string            `json:"message"`

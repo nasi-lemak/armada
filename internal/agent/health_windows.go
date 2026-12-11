@@ -1,9 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"fmt"
+	"os/exec"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/nasi-lemak/armada/internal/api"
@@ -13,7 +18,29 @@ func platformChecks() []builtinCheck {
 	return []builtinCheck{
 		{"storage", 10 * time.Minute, checkStorageScan},
 		{"disk-space", time.Minute, checkDiskSpaceWindows},
+		{"windows", 15 * time.Minute, func(ctx context.Context, cfg *HealthConfig) []api.CheckResult {
+			return windowsChecks(ctx, cfg, time.Now(), runPowerShell)
+		}},
 	}
+}
+
+// runPowerShell runs a script with Windows PowerShell (always installed),
+// passed encoded so no quoting or multi-line stdin quirks apply.
+func runPowerShell(ctx context.Context, script string) ([]byte, error) {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 2*len(u))
+	for i, c := range u {
+		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
+	}
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+		"-EncodedCommand", base64.StdEncoding.EncodeToString(b))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%v: %s", err, bytes.TrimSpace(errb.Bytes()))
+	}
+	return out.Bytes(), nil
 }
 
 var (

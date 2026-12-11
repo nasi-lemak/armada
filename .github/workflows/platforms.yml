@@ -49,3 +49,6 @@ jobs:
           ARMADA_PLATFORM_LEGACY_REF: ${{ inputs.legacy_ref }}
           ARMADA_PLATFORM_PROFILE: ${{ matrix.profile }}
         run: go test -count=1 -v -timeout 20m -run TestPlatform ./internal/platformtest
+      - name: Windows checks (BitLocker, Defender, event log, certificate store)
+        if: runner.os == 'Windows'
+        run: go test -count=1 -v -run TestWindowsChecksLive ./internal/agent

@@ -7,7 +7,8 @@ status change is recorded in the activity log.
 ## Built-in hardware checks
 
 These run on Linux. On macOS, Windows and the BSDs, the agent checks SSD/HDD SMART health (through
-`smartctl --scan-open`) and disk space.
+`smartctl --scan-open`) and disk space. Windows has its own checks too; they are listed
+[below](#windows).
 
 
 | Check | What it reads | Flags |
@@ -24,6 +25,51 @@ These run on Linux. On macOS, Windows and the BSDs, the agent checks SSD/HDD SMA
 | Temperature | thermal zones | 80°C / 90°C (configurable) |
 | Power | Raspberry Pi firmware throttling flags | under-voltage now or since boot, throttling |
 | Battery | power-supply class | battery health problems, low charge on battery power |
+
+### Windows
+
+Every 15 minutes the agent runs one read-only PowerShell script (Windows PowerShell 5.1, which every
+supported Windows has):
+
+| Check | What it reads | Flags |
+|---|---|---|
+| `bitlocker C:` (one per fixed drive) | `Get-BitLockerVolume` | warning: not encrypted, protection suspended, being decrypted. Encrypting is ok. Unknown on editions without BitLocker (Home). |
+| `defender` | `Get-MpComputerStatus` | critical: antivirus off. Warning: real-time protection off, definitions over 7 days old, status unavailable. Passive mode (another antivirus is active) is ok. |
+| `eventlog disk` | System log, last 24 hours: errors from `disk`, `Ntfs`, the storage drivers, `volmgr`, `partmgr` | warning; critical at 20 or more |
+| `eventlog shutdown` | Kernel-Power 41 and EventLog 6008 (counted once per shutdown) | warning |
+| `eventlog crash` | bug check 1001 (blue screen) | warning |
+| `eventlog hardware` | WHEA-Logger | warning; critical for a fatal error |
+| `certificates LocalMachine\My` | machine certificates that have a private key; for a renewed certificate, only the newest with that subject | warning within 30 days; critical within 7 days or expired |
+
+Each check reports the event count, days left or encryption percentage as its value, so they appear
+in the history charts. The latest event's source and first line are in the check's details. Other
+System log errors aren't flagged, because most machines log some all the time (a driver that
+doesn't load, a service that times out).
+
+Settings go under `health.windows` in the agent config:
+
+```json
+{
+  "health": {
+    "windows": {
+      "encryption_optional": true,
+      "defender_optional": false,
+      "certificate_warn_days": 45,
+      "ignore_certificates": ["CN=old-test", "3A1F9C0E8B2D4F6A7C9E1B3D5F7A9C0E2B4D6F8A"]
+    }
+  }
+}
+```
+
+- `encryption_optional`: for fleets that don't use BitLocker. Unencrypted drives are reported as
+  ok.
+- `defender_optional`: for machines whose other antivirus turns Defender off entirely. Most leave
+  Defender in passive mode, which is ok anyway.
+- `ignore_certificates`: matches a subject substring or a thumbprint.
+
+These checks are tested against recorded PowerShell output on every build. The Platforms workflow
+runs the real script on a hosted Windows Server VM, both on its own and from the installed service.
+They have not been run on physical Windows machines.
 
 Android agents report battery health, charge and temperature; device thermal status; storage space; and
 memory. Android doesn't let apps read flash wear. Thresholds and exceptions go in the agent config's

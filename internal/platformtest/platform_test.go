@@ -100,6 +100,9 @@ func TestPlatform(t *testing.T) {
 		return false
 	})
 	t.Logf("enrolled %s in %s", e.device, time.Since(start).Round(time.Second))
+	if runtime.GOOS == "windows" && legacy == "" {
+		e.checkWindowsHealth()
+	}
 	pid := e.servicePID()
 	if e.hardened() {
 		e.checkSandbox(pid)
@@ -181,6 +184,35 @@ func TestPlatform(t *testing.T) {
 	})
 	if e.mode == "install" {
 		e.uninstall()
+	}
+}
+
+// checkWindowsHealth waits for the service (LocalSystem) to report the
+// Windows checks: the PowerShell probe ran and its output was read.
+func (e *env) checkWindowsHealth() {
+	wantChecks := []string{"defender", "eventlog disk", "eventlog shutdown", "eventlog crash", "eventlog hardware", `certificates LocalMachine\My`}
+	var health []any
+	e.waitFor("the Windows checks (BitLocker, Defender, event log, certificate store)", func() bool {
+		health, _ = e.getDevice()["health"].([]any)
+		have := map[string]bool{}
+		for _, h := range health {
+			c, _ := h.(map[string]any)
+			n, _ := c["name"].(string)
+			have[n] = true
+			if n == "windows" {
+				e.t.Fatalf("the Windows checks failed in the service: %v", c["message"])
+			}
+		}
+		for _, n := range wantChecks {
+			if !have[n] {
+				return false
+			}
+		}
+		return true
+	})
+	for _, h := range health {
+		c, _ := h.(map[string]any)
+		e.t.Logf("health %-32v %-8v %v", c["name"], c["status"], c["message"])
 	}
 }
 

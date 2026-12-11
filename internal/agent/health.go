@@ -33,6 +33,9 @@ type HealthConfig struct {
 	Smartctl string `json:"smartctl,omitempty"`
 	// IgnoreDevices skips block devices by name, e.g. ["sdz"].
 	IgnoreDevices []string `json:"ignore_devices,omitempty"`
+	// Windows tunes the BitLocker, Defender, event log and certificate
+	// store checks (Windows only).
+	Windows WindowsHealthConfig `json:"windows,omitempty"`
 }
 
 func (h *HealthConfig) defaults() {
