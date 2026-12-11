@@ -5,7 +5,7 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is in progress: P5-1 (vulnerability inventory), P5-2 (snapshots and replacement restore) and P5-3 (site artifact cache) and P5-4 (predictive maintenance trends) are done. Next: the other P5 items (declarative configuration, structured deployment workflows).
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done except signed offline bundles for air-gapped sites. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). Next: signed offline bundles, then the remaining P7 items and the final audit.
 
 ## Log
 
@@ -39,6 +39,20 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   (`store.RecordCheckIn`); the check-in count is one conditional UPDATE when it moves on (the
   transaction only for a first count or one going back); `ClaimActions` asks a read connection
   whether anything waits before taking the writer. 8 mutations of these fast paths, all killed.
+- **Measuring honestly:** the first "before" run (p99 2.5 s) was one run, and the first runs
+  after the changes looked no better at p99 (one stalled for 6.7 s, at 5 GB). Repeating them
+  showed every build, before and after, stalling for seconds now and then. Not the read
+  connections (a build without them stalled too) and not checkpoints (under 1% of CPU); with no
+  rollout the stalls went. **Cause:** when a rollout stage starts, every check-in arriving before
+  the stage's size was known worked it out itself, each copying all 25,000 devices: hundreds at
+  once. Now one sizes it and the rest wait for its answer (`sizeStage`);
+  `TestStageSizedOnceForConcurrentCheckIns` (sized 30 times without the fix; a waiter ignoring
+  the answer got different offers, caught after the first version of the test missed it).
+- **Result** (alternating builds, three runs each, rollout on): heartbeat p95 18–558 ms → 6–12 ms,
+  p99 655–2,615 ms → 21–626 ms, max 1.5–5.0 s → 0.3–1.7 s, update reports p99 104–747 ms →
+  9–11 ms, peak RSS 0.9–2.4 GB → 411–447 MB, CPU 103–119% → 88–99%. The database is 12 MB larger
+  (WAL). CI run 48792070636 green on the read connections and check-in writes; run 48795690838 for
+  the stage sizing fix was still running when this was written.
 - **Bug found on the way:** `TestForecastsFromHistory` failed on the commits before this work
   depending on the time of day. A forecast's severity came from its unrounded days while alert
   rules compare the rounded ones, so a disk forecast of 7.04 days ("7.0", threshold 7) fired a

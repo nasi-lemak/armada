@@ -278,7 +278,18 @@ offline bundles for air-gapped sites (listed in the compatibility matrix) are no
 Optional PostgreSQL backend, leader election and multi-replica operation (see `docs/scaling.md`),
 external KMS, Terraform/OpenTofu provider. First, within one server (measured as the limit at
 25,000 devices): one transaction per check-in, a read-only connection pool, and in-memory device
-authentication. Status: todo.
+authentication.
+
+Status: in progress.
+- Done (within one server): device keys checked in memory, kept in step with rotation,
+  retirement and deletion (`internal/store/keyindex.go`); reads on 4 read-only connections; a
+  check-in's device row and health in one write, the check-in count in one statement, action
+  claims only when something waits; a rollout stage that has just started sized once instead of
+  by every check-in arriving meanwhile (the cause of multi-second stalls at 25,000 devices).
+  Measured before and after in `docs/operations.md#capacity`: check-in p99 at 25,000 devices from
+  655–2,615 ms to 21–626 ms.
+- Remaining: batching check-in writes across devices if one server must go further; then the
+  multi-replica work (PostgreSQL, leader election, external KMS) and the Terraform provider.
 
 ## P7 — Release preparation
 

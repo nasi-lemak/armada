@@ -7,11 +7,11 @@ what that handles, and what would change to run several replicas.
 ## What one server handles
 
 - **Measured** (operations.md#capacity): 10,000 devices at the default 30-second heartbeat answer
-  99% of check-ins within 15 ms using half a core. 25,000 run without errors, but 1% of check-ins
-  wait over a second.
-- SQLite in WAL mode, used through **one connection**. A check-in is a handful of small queries and
-  two writes, each taking that connection in turn. At 25,000 devices (833 check-ins a second) the
-  queue for it is the limit, not the CPU.
+  99% of check-ins within 15 ms using half a core. 25,000 run without errors; after the P6 changes
+  below, 99% of check-ins answer within 21–626 ms over three runs (655–2,615 ms before).
+- SQLite in WAL mode: **one writing connection** and 4 read-only ones. A check-in is a handful of
+  small reads and two writes; the writes take the writer in turn. At 25,000 devices (833 check-ins
+  a second) the queue for the writer is the limit, not the CPU.
 - Push connections are cheap: one idle HTTP request per device (a goroutine, a socket, roughly
   50 KB measured).
 - Artifacts stream from disk with range support. Delta updates cut transfer volume a lot.
@@ -36,7 +36,11 @@ For most fleets the right first step is a bigger machine and a tested restore, n
    connection whether anything waits. Of the four writer uses every check-in made (count, device
    row, health, action claim), two remain, and its reads no longer use the writer at all.
 
-Measured before and after: see [operations.md](operations.md#capacity).
+Measured before and after (operations.md#capacity): at 25,000 devices the check-in p95 went from
+18–558 ms to 6–12 ms and p99 from 655–2,615 ms to 21–626 ms, peak memory from 0.9–2.4 GB to under
+450 MB. Most of the tail was not the database: a rollout stage that had just started was sized by
+every check-in arriving before the first answer (hundreds at once, each copying every device). It
+is now sized once.
 
 What remains is the writer: every check-in still writes its device row and its count, one at a
 time. Batching those writes (one transaction for many devices' check-ins) is the next step if a

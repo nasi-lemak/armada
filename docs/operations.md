@@ -389,10 +389,32 @@ three minutes a rollout reaches its first stages only: stages advance on evidenc
 not load.
 
 - **Up to 10,000 devices:** check-ins answer in a millisecond or two, and 99% within 15 ms.
-- **25,000 devices:** nothing fails, but 1% of check-ins wait over a second. Check-ins queue for
-  the database's one connection. Devices retry, and a 30-second heartbeat has room for that, but
-  this is the limit of one SQLite server on this hardware. A faster disk and CPU move it; scaling.md
-  says what would remove it.
+- **25,000 devices** (the row above is from before the P6 changes below): 99% of check-ins now
+  answer within 21–626 ms, with no errors. Check-ins still queue for the database's one writer, so
+  the slowest 1% varies from run to run; devices retry, and a 30-second heartbeat has room for
+  that. [scaling.md](scaling.md) says what comes next.
+
+**25,000 devices before and after P6** (same machine, the build before and after, alternating, three
+two-minute runs each, no push, a rollout to every device; ranges are over the three runs):
+
+| | Before | After |
+|---|---|---|
+| Heartbeat p50 | 1.4–1.9 ms | 0.9–1.0 ms |
+| Heartbeat p95 | 18–558 ms | 6–12 ms |
+| Heartbeat p99 | 655–2,615 ms | 21–626 ms |
+| Heartbeat max | 1.5–5.0 s | 0.3–1.7 s |
+| Update report p99 | 104–747 ms | 9–11 ms |
+| Dashboard device list p99 | 623–1,153 ms | 578–709 ms |
+| Server CPU | 103–119% | 88–99% |
+| Peak RSS | 0.9–2.4 GB | 411–447 MB |
+| Database (with its WAL) | 58 MB | 70 MB |
+
+What changed: device keys are checked in memory; reads run on 4 read-only connections beside the
+writer; a check-in writes its device row and health together and takes the writer for fewer steps;
+and a rollout stage that has just started is sized once instead of by every check-in arriving
+meanwhile (at 25,000 devices that was hundreds at once, each copying every device: the multi-second
+stalls and the 2.4 GB). The database is larger by the WAL left from enrollment, which the read
+connections keep SQLite from reusing at once; it is capped back to 16 MB when reused.
 - **Push connections** each hold a socket: the server needs an open-file limit well above the
   number of devices. `deploy/armada-server.service` and `deploy/docker-compose.yml` set 65,536;
   set it yourself elsewhere (`docker run --ulimit nofile=65536`). The test machine's limit

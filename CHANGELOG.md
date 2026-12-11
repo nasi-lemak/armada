@@ -105,6 +105,13 @@ verified and how.
   card on each device show findings with severity and the fixing version
   ([docs/vulnerabilities.md](docs/vulnerabilities.md)).
 
+### Performance
+- At 25,000 devices, 99% of check-ins answer within 21–626 ms instead of 655–2,615 ms, and the
+  server peaks under 450 MB instead of up to 2.4 GB (three runs each, before and after). Device
+  keys are checked in memory, reads run beside the writer on read-only connections, a check-in
+  writes less, and a rollout stage that has just started is sized once rather than by every
+  check-in arriving meanwhile, which stalled check-ins for seconds on large fleets.
+
 ### Verification
 - Fault-injection tests for the agent and server restarts mid-rollout.
 - Platforms workflow: real installs on Linux (both profiles), macOS and Windows.
