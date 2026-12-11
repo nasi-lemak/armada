@@ -57,9 +57,37 @@ counts.
 - **Other label keys:** to offer different keys, start the server with `-group-labels client,site`
   (default `customer,project`).
 
+## What needs attention
+
+The first section of the overview answers four questions: what is broken, which customers it touches,
+what waits for approval and what to do next. Each line has a severity written out (critical,
+warning, info), a count, the customers it touches (most affected first) and a **Next:** step with a
+link to the page where you take it. Critical lines come first:
+
+| Line | Severity | When |
+|---|---|---|
+| Identity in question | critical | two copies of a device seem to be checking in, or its hardware changed |
+| Alerts firing | critical / warning | by the alert's severity; says how many are acknowledged |
+| Critical health | critical | a device's health check fails |
+| Devices offline | warning; critical when every device of a customer is offline | an outage at one site reads as one problem, not one per device |
+| Certificates | critical (expired, renewal failed) / warning (expiring within 30 days, waiting for the client) | |
+| Rollout paused / can't advance | warning | with the reason, e.g. the safety check that isn't met |
+| Waiting for approval | warning | says whether you can approve it or must ask someone else |
+| Deployment freeze | info | which devices and why |
+| Alert notifications given up on or stuck | warning | people may not have been told |
+| Backups | warning / critical (admins) | shown in its own banner with **Back up now** |
+
+Under the list, **Affected customers** counts, per customer, active devices, offline devices,
+critical health, firing alerts and devices whose identity is in question.
+
+Client accounts see only their own devices' lines: nothing about other customers, rollouts, freezes or
+notification delivery. Pick a customer or project above to narrow it. `armadactl attention` prints the
+same list and exits non-zero when anything is critical (`--strict`: when anything is listed), so it can
+feed a monitoring check. The API is `GET /api/v1/attention`.
+
 ## Needs attention
 
-The overview shows, for the devices in view:
+Further down, the overview shows, for the devices in view:
 
 - **Software not on the latest version:**
   - per package, how many devices run the newest release for their channel and platform;

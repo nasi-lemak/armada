@@ -105,6 +105,43 @@ function insightsSection() {
   return { el, load };
 }
 
+// actionList answers the overview's first questions: what is broken,
+// which customers it touches, what waits for approval and what to do next
+// (GET /api/v1/attention). Most urgent first; the severity is written out,
+// not only coloured.
+function actionList() {
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  const el = h('section', { class: 'card mb', 'aria-label': 'What needs attention', 'data-section': 'actions' });
+  async function load() {
+    const a = await api('GET', '/api/v1/attention').catch(() => null);
+    if (!a) return;
+    // Backups have their own callout with a "Back up now" button.
+    const items = a.items.filter(it => it.kind !== 'backup');
+    const head = h('div', { class: 'page-head' }, h('h2', {}, 'What needs attention'),
+      h('span', { class: 'muted small' }, 'checked ' + ago(a.checked_at)));
+    if (!items.length) {
+      replace(el, head, h('p', { class: 'attn-clear' }, badge('ok'), ' Nothing needs anyone right now: no alerts firing, every device online and healthy, no rollout waiting or stuck.'));
+      return;
+    }
+    const row = it => h('li', { class: 'attn-item attn-' + it.severity, 'data-kind': it.kind },
+      h('div', { class: 'attn-title' }, badge(it.severity), ' ',
+        it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title)),
+      it.detail ? h('div', { class: 'muted' }, it.detail) : null,
+      it.customers && it.customers.length ? h('div', { class: 'small' }, (a.customer_label ? cap(a.customer_label) + 's' : 'Customers') + ': ' +
+        it.customers.slice(0, 5).join(', ') + (it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : '')) : null,
+      h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action));
+    const custs = a.customers.slice(0, 8);
+    replace(el, head,
+      h('ul', { class: 'attn-list' }, items.map(row)),
+      custs.length > 1 ? h('details', { class: 'mt' }, h('summary', {}, `Affected ${a.customer_label || 'customer'}s (${a.customers.length})`),
+        table([cap(a.customer_label || 'customer'), 'Active devices', 'Offline', 'Critical health', 'Alerts firing', 'Identity in question'],
+          custs.map(c => h('tr', {},
+            h('td', {}, c.customer ? h('a', { href: '#/devices?q=' + encodeURIComponent(a.customer_label + '=' + c.customer) }, c.customer) : h('span', { class: 'muted' }, '(no customer)')),
+            h('td', {}, c.devices), h('td', {}, c.offline), h('td', {}, c.health_critical), h('td', {}, c.alerts), h('td', {}, c.identity))))) : null);
+  }
+  return { el, load };
+}
+
 async function viewOverview(root) {
   const fleetHist = fleetHistorySection();
   fleetHist.el.classList.add('fleet-only');
@@ -116,12 +153,14 @@ async function viewOverview(root) {
   const backupWarning = h('div', {});
   const setupNotice = h('div', {});
   const attention = insightsSection();
+  const actions = actionList();
   const viewName = sortedEntries(view).map(([, v]) => v).join(' · ');
   append(root,
     pageHead(viewName ? viewName : 'Fleet overview', viewName ? 'Only these devices: ' + viewText().replace(/;/g, ', ') : null),
     certWarning,
     backupWarning,
     setupNotice,
+    actions.el,
     stats,
     attention.el,
     fleetHist.el,
@@ -146,6 +185,7 @@ async function viewOverview(root) {
   async function refresh() {
     if (fleetWide()) fleetHist.load();
     attention.load();
+    actions.load();
     const [sum, active, events] = await Promise.all([
       api('GET', '/api/v1/summary'),
       fleetWide() ? api('GET', '/api/v1/deployments?status=scheduled,running,paused') : [],

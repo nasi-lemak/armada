@@ -544,3 +544,13 @@ dialog.stepup { border: 1px solid var(--border); border-radius: 10px; background
 dialog.stepup::backdrop { background: rgba(16, 24, 40, .45); }
 dialog.stepup label { display: block; }
 dialog.stepup input { width: 100%; }
+
+/* Overview: what needs attention */
+.attn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.attn-item { border-left: 3px solid var(--border); padding: 6px 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 2px; }
+.attn-item.attn-critical { border-left-color: var(--bad); }
+.attn-item.attn-warning { border-left-color: var(--warn); }
+.attn-item.attn-info { border-left-color: var(--accent); }
+.attn-title a, .attn-title strong { font-weight: 600; }
+.attn-next { font-size: 12.5px; }
+.attn-clear { margin: 0; }

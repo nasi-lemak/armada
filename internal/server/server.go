@@ -695,6 +695,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/labels", s.handleLabels)
 	viewer(scopedOK, "GET /api/v1/groupings", s.handleGroupings)
 	viewer(scopedOK, "GET /api/v1/insights", s.handleInsights)
+	viewer(scopedOK, "GET /api/v1/attention", s.handleAttention)
 	viewer(scopedOK, "GET /api/v1/devices/{id}/outages", s.handleDeviceOutages)
 	viewer(scopedOK, "GET /api/v1/openapi.json", s.handleOpenAPI)
 	viewer(scopedOK, "GET /api/v1/event-hooks", s.handleListHooks)

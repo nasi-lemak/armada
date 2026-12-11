@@ -1,0 +1,414 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/nasi-lemak/armada/internal/api"
+)
+
+// handleAttention answers the overview's first question: what needs
+// someone now, who it touches and what to do next.
+func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
+	a, err := s.attention(r.Context(), principalFrom(r.Context()))
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+// customerTally counts problems per customer for one kind of item.
+type customerTally map[string]int
+
+func (t customerTally) add(c string) { t[c]++ }
+
+// top names the customers most affected first ("" is shown as "no customer").
+func (t customerTally) top() []string {
+	out := make([]string, 0, len(t))
+	for c := range t {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if t[out[i]] != t[out[j]] {
+			return t[out[i]] > t[out[j]]
+		}
+		return out[i] < out[j]
+	})
+	for i, c := range out {
+		if c == "" {
+			out[i] = "(no customer)"
+		}
+	}
+	return out
+}
+
+// attention gathers what p may see. It reads the device list from memory
+// and a few small tables, so the overview can refresh it often.
+func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, error) {
+	now := s.now()
+	a := &api.Attention{CheckedAt: now.UTC(), Items: []api.AttentionItem{}, Customers: []api.CustomerImpact{}, CustomerLabel: s.cfg.CustomerLabel}
+	label := s.cfg.CustomerLabel
+	customerOf := func(d *api.Device) string {
+		if label == "" || d == nil {
+			return ""
+		}
+		return d.Labels[label]
+	}
+
+	devs, err := s.store.ListDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := s.store.IdentityAlerts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inView := map[string]*api.Device{} // every non-retired device p sees
+	impact := map[string]*api.CustomerImpact{}
+	imp := func(c string) *api.CustomerImpact {
+		if impact[c] == nil {
+			impact[c] = &api.CustomerImpact{Customer: c}
+		}
+		return impact[c]
+	}
+	offline, critical, ident := customerTally{}, customerTally{}, customerTally{}
+	var identDevs []*api.Device
+	for _, d := range devs {
+		if !p.inView(d) || d.Lifecycle == api.LifecycleRetired {
+			continue
+		}
+		s.decorate(d)
+		inView[d.ID] = d
+		if identity[d.ID] != nil {
+			ident.add(customerOf(d))
+			imp(customerOf(d)).Identity++
+			identDevs = append(identDevs, d)
+		}
+		if d.ParentID != "" || d.Lifecycle != api.LifecycleActive {
+			continue // peripherals and stock aren't expected to be online
+		}
+		c := imp(customerOf(d))
+		c.Devices++
+		if d.Status != api.DeviceOnline {
+			offline.add(customerOf(d))
+			c.Offline++
+		}
+		if d.Health == api.HealthCritical {
+			critical.add(customerOf(d))
+			c.HealthCritical++
+		}
+	}
+	add := func(it api.AttentionItem, t customerTally) {
+		if label != "" && t != nil {
+			it.Customers = t.top()
+		}
+		a.Items = append(a.Items, it)
+	}
+	deviceLink := func(list []*api.Device, all string) string {
+		if len(list) == 1 {
+			return "#/devices/" + list[0].ID
+		}
+		return all
+	}
+
+	// A device whose identity is in question may be a stolen copy.
+	if n := len(identDevs); n > 0 {
+		sort.Slice(identDevs, func(i, j int) bool { return identDevs[i].Name < identDevs[j].Name })
+		add(api.AttentionItem{Kind: "identity", Severity: api.AttentionCritical, Count: n,
+			Title:  countOf(n, "device's identity is in question", "devices' identities are in question"),
+			Detail: "Two copies seem to be checking in, or the hardware changed: " + listSome(deviceNames(identDevs), 5) + ".",
+			Action: "Check the device; if its key was copied, rotate it or retire the device, then clear the alert.",
+			Link:   deviceLink(identDevs, "#/devices")}, ident)
+	}
+
+	// Firing alerts, the critical ones first.
+	firing, err := s.store.ListAlerts(ctx, true, 10000)
+	if err != nil {
+		return nil, err
+	}
+	firing = s.visibleAlerts(ctx, p, firing)
+	bySev := map[string][]*api.Alert{}
+	alertCust := map[string]customerTally{}
+	for _, al := range firing {
+		if al.DeviceID != "" {
+			d := inView[al.DeviceID]
+			if d == nil && p.viewing() {
+				continue // outside the picked customer or project
+			}
+			imp(customerOf(d)).Alerts++
+			if alertCust[al.Severity] == nil {
+				alertCust[al.Severity] = customerTally{}
+			}
+			alertCust[al.Severity].add(customerOf(d))
+		}
+		bySev[al.Severity] = append(bySev[al.Severity], al)
+	}
+	for _, sev := range []string{"critical", "warning"} {
+		list := bySev[sev]
+		if len(list) == 0 {
+			continue
+		}
+		acked := 0
+		var names []string
+		for _, al := range list {
+			if al.AckedBy != "" {
+				acked++
+			}
+			names = append(names, al.Summary)
+		}
+		detail := listSome(names, 3) + "."
+		if acked > 0 {
+			detail += fmt.Sprintf(" %d acknowledged.", acked)
+		}
+		severity := api.AttentionCritical
+		if sev == "warning" {
+			severity = api.AttentionWarning
+		}
+		action := "Acknowledge them so others know you're on it, and follow each alert's runbook."
+		if acked == len(list) {
+			action = "Everyone's alerted and someone is on each; check on progress."
+		}
+		add(api.AttentionItem{Kind: "alerts", Severity: severity, Count: len(list),
+			Title:  countOf(len(list), sev+" alert firing", sev+" alerts firing"),
+			Detail: detail, Action: action, Link: "#/monitoring"}, alertCust[sev])
+	}
+
+	if n := len(critical); n > 0 {
+		total := 0
+		for _, c := range critical {
+			total += c
+		}
+		add(api.AttentionItem{Kind: "health", Severity: api.AttentionCritical, Count: total,
+			Title:  countOf(total, "device in critical health", "devices in critical health"),
+			Action: "Open each device's Health tab to see which check fails.",
+			Link:   "#/devices?health=critical"}, critical)
+	}
+
+	// Offline devices. A customer with every device offline points to a
+	// site or network outage rather than many separate faults.
+	if len(offline) > 0 {
+		total := 0
+		var down []string
+		for c, n := range offline {
+			total += n
+			if ci := impact[c]; label != "" && c != "" && ci.Devices >= 2 && n == ci.Devices {
+				down = append(down, c)
+			}
+		}
+		sort.Strings(down)
+		it := api.AttentionItem{Kind: "offline", Severity: api.AttentionWarning, Count: total,
+			Title:  countOf(total, "device offline", "devices offline"),
+			Action: "Check whether they're powered and connected; the device page shows when each was last seen and why it dropped.",
+			Link:   "#/devices?status=offline"}
+		if len(down) > 0 {
+			it.Severity = api.AttentionCritical
+			it.Detail = fmt.Sprintf("Every device of %s is offline: likely a site or network outage, not %d separate faults.", listSome(down, 3), total)
+			it.Action = "Contact the site about power and internet first; the devices will catch up when they're back."
+		}
+		add(it, offline)
+	}
+
+	// Certificates expired or failing to renew, then expiring soon.
+	certs, err := s.certInsights(ctx, inView)
+	if err != nil {
+		return nil, err
+	}
+	if n := certs.Expired + certs.Failed; n > 0 {
+		t := customerTally{}
+		for _, c := range certs.Items {
+			if (c.DaysLeft != nil && *c.DaysLeft < 0) || (c.Renewal != nil && c.Renewal.Status == "failed") {
+				t.add(customerOf(inView[c.DeviceID]))
+			}
+		}
+		add(api.AttentionItem{Kind: "certificates", Severity: api.AttentionCritical, Count: n,
+			Title:  strings.Join(nonEmpty(countIf(certs.Expired, "certificate expired", "certificates expired"), countIf(certs.Failed, "renewal failed", "renewals failed")), ", "),
+			Action: "Renew them now: services using them may already refuse connections.",
+			Link:   "#/certificates"}, t)
+	}
+	if n := certs.Expiring + certs.Waiting; n > 0 {
+		add(api.AttentionItem{Kind: "certificates", Severity: api.AttentionWarning, Count: n,
+			Title: strings.Join(nonEmpty(countIf(certs.Expiring, "certificate expiring within 30 days", "certificates expiring within 30 days"),
+				countIf(certs.Waiting, "waiting for the client's signed certificate", "waiting for the client's signed certificates")), ", "),
+			Action: "Start the renewals, or chase the client for the signed certificates.",
+			Link:   "#/certificates"}, nil)
+	}
+
+	// Fleet-wide matters: rollouts, freezes, notifications, backups.
+	if !p.scoped() {
+		if err := s.attentionFleet(ctx, p, now, a); err != nil {
+			return nil, err
+		}
+	}
+
+	if label != "" {
+		for _, c := range impact {
+			if c.Offline+c.HealthCritical+c.Alerts+c.Identity > 0 {
+				a.Customers = append(a.Customers, *c)
+			}
+		}
+		score := func(c api.CustomerImpact) int { return c.Offline + c.HealthCritical + c.Alerts + 3*c.Identity }
+		sort.Slice(a.Customers, func(i, j int) bool {
+			if score(a.Customers[i]) != score(a.Customers[j]) {
+				return score(a.Customers[i]) > score(a.Customers[j])
+			}
+			return a.Customers[i].Customer < a.Customers[j].Customer
+		})
+	}
+	rank := map[string]int{api.AttentionCritical: 0, api.AttentionWarning: 1, api.AttentionInfo: 2}
+	sort.SliceStable(a.Items, func(i, j int) bool { return rank[a.Items[i].Severity] < rank[a.Items[j].Severity] })
+	return a, nil
+}
+
+// attentionFleet adds what only fleet-wide accounts see.
+func (s *Server) attentionFleet(ctx context.Context, p *principal, now time.Time, a *api.Attention) error {
+	deps, err := s.store.ListDeployments(ctx, api.DeploymentAwaitingApproval, api.DeploymentRunning, api.DeploymentPaused)
+	if err != nil {
+		return err
+	}
+	depLink := func(list []*api.Deployment) string {
+		if len(list) == 1 {
+			return "#/deployments/" + list[0].ID
+		}
+		return "#/deployments"
+	}
+	var waiting, paused, blocked []*api.Deployment
+	var pausedWhy, blockedWhy []string
+	for _, d := range deps {
+		switch d.Status {
+		case api.DeploymentAwaitingApproval:
+			waiting = append(waiting, d)
+		case api.DeploymentPaused:
+			paused = append(paused, d)
+			why := d.Name
+			if d.StatusReason != "" {
+				why += ": " + d.StatusReason
+			}
+			pausedWhy = append(pausedWhy, why)
+		case api.DeploymentRunning:
+			rel, err := s.store.GetRelease(ctx, d.ReleaseID)
+			if err != nil {
+				continue // its release was removed; the deployment page says so
+			}
+			pr, err := s.progression(ctx, d, rel, now)
+			if err != nil {
+				return err
+			}
+			if pr.Blocked != "" {
+				blocked = append(blocked, d)
+				blockedWhy = append(blockedWhy, d.Name+": "+pr.Blocked)
+			}
+		}
+	}
+	if n := len(paused); n > 0 {
+		a.Items = append(a.Items, api.AttentionItem{Kind: "deployment_paused", Severity: api.AttentionWarning, Count: n,
+			Title:  countOf(n, "rollout paused", "rollouts paused"),
+			Detail: listSome(pausedWhy, 3) + ".",
+			Action: "See which devices failed and why, then resume, roll back or abort.",
+			Link:   depLink(paused)})
+	}
+	if n := len(blocked); n > 0 {
+		a.Items = append(a.Items, api.AttentionItem{Kind: "deployment_blocked", Severity: api.AttentionWarning, Count: n,
+			Title:  countOf(n, "rollout can't advance", "rollouts can't advance"),
+			Detail: listSome(blockedWhy, 3) + ".",
+			Action: "The rollout page shows which safety check isn't met; wait for evidence, or fix the devices holding it up.",
+			Link:   depLink(blocked)})
+	}
+	if n := len(waiting); n > 0 {
+		var names, mine []string
+		for _, d := range waiting {
+			names = append(names, d.Name)
+			if p.user != nil && d.CreatedBy == p.user.Email {
+				mine = append(mine, d.Name)
+			}
+		}
+		action := "Someone other than its creator reviews and approves it on the Deployments page."
+		if len(mine) == n {
+			action = "You created " + map[bool]string{true: "it", false: "them"}[n == 1] + "; ask another operator to review and approve."
+		}
+		a.Items = append(a.Items, api.AttentionItem{Kind: "approval", Severity: api.AttentionWarning, Count: n,
+			Title:  countOf(n, "rollout waiting for approval", "rollouts waiting for approval"),
+			Detail: listSome(names, 3) + ".", Action: action, Link: depLink(waiting)})
+	}
+
+	freezes, err := s.activeFreezes(ctx, now)
+	if err != nil {
+		return err
+	}
+	if n := len(freezes); n > 0 {
+		var why []string
+		for _, f := range freezes {
+			scope := describeSelector(f.Selector)
+			if scope == "" {
+				scope = "every device"
+			}
+			why = append(why, scope+" ("+f.Reason+")")
+		}
+		a.Items = append(a.Items, api.AttentionItem{Kind: "freeze", Severity: api.AttentionInfo, Count: n,
+			Title:  countOf(n, "deployment freeze in force", "deployment freezes in force"),
+			Detail: "No new installs start for " + listSome(why, 3) + ".",
+			Action: "Lift it on the Deployments page once the reason is over.",
+			Link:   "#/deployments"})
+	}
+
+	ob, err := s.store.NotificationOutboxStats(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !ob.LastDead.IsZero() && now.Sub(ob.LastDead) < 24*time.Hour:
+		a.Items = append(a.Items, api.AttentionItem{Kind: "notifications", Severity: api.AttentionWarning, Count: ob.Dead,
+			Title:  countOf(ob.Dead, "alert notification given up on", "alert notifications given up on"),
+			Detail: "The latest " + ago(now, ob.LastDead) + ": people may not have been told about alerts.",
+			Action: "See which channel fails and why, fix it, then retry them.",
+			Link:   "#/monitoring"})
+	case !ob.OldestPending.IsZero() && now.Sub(ob.OldestPending) > notifyBacklogWarn:
+		a.Items = append(a.Items, api.AttentionItem{Kind: "notifications", Severity: api.AttentionWarning, Count: ob.Pending,
+			Title:  countOf(ob.Pending, "alert notification waiting", "alert notifications waiting"),
+			Detail: fmt.Sprintf("The oldest for %s: a channel keeps failing.", now.Sub(ob.OldestPending).Round(time.Minute)),
+			Action: "See which channel fails and why.",
+			Link:   "#/monitoring"})
+	}
+
+	if p.fleetRole() == api.RoleAdmin {
+		if b := s.backupStatus(ctx); b != nil && b.Enabled && b.Warning != "" {
+			sev := api.AttentionWarning
+			if b.LastError != "" {
+				sev = api.AttentionCritical
+			}
+			a.Items = append(a.Items, api.AttentionItem{Kind: "backup", Severity: sev, Count: 1,
+				Title: "Backups need attention", Detail: b.Warning,
+				Action: "Fix the destination and run one now (armadactl backup run).", Link: "#/setup"})
+		}
+	}
+	return nil
+}
+
+func deviceNames(list []*api.Device) []string {
+	out := make([]string, len(list))
+	for i, d := range list {
+		out[i] = d.Name
+	}
+	return out
+}
+
+func countIf(n int, one, many string) string {
+	if n == 0 {
+		return ""
+	}
+	return countOf(n, one, many)
+}
+
+func nonEmpty(xs ...string) []string {
+	var out []string
+	for _, x := range xs {
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}

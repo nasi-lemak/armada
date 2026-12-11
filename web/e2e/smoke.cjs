@@ -132,6 +132,11 @@ async function visit(page, who, hash, expectHeading) {
     if (hash === '#/') {
       // The smoke server has no backups: the setup check says so on the overview.
       await admin.waitForSelector('#view a[href="#/setup"]', { timeout: 5000 }).catch(e => fail('overview: no setup check notice' + why(e)));
+      // What needs attention: the acme certificate expiring in 18 days, with a next step.
+      await admin.waitForSelector('#view [data-section="actions"] li[data-kind="certificates"] a[href="#/certificates"]', { timeout: 5000 })
+        .catch(e => fail('overview: the action list does not show the expiring certificate' + why(e)));
+      const actions = await admin.textContent('#view [data-section="actions"]').catch(() => '');
+      if (!actions.includes('Next:') || !actions.includes('warning')) fail(`overview action list: ${actions.slice(0, 300)}`);
     }
     if (hash === '#/setup') {
       const backups = await admin.textContent('#view tr[data-check="backups"]').catch(() => '');
@@ -346,6 +351,10 @@ async function visit(page, who, hash, expectHeading) {
   if ((await client.textContent('#view')).includes('Smoke maintenance')) fail('client sees vendor maintenance');
   await visit(client, 'client', '#/deployments');
   if (!(await client.evaluate(() => location.hash)).match(/^#\/?$/)) fail('client reached a fleet page');
+  // The client's overview lists only its own problems.
+  await client.waitForSelector('#view [data-section="actions"] li', { timeout: 5000 }).catch(e => fail('client overview: no action list' + why(e)));
+  const clientActions = await client.textContent('#view [data-section="actions"]').catch(() => '');
+  if (clientActions.includes('globex') || clientActions.includes('approval') || clientActions.includes('freeze')) fail(`client action list shows other customers or fleet matters: ${clientActions.slice(0, 300)}`);
 
   // RMA: the admin swaps acme's kiosk for the spare from the device page.
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');

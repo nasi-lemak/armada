@@ -117,6 +117,7 @@ armadactl webhooks retry <id>
 | `POST /api/v1/sites/report` | A site server's report (site token) |
 | `GET /api/v1/site/snapshot`, `GET /api/v1/site/central` | This server's snapshot (for export), and how its reports to the central one are doing |
 | `GET /api/v1/groupings` | Customers and projects (the `-group-labels` keys) among your devices, for the picker |
+| `GET /api/v1/attention` | What needs someone now, most urgent first: each item's severity, count, customers it touches and next step; customers most affected (only what the caller may see) |
 | `GET /api/v1/insights?range=7d` | What needs attention among the devices in view: software behind, certificates, disconnections |
 | `GET /api/v1/devices/{id}/outages` | A device's outages, with cause (network or restart) and the agent's last error |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1 document of the admin API |
