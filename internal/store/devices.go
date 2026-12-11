@@ -265,15 +265,42 @@ func (s *Store) listDevices(ctx context.Context, q string, args ...any) ([]*api.
 
 // RecordHeartbeat stores what a device reported.
 func (s *Store) RecordHeartbeat(ctx context.Context, id string, info api.DeviceInfo, m api.Metrics, pkgs map[string]string, status string, now time.Time) error {
-	infoJ, metricsJ, pkgsJ, seen := mustJSON(info), mustJSON(m), mustJSON(pkgs), ts(now)
+	return s.RecordCheckIn(ctx, id, CheckIn{Info: info, Metrics: m, Packages: pkgs, Status: status, At: now})
+}
+
+// CheckIn is what a device reported in a check-in.
+type CheckIn struct {
+	Info     api.DeviceInfo
+	Metrics  api.Metrics
+	Packages map[string]string
+	Status   string
+	At       time.Time
+	// Health, if not nil, replaces the device's check results (an empty
+	// list clears them).
+	Health []api.CheckResult
+}
+
+// RecordCheckIn stores a check-in, its health included, in one write.
+func (s *Store) RecordCheckIn(ctx context.Context, id string, c CheckIn) error {
+	infoJ, metricsJ, pkgsJ, seen := mustJSON(c.Info), mustJSON(c.Metrics), mustJSON(c.Packages), ts(c.At)
+	q, args := `UPDATE devices SET info=?, metrics=?, packages=?, agent_status=?, last_seen_at=?`, []any{infoJ, metricsJ, pkgsJ, c.Status, seen}
+	var health string
+	if c.Health != nil {
+		health = mustJSON(c.Health)
+		q, args = q+`, health=?`, append(args, health)
+	}
 	return s.writeDevice(id, func() error {
-		res, err := s.db.ExecContext(ctx, `UPDATE devices SET info=?, metrics=?, packages=?, agent_status=?, last_seen_at=? WHERE id=?`,
-			infoJ, metricsJ, pkgsJ, status, seen, id)
+		res, err := s.db.ExecContext(ctx, q+` WHERE id=?`, append(args, id)...)
 		if err != nil {
 			return err
 		}
 		return expectOne(res)
-	}, func(d *api.Device) { applyHeartbeat(d, infoJ, metricsJ, pkgsJ, status, seen) })
+	}, func(d *api.Device) {
+		applyHeartbeat(d, infoJ, metricsJ, pkgsJ, c.Status, seen)
+		if c.Health != nil {
+			applyHealth(d, health)
+		}
+	})
 }
 
 // SetDeviceInventory stores what people record about a device.

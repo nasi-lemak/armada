@@ -150,18 +150,29 @@ type ActionDelivery struct {
 // example because the check-in response was lost. Expired actions are
 // left for SweepActions.
 func (s *Store) ClaimActions(ctx context.Context, deviceID string, now time.Time, d ActionDelivery) ([]api.Action, error) {
+	where := ` FROM actions WHERE device_id=? AND (expires_at = 0 OR expires_at > ?) AND (status=?`
+	args := []any{deviceID, ts(now), api.ActionQueued}
+	if d.Acks {
+		where += ` OR (status=? AND acks=1 AND dispatched_at <= ?)`
+		args = append(args, api.ActionSent, ts(now.Add(-d.Lease)))
+	}
+	where += `)`
+	// Most check-ins have nothing waiting: find that out without taking
+	// the writer. (An action queued after this read goes at the next
+	// check-in, as one queued just after the claim would.)
+	var waiting int
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+where+`)`, args...).Scan(&waiting); err != nil {
+		return nil, err
+	}
+	if waiting == 0 {
+		return nil, nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	q := `SELECT ` + actionCols + ` FROM actions WHERE device_id=? AND (expires_at = 0 OR expires_at > ?) AND (status=?`
-	args := []any{deviceID, ts(now), api.ActionQueued}
-	if d.Acks {
-		q += ` OR (status=? AND acks=1 AND dispatched_at <= ?)`
-		args = append(args, api.ActionSent, ts(now.Add(-d.Lease)))
-	}
-	rows, err := tx.QueryContext(ctx, q+`) ORDER BY created_at`, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT `+actionCols+where+` ORDER BY created_at`, args...)
 	if err != nil {
 		return nil, err
 	}

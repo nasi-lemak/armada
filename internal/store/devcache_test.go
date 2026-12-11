@@ -181,6 +181,32 @@ func TestDeviceCacheFollowsWrites(t *testing.T) {
 			return s.SetDeviceHealth(ctx, "dev-a", []api.CheckResult{{Name: "disk /", Kind: "disk_space", Status: api.HealthWarning, Value: &v, Details: map[string]string{"mount": "/"}, CheckedAt: now}})
 		}},
 		{"health cleared", func() error { return s.SetDeviceHealth(ctx, "dev-b", nil) }},
+		{"check-in with health", func() error {
+			return s.RecordCheckIn(ctx, "dev-b", CheckIn{Info: api.DeviceInfo{OS: "linux", Hostname: "b"}, Status: "ok", At: now.Add(2 * time.Second),
+				Health: []api.CheckResult{{Name: "cpu", Status: api.HealthCritical, Message: "hot", CheckedAt: now}}})
+		}},
+		{"check-in keeps health", func() error {
+			if err := s.RecordCheckIn(ctx, "dev-b", CheckIn{Info: api.DeviceInfo{OS: "linux", Hostname: "b2"}, At: now.Add(3 * time.Second)}); err != nil {
+				return err
+			}
+			d, err := s.GetDevice(ctx, "dev-b")
+			if err != nil {
+				return err
+			}
+			if len(d.Checks) != 1 || d.Health != api.HealthCritical || d.Info.Hostname != "b2" {
+				return fmt.Errorf("after a check-in without health: checks %+v, health %q, hostname %q", d.Checks, d.Health, d.Info.Hostname)
+			}
+			return nil
+		}},
+		{"check-in clears health", func() error {
+			if err := s.RecordCheckIn(ctx, "dev-b", CheckIn{At: now.Add(4 * time.Second), Health: []api.CheckResult{}}); err != nil {
+				return err
+			}
+			if d, err := s.GetDevice(ctx, "dev-b"); err != nil || len(d.Checks) != 0 || d.Health != api.WorstHealth(nil) {
+				return fmt.Errorf("after an empty health report: %+v %v", d, err)
+			}
+			return nil
+		}},
 		{"license", func() error { return s.SetLicenseRevoked(ctx, "dev-a", true) }},
 		{"inventory", func() error {
 			return s.SetDeviceInventory(ctx, "dev-a", &api.Inventory{AssetTag: "A-1", Location: "till 3"})

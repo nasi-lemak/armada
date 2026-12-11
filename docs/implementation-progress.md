@@ -9,6 +9,42 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — P6 single-server scale: device keys in memory, read connections, fewer writes
+
+- **Baseline** (`tools/loadtest`, 25,000 devices, no push, 2 minutes, a 4-CPU container): the
+  profiles showed check-ins waiting for the database's one connection, not for CPU. The block
+  profile put 47% of the waiting on getting that connection; long dashboard reads (device list,
+  summary) held it for hundreds of milliseconds at a time.
+- **Device keys from memory** (`internal/store/keyindex.go`): a map from key hash to device,
+  loaded on first use. Rotation, retirement and deletion change it under one lock with their
+  database write; a generation counter makes a load or a lookup that read the database before a
+  change finished throw away what it read. Unknown hashes are looked up in the database (new
+  enrollments). Tests: every key change, a reopened store, a failed write, lookups racing changes
+  under the race detector, and a test hook that lands a change exactly between a lookup's read
+  and its keeping it. 12 mutations, all killed (the first version of the tests missed 4: the
+  race windows, and a deleted device's key left in the index, which the device lookup still
+  refused).
+- **Read connections** (`internal/store/store.go`, `sqlDB`): a SELECT outside a transaction runs
+  on one of 4 read-only connections (`query_only`); everything else on the one writer. WAL lets
+  them run alongside it. Checked that nothing depended on one connection: the device, group and
+  key caches already discard reads that raced a change; nothing holds a read open while writing
+  outside a transaction (that would have deadlocked before). The driver resets cached statements
+  when their rows close, so a read connection holds no old snapshot; `TestReadPool` checks reads
+  after writes from 4 goroutines, a read during an open write transaction (answers, without the
+  uncommitted change), that read connections can't write, and that `Close` waits for them.
+  `journal_size_limit` (16 MB) shrinks the WAL after reads kept it from being reused; sampled
+  over a 5-minute run, the WAL stayed at its high-water mark from enrollment (30 MB) and didn't
+  grow.
+- **Fewer writes per check-in:** the heartbeat and the health report are one UPDATE
+  (`store.RecordCheckIn`); the check-in count is one conditional UPDATE when it moves on (the
+  transaction only for a first count or one going back); `ClaimActions` asks a read connection
+  whether anything waits before taking the writer. 8 mutations of these fast paths, all killed.
+- **Bug found on the way:** `TestForecastsFromHistory` failed on the commits before this work
+  depending on the time of day. A forecast's severity came from its unrounded days while alert
+  rules compare the rounded ones, so a disk forecast of 7.04 days ("7.0", threshold 7) fired a
+  "within 7 days" alert at warning. Severity now follows the days as shown;
+  `TestForecastSeverityMatchesShownDays` checks the boundary over 4,000 series.
+
 ### 2026-12-11 — P5-6 structured deployment workflows (done)
 
 - **Agent:** `internal/agent/deploy.go` (`DeployConfig`), wired into `installPackage`,

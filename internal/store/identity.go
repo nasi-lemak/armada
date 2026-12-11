@@ -24,6 +24,16 @@ const regressionWindow = 24 * time.Hour
 // many check-ins went backwards within the window, counting this one (0
 // if this one moved forward or repeated the last one).
 func (s *Store) CheckInSequence(ctx context.Context, deviceID string, epoch, seq int64, now time.Time) (int, error) {
+	// The usual case, the count moving on, in one statement.
+	res, err := s.db.ExecContext(ctx, `UPDATE device_identity SET epoch = ?, seq = ? WHERE device_id = ? AND (? > epoch OR (? = epoch AND ? >= seq))`,
+		epoch, seq, deviceID, epoch, epoch, seq)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return 0, nil
+	}
+	// The device's first count, or one going back.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err

@@ -113,7 +113,13 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		return
 	}
 	wasOffline := now.Sub(dev.LastSeenAt) > s.cfg.OfflineAfter
-	if err := s.store.RecordHeartbeat(ctx, dev.ID, req.Info, req.Metrics, req.Packages, truncate(req.Status, 512), now); err != nil {
+	var checks []api.CheckResult // nil: not reported, keep the last
+	if req.Health != nil {
+		checks = cleanChecks(req.Health)
+	}
+	// The device row, health included, in one write.
+	if err := s.store.RecordCheckIn(ctx, dev.ID, store.CheckIn{Info: req.Info, Metrics: req.Metrics, Packages: req.Packages,
+		Status: truncate(req.Status, 512), At: now, Health: checks}); err != nil {
 		s.internalError(w, err)
 		return
 	}
@@ -130,11 +136,9 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		}
 	}
 	dev.Info, dev.Metrics, dev.Packages = req.Info, req.Metrics, req.Packages
-	if req.Health != nil {
-		if err := s.recordHealth(ctx, dev, req.Health); err != nil {
-			s.internalError(w, err)
-			return
-		}
+	if checks != nil {
+		s.healthEvents(ctx, dev, checks)
+		dev.Checks, dev.Health = checks, api.WorstHealth(checks)
 	}
 
 	s.recordHistory(ctx, dev, now)

@@ -21,7 +21,7 @@ var ErrConflict = errors.New("already exists")
 
 // Store wraps the SQLite database.
 type Store struct {
-	db        *sql.DB
+	db        *sqlDB
 	migration MigrationInfo
 	devs      deviceCache
 	keys      keyIndex
@@ -175,7 +175,10 @@ CREATE INDEX IF NOT EXISTS events_deployment ON events(deployment_id, id);
 
 // Open opens (and migrates) the database at path. Use ":memory:" for tests.
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	// The WAL grows while reads keep a checkpoint from finishing (a bulk
+	// enrollment, a long dashboard read); journal_size_limit shrinks the
+	// file back once it is reused.
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(16777216)"
 	if path == ":memory:" {
 		dsn = "file::memory:?_pragma=foreign_keys(1)"
 	}
@@ -187,7 +190,7 @@ func Open(path string) (*Store, error) {
 	// SQLite allows one writer at a time; a single connection avoids SQLITE_BUSY
 	// churn and keeps :memory: databases shared.
 	db.SetMaxOpenConns(1)
-	st := &Store{db: db}
+	st := &Store{db: &sqlDB{DB: db}}
 	migPath := path
 	if path == ":memory:" {
 		migPath = ""
@@ -196,7 +199,60 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if path != ":memory:" {
+		// Reads go to their own connections, which WAL lets run alongside
+		// the writer (an in-memory database has only the one).
+		read, err := sql.Open(cachedDriverName, "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		read.SetMaxOpenConns(readConns)
+		read.SetMaxIdleConns(readConns)
+		st.db.read = read
+	}
 	return st, nil
+}
+
+// readConns is the number of read-only connections. Reads are short; a few
+// let the dashboard's long ones run without holding up check-ins.
+const readConns = 4
+
+// sqlDB is the database's one writing connection, with statements that
+// only read (a SELECT outside a transaction) sent to a pool of read-only
+// connections instead.
+//
+// With SQLite's WAL, a read sees everything committed before it started,
+// so a read that follows a write sees it, as on one connection. What
+// changes is that a read no longer waits for writes, nor writes for reads,
+// so a read can start before a write commits and finish after it: caches
+// filled from reads (devices, groups, device keys) already discard what
+// they read when a change landed meanwhile.
+type sqlDB struct {
+	*sql.DB         // the writer
+	read    *sql.DB // nil: everything on the writer
+}
+
+func (d *sqlDB) forQuery(query string) *sql.DB {
+	if d.read != nil && isRead(query) {
+		return d.read
+	}
+	return d.DB
+}
+
+// isRead reports whether query is a SELECT. Anything else (PRAGMA,
+// WITH, ...) stays on the writer.
+func isRead(query string) bool {
+	q := strings.TrimLeft(query, " \t\r\n")
+	return len(q) > 6 && strings.EqualFold(q[:6], "SELECT") && strings.ContainsAny(q[6:7], " \t\r\n")
+}
+
+func (d *sqlDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return d.forQuery(query).QueryContext(ctx, query, args...)
+}
+
+func (d *sqlDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return d.forQuery(query).QueryRowContext(ctx, query, args...)
 }
 
 // Migration reports what Open did to the database schema.
@@ -212,11 +268,21 @@ func (s *Store) Migration() MigrationInfo { return s.migration }
 // returned. Close waits for that, so nothing touches the database files
 // once it returns: a restore, or a test, may remove them next.
 func (s *Store) Close() error {
-	err := s.db.Close()
-	for deadline := time.Now().Add(closeWait); s.db.Stats().OpenConnections > 0 && time.Now().Before(deadline); {
-		time.Sleep(2 * time.Millisecond)
+	dbs := []*sql.DB{s.db.DB}
+	if s.db.read != nil {
+		dbs = append(dbs, s.db.read)
 	}
-	return err
+	var errs []error
+	for _, db := range dbs {
+		errs = append(errs, db.Close())
+	}
+	deadline := time.Now().Add(closeWait)
+	for _, db := range dbs {
+		for db.Stats().OpenConnections > 0 && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // closeWait bounds how long Close waits for connections still in use.

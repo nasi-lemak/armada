@@ -13,8 +13,8 @@ import (
 	"github.com/nasi-lemak/armada/internal/store"
 )
 
-// recordHealth stores a device's check results and logs status changes.
-func (s *Server) recordHealth(ctx context.Context, dev *api.Device, checks []api.CheckResult) error {
+// cleanChecks bounds what a device reports about its health.
+func cleanChecks(checks []api.CheckResult) []api.CheckResult {
 	for i := range checks {
 		checks[i].Name = truncate(checks[i].Name, 128)
 		checks[i].Message = truncate(checks[i].Message, 1024)
@@ -25,6 +25,14 @@ func (s *Server) recordHealth(ctx context.Context, dev *api.Device, checks []api
 	if len(checks) > 500 {
 		checks = checks[:500]
 	}
+	if checks == nil {
+		checks = []api.CheckResult{}
+	}
+	return checks
+}
+
+// healthEvents records the checks whose status changed since dev's.
+func (s *Server) healthEvents(ctx context.Context, dev *api.Device, checks []api.CheckResult) {
 	prev := map[string]api.CheckResult{}
 	for _, c := range dev.Checks {
 		prev[c.Name] = c
@@ -44,11 +52,6 @@ func (s *Server) recordHealth(ctx context.Context, dev *api.Device, checks []api
 		}
 		s.event(ctx, "health."+c.Status, dev.ID, "", msg)
 	}
-	if err := s.store.SetDeviceHealth(ctx, dev.ID, checks); err != nil {
-		return err
-	}
-	dev.Checks, dev.Health = checks, api.WorstHealth(checks)
-	return nil
 }
 
 // monitorsFor returns the enabled monitors whose selector matches the device.

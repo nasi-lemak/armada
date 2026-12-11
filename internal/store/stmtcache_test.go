@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,7 +31,7 @@ func cacheState(t *testing.T, db *sql.DB, query string) (forQuery, total int) {
 
 func TestStatementCache(t *testing.T) {
 	s := openTest(t)
-	db, ctx := s.db, context.Background()
+	db, ctx := s.db.DB, context.Background() // the writer: the cache itself is under test
 	if _, err := db.ExecContext(ctx, `CREATE TABLE t (k INTEGER PRIMARY KEY, v TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +162,129 @@ func TestCloseWaitsForConnectionsInUse(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close didn't return after the connection came back")
 	}
-	if n := st.db.Stats().OpenConnections; n != 0 {
+	if n := st.db.Stats().OpenConnections + st.db.read.Stats().OpenConnections; n != 0 {
 		t.Errorf("%d connections open after Close", n)
 	}
 	// The WAL files are gone: the last connection really closed.
+	for _, f := range []string{path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(f); err == nil {
+			t.Errorf("%s left after Close", filepath.Base(f))
+		}
+	}
+}
+
+func TestIsRead(t *testing.T) {
+	for q, want := range map[string]bool{
+		"SELECT 1":                       true,
+		"\n\t  select id FROM devices":   true,
+		"SELECT\nid FROM devices":        true,
+		"SELECTED":                       false,
+		"INSERT INTO t SELECT * FROM u":  false,
+		"PRAGMA integrity_check":         false,
+		"WITH x AS (SELECT 1) SELECT 1":  false,
+		"UPDATE t SET v = 1 RETURNING v": false,
+		"":                               false,
+	} {
+		if got := isRead(q); got != want {
+			t.Errorf("isRead(%q) = %v, want %v", q, got, want)
+		}
+	}
+}
+
+// Reads run on their own connections: they see every committed write, never
+// an uncommitted one, and don't wait for the writer.
+func TestReadPool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "armada.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	db := st.db
+	if _, err := db.ExecContext(ctx, `CREATE TABLE t (k INTEGER PRIMARY KEY, v INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO t VALUES (1, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	// A read straight after a write sees it, every time (the cached
+	// statements on the read connections don't keep an old snapshot).
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 200 {
+				want := g*1000 + i
+				if _, err := db.ExecContext(ctx, `INSERT INTO t VALUES (?, ?)`, want+10, want); err != nil {
+					t.Error(err)
+					return
+				}
+				var v int
+				if err := db.QueryRowContext(ctx, `SELECT v FROM t WHERE k = ?`, want+10).Scan(&v); err != nil || v != want {
+					t.Errorf("read after write: %d %v, want %d", v, err, want)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if n := db.read.Stats().OpenConnections; n == 0 || n > readConns {
+		t.Errorf("%d read connections open, want 1..%d", n, readConns)
+	}
+
+	// A write transaction holds the writer: reads still answer, without
+	// what it hasn't committed.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE t SET v = 42 WHERE k = 1`); err != nil {
+		t.Fatal(err)
+	}
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var v int
+	err = db.QueryRowContext(rctx, `SELECT v FROM t WHERE k = 1`).Scan(&v)
+	cancel()
+	if err != nil || v != 0 {
+		t.Fatalf("read during a write transaction: %d %v, want 0", v, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT v FROM t WHERE k = 1`).Scan(&v); err != nil || v != 42 {
+		t.Fatalf("read after commit: %d %v, want 42", v, err)
+	}
+
+	var limit int64
+	if err := db.QueryRowContext(ctx, `PRAGMA journal_size_limit`).Scan(&limit); err != nil || limit != 16<<20 {
+		t.Errorf("journal_size_limit %d %v, want %d", limit, err, 16<<20)
+	}
+
+	// The read connections can't write.
+	if _, err := db.read.ExecContext(ctx, `UPDATE t SET v = 7 WHERE k = 1`); err == nil {
+		t.Fatal("a read connection wrote")
+	}
+
+	// Close waits for a read still in progress.
+	rows, err := db.QueryContext(ctx, `SELECT k FROM t`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() { st.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a read was in progress")
+	case <-time.After(200 * time.Millisecond):
+	}
+	rows.Close()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close didn't return after the read finished")
+	}
 	for _, f := range []string{path + "-wal", path + "-shm"} {
 		if _, err := os.Stat(f); err == nil {
 			t.Errorf("%s left after Close", filepath.Base(f))
