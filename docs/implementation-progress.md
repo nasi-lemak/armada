@@ -17,6 +17,10 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 - `scripts/ci.sh go` now fails when git tracks an ELF, Mach-O or Windows executable. Checked both
   ways: clean on the tree, and it named an ELF and an `.exe` staged to try it.
 - The full `go test ./...` passed after P5-7.
+- Two table rows rendered broken on GitHub: a `|` inside a code span ends the cell (T15 in the
+  threat model, P2-8 in the backlog). Escaped; `docs` now also checks that every table row has as
+  many cells as its header (it named the T15 row when the fix was undone).
+- Race tests for `cmd/armadactl` and `internal/trust` passed.
 
 ### 2026-12-11 — P5-7 signed offline bundles for air-gapped sites (done)
 

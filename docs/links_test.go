@@ -1,6 +1,7 @@
-// Package docs holds the documentation. Its test checks that every
-// relative link in the repository's Markdown files leads somewhere: the
-// file exists, and a #fragment names a heading in it.
+// Package docs holds the documentation. Its tests check that every
+// relative link in the repository's Markdown files leads somewhere (the
+// file exists, and a #fragment names a heading in it), and that every table
+// row has as many cells as its header.
 package docs
 
 import (
@@ -13,11 +14,18 @@ import (
 )
 
 var (
-	fence   = regexp.MustCompile("^\\s*(```|~~~)")
-	heading = regexp.MustCompile(`^#{1,6} (.*)$`)
-	link    = regexp.MustCompile(`\]\(([^)\s]+)\)`)
-	nonSlug = regexp.MustCompile(`[^\p{L}\p{N}_\- ]`)
+	fence    = regexp.MustCompile("^\\s*(```|~~~)")
+	heading  = regexp.MustCompile(`^#{1,6} (.*)$`)
+	link     = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	nonSlug  = regexp.MustCompile(`[^\p{L}\p{N}_\- ]`)
+	tableSep = regexp.MustCompile(`^\|(\s*:?-+:?\s*\|)+\s*$`)
 )
+
+// cells counts a table row's cell borders: every | not escaped as \|.
+// (A | inside a code span still ends the cell on GitHub, so it counts too.)
+func cells(row string) int {
+	return strings.Count(row, "|") - strings.Count(row, `\|`)
+}
 
 // slug makes a heading's anchor the way GitHub does.
 func slug(text string) string {
@@ -28,6 +36,7 @@ func slug(text string) string {
 type mdFile struct {
 	anchors map[string]bool
 	links   []string // "line: url"
+	badRows []string // "line: row" for table rows whose cells don't match the header
 }
 
 func parse(t *testing.T, path string) mdFile {
@@ -39,13 +48,28 @@ func parse(t *testing.T, path string) mdFile {
 	f := mdFile{anchors: map[string]bool{}}
 	seen := map[string]int{}
 	fenced := false
-	for i, line := range strings.Split(string(b), "\n") {
+	lines := strings.Split(string(b), "\n")
+	want := 0 // cell borders in the table being read, 0 outside one
+	for i, line := range lines {
 		if fence.MatchString(line) {
 			fenced = !fenced
 			continue
 		}
 		if fenced {
 			continue
+		}
+		switch {
+		case i > 0 && tableSep.MatchString(line) && strings.HasPrefix(lines[i-1], "|"):
+			want = cells(line)
+			if cells(lines[i-1]) != want {
+				f.badRows = append(f.badRows, fmt.Sprintf("%d: %s", i, lines[i-1]))
+			}
+		case want > 0 && strings.HasPrefix(line, "|"):
+			if cells(line) != want {
+				f.badRows = append(f.badRows, fmt.Sprintf("%d: %s", i+1, line))
+			}
+		default:
+			want = 0
 		}
 		if m := heading.FindStringSubmatch(line); m != nil {
 			s := slug(m[1])
@@ -64,7 +88,8 @@ func parse(t *testing.T, path string) mdFile {
 	return f
 }
 
-func TestLinks(t *testing.T) {
+func markdownFiles(t *testing.T) []string {
+	t.Helper()
 	root := ".."
 	var files []string
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -82,6 +107,23 @@ func TestLinks(t *testing.T) {
 	if len(files) < 5 {
 		t.Fatalf("found only %v", files)
 	}
+	return files
+}
+
+func TestTables(t *testing.T) {
+	for _, file := range markdownFiles(t) {
+		for _, r := range parse(t, file).badRows {
+			line, row, _ := strings.Cut(r, ": ")
+			if len(row) > 100 {
+				row = row[:100] + "…"
+			}
+			t.Errorf("%s:%s: this row's cells don't match the table's header (write a | inside a cell as \\|): %s", file, line, row)
+		}
+	}
+}
+
+func TestLinks(t *testing.T) {
+	files := markdownFiles(t)
 	parsed := map[string]mdFile{}
 	get := func(p string) mdFile {
 		if f, ok := parsed[p]; ok {
