@@ -13,6 +13,9 @@ import (
 // a hosted Windows VM.
 func TestWindowsChecksLive(t *testing.T) {
 	start := time.Now()
+	raw, err := runPowerShell(context.Background(), windowsProbeScript)
+	t.Logf("raw probe (%s, err %v): %.4000s", time.Since(start).Round(time.Millisecond), err, raw)
+	start = time.Now()
 	res := windowsChecks(context.Background(), &HealthConfig{}, time.Now(), runPowerShell)
 	t.Logf("probe took %s", time.Since(start).Round(time.Millisecond))
 	m := byName(t, res)

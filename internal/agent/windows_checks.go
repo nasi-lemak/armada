@@ -40,15 +40,19 @@ const windowsProbeScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 $r = [ordered]@{}
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$t = [ordered]@{}
 try {
   $r.bitlocker = @(Get-BitLockerVolume | ForEach-Object {
     [ordered]@{ mount = [string]$_.MountPoint; type = [string]$_.VolumeType; protection = [string]$_.ProtectionStatus; status = [string]$_.VolumeStatus; percent = [double]$_.EncryptionPercentage }
   })
 } catch { $r.bitlocker_error = $_.Exception.Message }
+$t.bitlocker = $sw.ElapsedMilliseconds
 try {
   $d = Get-MpComputerStatus
   $r.defender = [ordered]@{ service = [bool]$d.AMServiceEnabled; antivirus = [bool]$d.AntivirusEnabled; realtime = [bool]$d.RealTimeProtectionEnabled; mode = [string]$d.AMRunningMode; signature_age_days = [int]$d.AntivirusSignatureAge; signature_version = [string]$d.AntivirusSignatureVersion }
 } catch { $r.defender_error = $_.Exception.Message }
+$t.defender = $sw.ElapsedMilliseconds
 try {
   $r.events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 300 | ForEach-Object {
     $m = [string]$_.Message
@@ -58,11 +62,14 @@ try {
 } catch {
   if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $r.events = @() } else { $r.events_error = $_.Exception.Message }
 }
+$t.events = $sw.ElapsedMilliseconds
 try {
   $r.certificates = @(Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.HasPrivateKey } | ForEach-Object {
     [ordered]@{ subject = [string]$_.Subject; thumbprint = [string]$_.Thumbprint; not_after = $_.NotAfter.ToUniversalTime().ToString('o') }
   })
 } catch { $r.certificates_error = $_.Exception.Message }
+$t.certificates = $sw.ElapsedMilliseconds
+$r.elapsed_ms = $t
 $r | ConvertTo-Json -Depth 4 -Compress
 `
 

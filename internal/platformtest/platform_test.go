@@ -192,6 +192,15 @@ func TestPlatform(t *testing.T) {
 func (e *env) checkWindowsHealth() {
 	wantChecks := []string{"defender", "eventlog disk", "eventlog shutdown", "eventlog crash", "eventlog hardware", `certificates LocalMachine\My`}
 	var health []any
+	defer func() {
+		for _, h := range health {
+			c, _ := h.(map[string]any)
+			e.t.Logf("health %-32v %-8v %v", c["name"], c["status"], c["message"])
+		}
+		if health == nil {
+			e.t.Log("no health reported")
+		}
+	}()
 	e.waitFor("the Windows checks (BitLocker, Defender, event log, certificate store)", func() bool {
 		health, _ = e.getDevice()["health"].([]any)
 		have := map[string]bool{}
@@ -210,10 +219,6 @@ func (e *env) checkWindowsHealth() {
 		}
 		return true
 	})
-	for _, h := range health {
-		c, _ := h.(map[string]any)
-		e.t.Logf("health %-32v %-8v %v", c["name"], c["status"], c["message"])
-	}
 }
 
 // ---- building and the server ----
