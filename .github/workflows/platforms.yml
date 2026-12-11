@@ -49,6 +49,9 @@ jobs:
           ARMADA_PLATFORM_LEGACY_REF: ${{ inputs.legacy_ref }}
           ARMADA_PLATFORM_PROFILE: ${{ matrix.profile }}
         run: go test -count=1 -v -timeout 20m -run TestPlatform ./internal/platformtest
-      - name: Windows checks and an exe installer
+      - name: Windows checks, an exe installer and tunnels
         if: always() && runner.os == 'Windows'
-        run: go test -count=1 -v -run 'TestWindowsChecksLive|TestExeInstallerLive' ./internal/agent
+        shell: bash # stops at the first failing command (pwsh would report only the last)
+        run: |
+          go test -count=1 -v -run 'TestWindowsChecksLive|TestExeInstallerLive|TestTunnelEndToEnd|TestTunnelRefusedByDevice' ./internal/agent
+          go test -count=1 -v -run TestTunnelCommand ./cmd/armadactl

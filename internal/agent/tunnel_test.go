@@ -53,7 +53,7 @@ func (h *harness) connect(id string) (*ws.Conn, error) {
 // through the server and the agent to a TCP service on the device and
 // back, several at once, and closing the tunnel ends them.
 func TestTunnelEndToEnd(t *testing.T) {
-	h := newHarness(t, func(c *server.Config) { c.Tunnels = true })
+	h := startHarness(t, func(c *server.Config) { c.Tunnels = true }) // no shell needed: runs on Windows too
 	target := echoService(t)
 	a := newTestAgent(t, h, &Config{EnrollmentToken: h.token(), StateDir: t.TempDir(), TunnelTargets: []string{target}})
 	if err := a.Enroll(context.Background()); err != nil {
@@ -165,7 +165,7 @@ func TestTunnelEndToEnd(t *testing.T) {
 // TestTunnelRefusedByDevice: the agent only connects to tunnel_targets,
 // and says so when nothing listens.
 func TestTunnelRefusedByDevice(t *testing.T) {
-	h := newHarness(t, func(c *server.Config) { c.Tunnels = true })
+	h := startHarness(t, func(c *server.Config) { c.Tunnels = true }) // no shell needed: runs on Windows too
 	target := echoService(t)
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	closed := l.Addr().String()
