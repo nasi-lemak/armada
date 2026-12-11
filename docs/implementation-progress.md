@@ -51,8 +51,8 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 - **Result** (alternating builds, three runs each, rollout on): heartbeat p95 18–558 ms → 6–12 ms,
   p99 655–2,615 ms → 21–626 ms, max 1.5–5.0 s → 0.3–1.7 s, update reports p99 104–747 ms →
   9–11 ms, peak RSS 0.9–2.4 GB → 411–447 MB, CPU 103–119% → 88–99%. The database is 12 MB larger
-  (WAL). CI run 48792070636 green on the read connections and check-in writes; run 48795690838 for
-  the stage sizing fix was still running when this was written.
+  (WAL). CI green: run 48792070636 (read connections, check-in writes) and run 48795690838 (stage
+  sizing fix), all 7 jobs each.
 - **Bug found on the way:** `TestForecastsFromHistory` failed on the commits before this work
   depending on the time of day. A forecast's severity came from its unrounded days while alert
   rules compare the rounded ones, so a disk forecast of 7.04 days ("7.0", threshold 7) fired a
