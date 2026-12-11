@@ -12,7 +12,7 @@ parts have only been exercised in simulation, so the pilot should prove them fir
 | Health data during outages | It needs an agent cut off for a while |
 | Network check on Android | It has been built, but not run on a phone or kiosk |
 | Screenshots | grim, ImageMagick, scrot, macOS and Windows capture need a real display |
-| Backups to real S3 or MinIO | The signing matches AWS's published examples, but nothing has been uploaded to a real bucket |
+| Backups to your S3 provider | CI uploads to a real S3 gateway (VersityGW), but not yet to AWS S3, MinIO, Wasabi or B2 themselves |
 | Sites (central + on-prem server) | It needs two real networks and their firewalls and proxies |
 | Updates and rollback on your own images | It needs your packages and hooks |
 

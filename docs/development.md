@@ -44,8 +44,9 @@ The CI jobs:
 | Android | agent APK and client library build, unit tests, Android lint |
 | S3-compatible storage | the backup S3 client against a real S3 gateway (VersityGW in a container): upload, list, delete, a corrupted body and a wrong key refused (`TestAgainstS3`; set `ARMADA_S3_TEST_URL` and keys to run it against any S3 service) |
 
-The **Platforms** workflow (by hand) installs the agent with the real installers on Linux (full and
-hardened systemd profiles), macOS and Windows; see `internal/platformtest`.
+The **Platforms** workflow (by hand) installs the agent with the real installers on Linux amd64 (full and
+hardened systemd profiles), Linux arm64, macOS and Windows, and runs the whole Go test suite on each
+of them; see `internal/platformtest`.
 
 ## Load test
 
@@ -178,7 +179,7 @@ process), updates itself to a new release, and (on Windows) uninstalls with `-un
 - Linux: `install.sh` and systemd.
 
 It changes the machine it runs on, so it only runs when asked. The **Platforms** workflow
-(Actions → Platforms → Run workflow) runs it on GitHub's Windows, macOS and Linux machines; run it
+(Actions → Platforms → Run workflow) runs it on GitHub's Windows, macOS and Linux (amd64 and arm64) machines; run it
 before a release. On a spare machine of your own, as a user with password-less `sudo` (or as
 Administrator on Windows):
 

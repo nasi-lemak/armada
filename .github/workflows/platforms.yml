@@ -9,7 +9,8 @@ name: Platforms
 # It runs only when started by hand (Actions -> Platforms -> Run workflow),
 # e.g. before a release: macOS and Windows minutes cost more. Also, a
 # release that crashes on start is rolled out and must be rolled back by the
-# supervisor. With legacy_ref, the first agent is built from that commit,
+# supervisor. Each machine also runs the whole Go test suite, so the
+# agent's tests run natively on macOS, Windows and arm64. With legacy_ref, the first agent is built from that commit,
 # to check an older agent updates into the current one.
 on:
   workflow_dispatch:
@@ -32,6 +33,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         profile: [full]
         include:
+          # Linux on ARM (Raspberry Pi class devices, gateways).
+          - os: ubuntu-24.04-arm
+            profile: full
           # The same checks with the agent in the hardened systemd sandbox,
           # plus checks that the sandbox holds.
           - os: ubuntu-latest
@@ -49,6 +53,10 @@ jobs:
           ARMADA_PLATFORM_LEGACY_REF: ${{ inputs.legacy_ref }}
           ARMADA_PLATFORM_PROFILE: ${{ matrix.profile }}
         run: go test -count=1 -v -timeout 20m -run TestPlatform ./internal/platformtest
+      - name: All Go tests on this machine
+        if: always() && matrix.profile == 'full'
+        shell: bash
+        run: go test -count=1 -timeout 30m ./...
       - name: Windows checks, an exe installer and tunnels
         if: always() && runner.os == 'Windows'
         shell: bash # stops at the first failing command (pwsh would report only the last)
