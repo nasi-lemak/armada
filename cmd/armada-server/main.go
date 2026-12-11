@@ -75,6 +75,7 @@ func run() error {
 	cfg.Version = version
 	var (
 		listen      = flag.String("listen", env("ARMADA_LISTEN", ":8080"), "address to listen on (ARMADA_LISTEN)")
+		debugListen = flag.String("debug-listen", env("ARMADA_DEBUG_LISTEN", ""), "serve Go's profiler (pprof) on this loopback address, e.g. 127.0.0.1:6060, to diagnose slowness (ARMADA_DEBUG_LISTEN)")
 		adminToken  = flag.String("admin-token", os.Getenv("ARMADA_ADMIN_TOKEN"), "admin API token; generated into <data-dir>/admin-token if unset (ARMADA_ADMIN_TOKEN)")
 		tlsCert     = flag.String("tls-cert", os.Getenv("ARMADA_TLS_CERT"), "TLS certificate file (ARMADA_TLS_CERT)")
 		tlsKey      = flag.String("tls-key", os.Getenv("ARMADA_TLS_KEY"), "TLS key file (ARMADA_TLS_KEY)")
@@ -355,6 +356,11 @@ func run() error {
 		log.Info("database schema up to date", "version", m.To)
 	}
 
+	if *debugListen != "" {
+		if _, err := startDebug(*debugListen, log); err != nil {
+			return err
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.Run(ctx)

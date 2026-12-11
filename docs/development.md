@@ -42,6 +42,23 @@ The CI jobs:
 | Vulnerability scan | `govulncheck` with the latest Go release |
 | Dashboard | JavaScript syntax, then a browser smoke test (`web/e2e/smoke.cjs`): signs in, opens every page as an admin, and checks a client account sees only its customer's devices and no fleet pages. It fails on any JavaScript error. |
 | Android | agent APK and client library build, unit tests, Android lint |
+| S3-compatible storage | the backup S3 client against a real S3 gateway (VersityGW in a container): upload, list, delete, a corrupted body and a wrong key refused (`TestAgainstS3`; set `ARMADA_S3_TEST_URL` and keys to run it against any S3 service) |
+
+The **Platforms** workflow (by hand) installs the agent with the real installers on Linux (full and
+hardened systemd profiles), macOS and Windows; see `internal/platformtest`.
+
+## Load test
+
+`tools/loadtest` starts a real `armada-server` for each fleet size, enrolls simulated devices and
+runs them: heartbeats with realistic payloads, a push connection each, a staged rollout to every
+device and an operator's dashboard reads. It prints latencies, errors, the server's CPU and memory
+and the database size:
+
+```bash
+go run ./tools/loadtest -devices 1000,5000 -duration 3m
+```
+
+Results on recorded hardware are in [operations.md](operations.md#capacity).
 
 Run the dashboard smoke test against a local server with:
 

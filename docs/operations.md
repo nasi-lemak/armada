@@ -388,6 +388,28 @@ on-prem server, the routine differs in a few ways:
   *Needs attention* refreshes once a minute. With many people watching a large fleet, give the
   server a couple of cores. Run the test above on your own hardware to see where you stand, and watch
   `armada_http_request_duration_seconds` in [Prometheus](#prometheus).
+
+### Diagnosing slowness
+
+Start the server with `-debug-listen 127.0.0.1:6060` and reach it through an SSH tunnel. It serves
+Go's profiler, without authentication, so it refuses any address but a loopback one. It also
+records where requests wait on locks. Then, from your machine:
+
+```bash
+ssh -L 6060:127.0.0.1:6060 fleet.example.com
+```
+
+```bash
+go tool pprof -top http://127.0.0.1:6060/debug/pprof/profile?seconds=30
+```
+
+```bash
+go tool pprof -top http://127.0.0.1:6060/debug/pprof/block
+```
+
+`profile` shows where CPU time goes; `block` and `mutex` show what requests wait for. Attach the
+files (`curl -o cpu.pprof …`) to a bug report. Turn it off again when you're done.
+
 - **Disk growth comes from:**
   - artifacts (delete old releases you no longer deploy);
   - history (`-history-retention`, 90 days by default);

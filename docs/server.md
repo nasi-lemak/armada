@@ -3,6 +3,7 @@
 | Flag | Env | Default |
 |---|---|---|
 | `-listen` | `ARMADA_LISTEN` | `:8080` |
+| `-debug-listen` | `ARMADA_DEBUG_LISTEN` | off; a loopback address such as `127.0.0.1:6060` serves Go's profiler there, to diagnose slowness (see [operations](operations.md#diagnosing-slowness)) |
 | `-data-dir` | `ARMADA_DATA_DIR` | `./data` |
 | `-admin-token` | `ARMADA_ADMIN_TOKEN` | generated into `<data-dir>/admin-token` |
 | `-tls-cert`, `-tls-key` | `ARMADA_TLS_CERT`, `ARMADA_TLS_KEY` | plain HTTP |
