@@ -1,7 +1,8 @@
 # Scaling and high availability (design)
 
-Status: **design only, not implemented.** Armada today is one server process with SQLite and
-local files. This note records what that handles, and what would change to run several replicas.
+Status: the single-server work below is built (P6); **several replicas are design only, not
+implemented.** Armada today is one server process with SQLite and local files. This note records
+what that handles, and what would change to run several replicas.
 
 ## What one server handles
 
@@ -20,16 +21,26 @@ local files. This note records what that handles, and what would change to run s
 
 For most fleets the right first step is a bigger machine and a tested restore, not replicas.
 
-**Before replicas, within one server** (not built yet):
+**Before replicas, within one server** (built, P6):
 
-1. Write a check-in's device row and health in one transaction instead of two.
-2. Serve reads from a small pool of read-only connections, which WAL allows alongside the writer.
-   Writes would keep the single connection.
-3. Authenticate devices from memory, with the key hashes kept in step with enrollment, key
-   rotation and retirement. This is security-sensitive: a stale entry must never accept a key.
+1. **Device keys checked in memory.** A map from key hash to device, kept in step with rotation,
+   retirement and deletion under one lock with their database write: a removed key stops working
+   before the change returns. Keys it doesn't hold (new enrollments) are looked up in the
+   database. This is security-sensitive; the tests force a key change between a lookup's read and
+   its keeping what it read (`internal/store/keyindex_test.go`).
+2. **Reads on their own connections.** A `SELECT` outside a transaction runs on one of 4
+   read-only connections, which WAL lets run alongside the writer. Long dashboard reads no longer
+   hold up check-ins. Writes keep the single connection.
+3. **Fewer writes per check-in.** The heartbeat and health report are one `UPDATE`; the check-in
+   count is one conditional `UPDATE` in the usual case; claiming actions first asks a read
+   connection whether anything waits. Of the four writer uses every check-in made (count, device
+   row, health, action claim), two remain, and its reads no longer use the writer at all.
 
-Each of these shortens the queue for the one writer. Measure with `tools/loadtest` before and
-after.
+Measured before and after: see [operations.md](operations.md#capacity).
+
+What remains is the writer: every check-in still writes its device row and its count, one at a
+time. Batching those writes (one transaction for many devices' check-ins) is the next step if a
+single server must go further; then the replicas below.
 
 ## Running several replicas
 
