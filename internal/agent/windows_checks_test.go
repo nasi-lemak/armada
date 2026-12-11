@@ -214,3 +214,15 @@ func TestWindowsChecksRunner(t *testing.T) {
 		}
 	}
 }
+
+func TestCertWhen(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	for d, want := range map[time.Duration]string{
+		-50 * time.Hour: "expired 2 days ago", -30 * time.Hour: "expired 1 day ago", -time.Hour: "expired today",
+		time.Hour: "expires today", 30 * time.Hour: "in 1 day", 80 * time.Hour: "in 3 days",
+	} {
+		if got := certWhen(now.Add(d), now); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
+	}
+}

@@ -40,6 +40,7 @@ const (
 	PermScreenshots = "screenshots" // take and view screenshots
 	PermExec        = "exec"        // run commands: exec actions, command fixes and checks
 	PermWipe        = "wipe"        // factory-reset Android devices
+	PermTunnels     = "tunnels"     // open remote support tunnels to devices
 	PermReleases    = "releases"    // upload, delete and download releases
 	PermDeploy      = "deploy"      // start, preview and steer rollouts; freezes
 	PermApprove     = "approve"     // approve rollouts (second person)
@@ -50,7 +51,7 @@ const (
 )
 
 // Permissions lists every permission, in display order.
-var Permissions = []string{PermActions, PermLogs, PermScreenshots, PermExec, PermWipe, PermReleases,
+var Permissions = []string{PermActions, PermLogs, PermScreenshots, PermExec, PermWipe, PermTunnels, PermReleases,
 	PermDeploy, PermApprove, PermCerts, PermConfig, PermAudit, PermAccess}
 
 // PermissionRole is the least role a permission can be given with ("" for
@@ -61,7 +62,7 @@ func PermissionRole(perm string) string {
 		return RoleViewer
 	case PermActions, PermLogs, PermScreenshots:
 		return RoleSupport
-	case PermExec, PermWipe, PermReleases, PermDeploy, PermApprove, PermCerts, PermConfig:
+	case PermExec, PermWipe, PermTunnels, PermReleases, PermDeploy, PermApprove, PermCerts, PermConfig:
 		return RoleOperator
 	case PermAccess:
 		return RoleAdmin
@@ -306,6 +307,8 @@ type Me struct {
 // ServerFeatures are optional server features.
 type ServerFeatures struct {
 	Screenshots bool `json:"screenshots"`
+	// Tunnels: remote support tunnels are turned on (-tunnels).
+	Tunnels bool `json:"tunnels,omitempty"`
 	// CustomerLabel is the device label that says which customer owns a
 	// device ("" when the server doesn't protect one). It changes only
 	// through a transfer.

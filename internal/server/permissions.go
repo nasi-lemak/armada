@@ -25,6 +25,9 @@ import (
 var routePermissions = map[string]string{
 	"POST /api/v1/devices/{id}/wake": api.PermActions,
 
+	"POST /api/v1/devices/{id}/tunnels": api.PermTunnels,
+	"GET /api/v1/tunnels/{id}/connect":  api.PermTunnels,
+
 	"GET /api/v1/releases/{id}/artifact": api.PermReleases,
 	"POST /api/v1/releases":              api.PermReleases,
 	"PUT /api/v1/trust/root":             api.PermReleases,

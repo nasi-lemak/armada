@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,6 +119,10 @@ type Config struct {
 	// AllowScreenshots permits the "screenshot" action (default false):
 	// whoever runs this device agrees to remote screenshots by setting it.
 	AllowScreenshots bool `json:"allow_screenshots,omitempty"`
+	// TunnelTargets are the host:port addresses remote support tunnels may
+	// reach from this device, e.g. ["127.0.0.1:22", "127.0.0.1:3389"]
+	// (default none: no tunnels). The server must allow tunnels too.
+	TunnelTargets []string `json:"tunnel_targets,omitempty"`
 	// ScreenshotCommand, if set, captures the screen and writes a PNG to
 	// stdout, e.g. ["sudo","-u","kiosk","env","DISPLAY=:0","import","-window","root","png:-"].
 	// Without it the agent tries grim, import, scrot (Linux), screencapture
@@ -251,6 +256,11 @@ func (c *Config) Validate() error {
 	if c.Peripherals != nil {
 		if err := c.Peripherals.Validate(); err != nil {
 			return err
+		}
+	}
+	for _, t := range c.TunnelTargets {
+		if host, port, err := net.SplitHostPort(t); err != nil || host == "" || port == "" {
+			return fmt.Errorf("tunnel_targets: %q must be host:port, e.g. 127.0.0.1:22", t)
 		}
 	}
 	for name, p := range c.Packages {

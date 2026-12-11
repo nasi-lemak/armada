@@ -83,6 +83,9 @@ armadactl webhooks retry <id>
 | `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events, and `attention`: what needs doing on it, most urgent first), edit name/channel/labels/inventory, remove |
 | `GET /api/v1/devices/{id}/support-bundle` | A zip for support: the device record, events, alerts, updates, configuration, outages, health history, certificates and recent action output (support role; recorded in the activity log) |
 | `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`; on Android `lock`, `wipe`. Optional `expires_in_seconds`. See [action delivery](#action-delivery) |
+| `POST /api/v1/devices/{id}/tunnels` | Open a [remote support tunnel](tunnels.md): `{"target":"127.0.0.1:22","reason":"…","ttl_seconds":3600}` (server `-tunnels`; fleet operators with `tunnels`) |
+| `GET /api/v1/tunnels`, `GET/DELETE /api/v1/tunnels/{id}` | List (`?device_id=`), get or close tunnels |
+| `GET /api/v1/tunnels/{id}/connect` | WebSocket carrying one TCP connection through the tunnel (API token of the tunnel's opener only) |
 | `GET /api/v1/actions/{id}/attachment` | A screenshot action's image (operators on the device) |
 | `POST /api/v1/devices/{id}/wake` | Ask a device to check in now |
 | `POST /api/v1/bulk` (`operation`, `selector` or `all`, `dry_run`, `expect`) | Bulk operation: preview, then apply with the previewed count |

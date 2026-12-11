@@ -256,6 +256,19 @@ async function visit(page, who, hash, expectHeading) {
   const inv = (await api('GET', '/api/v1/devices/' + ids.acme)).device.inventory;
   if (!inv || inv.asset_tag !== 'ACME-00417') fail(`inventory not saved: ${JSON.stringify(inv)}`);
 
+  // Remote support: a tunnel opened through the API (as armadactl does)
+  // shows on the device page, and Close there closes it.
+  const tun = await api('POST', `/api/v1/devices/${ids.acme}/tunnels`, { target: '127.0.0.1:22', reason: 'smoke ticket 42' });
+  await visit(admin, 'admin', '#/devices', 'Devices'); // already on the device page: leave so it renders afresh
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  await admin.waitForSelector('[data-section="tunnels"] td:has-text("smoke ticket 42")', { timeout: 5000 })
+    .catch(e => fail('tunnels card does not list the tunnel' + why(e)));
+  if (!(await admin.textContent('[data-section="tunnels"]')).includes('armadactl tunnel ' + ids.acme)) fail('tunnels card does not show the armadactl command');
+  await admin.click('[data-section="tunnels"] button:has-text("Close")');
+  await admin.waitForTimeout(800);
+  const closedTun = await api('GET', '/api/v1/tunnels/' + tun.id);
+  if (closedTun.status !== 'closed' || !closedTun.message.includes('closed by')) fail(`tunnel not closed from the dashboard: ${JSON.stringify(closedTun)}`);
+
   // Asset label: the device page's Print label opens a QR label with its
   // asset tag and serial.
   await admin.click('#view a:has-text("Print label")');

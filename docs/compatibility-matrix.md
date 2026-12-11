@@ -22,7 +22,7 @@ Nothing is listed above the level it reached. Last updated 2026-12-10.
 | Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
 | Linux 386, riscv64 | ✅ | — | — | — | — | |
 | macOS arm64 / amd64 (launchd) | ✅ | ◐ portable code | — | ✅ macos-latest (arm64) | — | Intel not run in CI. Supervisor rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (Platforms runs 48632075220, 48632080920). |
-| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | The supervisor runs inside the service and stops the agent by closing its input. Rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (same runs). |
+| Windows amd64 (SCM service) | ✅ | ◐ portable code | — | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | The supervisor runs inside the service and stops the agent by closing its input. Rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (same runs). Windows checks (BitLocker, Defender, event log, certificate store) reported by the LocalSystem service and a real exe installer's 3010 on Windows Server 2025 (Platforms run 48695894755). Not tested: Windows 10/11 desktop editions, domain-joined machines, an MSI from a real vendor. |
 | Windows arm64 | ✅ | — | — | — | — | |
 | FreeBSD | ✅ | — | — | — | — | Health subset only. |
 | Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests (5) | — | — | — | Lint passes; no emulator job; no physical device validation recorded. Doesn't check signed release manifests (server signature only). |
@@ -53,6 +53,17 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 | Multiple replicas / HA | Not implemented | Design in `docs/scaling.md`; backlog P6. |
 | Air-gapped | Documented (`docs/operations.md`), offline check | Signed offline bundles: backlog P5. |
 | S3-compatible backups | Unit tests against an in-process fake | No MinIO job yet (backlog P3). |
+
+## Remote support tunnels
+
+| Agent | Tunnels |
+|---|---|
+| Linux / macOS / Windows agent from this release | Supported (integration tests with a real server, agent and TCP service; the Windows build compiles, not run on the VM yet) |
+| Older Go agents | Reject the `tunnel` action ("unsupported action type"); the tunnel closes with "the device refused: …" |
+| Android agent | Not supported (refused by the server) |
+
+Through reverse proxies: needs WebSocket upgrades passed through (nginx config in
+[tunnels.md](tunnels.md#reverse-proxies)); not tested behind a proxy.
 
 ## Peripherals
 

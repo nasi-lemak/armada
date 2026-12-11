@@ -87,6 +87,7 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 	a := &Agent{cfg: cfg, log: log, state: st, trust: loadTrustFile(cfg.StateDir), actions: newActionJournal(cfg.StateDir), windows: windows, Reexec: reexec, Now: time.Now, interval: 30 * time.Second,
 		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
 		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
+	a.health.log = a.log
 	a.health.allowCommands = cfg.AllowExec
 	if a.sup = supervisionFromEnv(); a.sup != nil {
 		// The supervisor starts the agent again (from the new slot, after a
@@ -1190,6 +1191,13 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 		} else {
 			result(api.ActionFailed, 1, report)
 		}
+	case api.ActionTunnel:
+		status, out := a.openTunnel(ctx, act.Args)
+		code := 0
+		if status != api.ActionSucceeded {
+			code = 1
+		}
+		result(status, code, out)
 	case api.ActionCertCSR, api.ActionCertInstall:
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()

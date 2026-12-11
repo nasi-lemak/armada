@@ -65,6 +65,13 @@ verified and how.
   devices don't reconnect in lockstep, the device list isn't locked during database writes, and
   SQL statements are prepared once.
 - `-debug-listen` serves Go's profiler on a loopback address.
+- Remote support tunnels: `armadactl tunnel DEVICE --to 127.0.0.1:22 --reason R` reaches SSH, RDP
+  or a local web UI on a device through the server, with nothing listening on the device. Off
+  unless the server runs with `-tunnels` and the device lists the target in `tunnel_targets`;
+  fleet operators with the new `tunnels` permission; every tunnel's reason, duration and traffic
+  in the activity log ([docs/tunnels.md](docs/tunnels.md)).
+- A health check that hangs no longer holds back the device's other checks: after two minutes it
+  is reported as unknown until it returns.
 
 ### Verification
 - Fault-injection tests for the agent and server restarts mid-rollout.

@@ -50,6 +50,13 @@ Commands:
                                              fetch recent journal or log-file lines (waits for the answer)
   devices wake <id>                          ask the device to check in now
   devices rotate-key <id>                    give the device a new key at its next check-in (the old one then stops working)
+  tunnel <id> --to HOST:PORT --reason R [--listen ADDR] [--for 1h]
+                                             remote support: reach a TCP port on the device (SSH, RDP,
+                                             a web UI) through the server; serves it on a local port
+                                             until Ctrl-C. Needs -tunnels on the server and the
+                                             target in the agent's tunnel_targets (docs/tunnels.md)
+  tunnel list [--device ID]                  open and recently closed tunnels
+  tunnel close <tunnel-id>
   devices action <id> lock                   Android: lock the screen
   devices action <id> wipe confirm=<id>      Android: factory reset (lost or stolen devices)
   devices delete <id>                        remove the device and its history (retire keeps them)
@@ -458,6 +465,8 @@ func (c *cli) run(args []string) error {
 		return c.meCmd(verb, rest)
 	case "deployments", "deployment", "deploy":
 		return c.deployments(verb, rest)
+	case "tunnel", "tunnels":
+		return c.tunnels(verb, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(os.Stderr, usage)
 		return nil

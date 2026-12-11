@@ -93,7 +93,8 @@ How it works:
   retries. This covers Android wipes, `exec` commands (instant, bulk and scheduled), bulk operations
   on more than `-step-up-bulk-devices` (25) devices, creating API or provisioning tokens, adding or
   removing passkeys, adding, changing or deleting users, group mappings, sites, downloading a
-  backup (it holds the server's keys) and customer offboarding. A stolen session cookie therefore
+  backup (it holds the server's keys), customer offboarding and opening a
+  [remote support tunnel](tunnels.md). A stolen session cookie therefore
   can't turn into a wipe, a fleet-wide command, a copy of the server's keys or a new way in.
   Personal API tokens and the admin token are exempt: they are made for scripts and are only
   created after a confirmation (personal tokens) or held outside the browser.

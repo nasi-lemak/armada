@@ -152,6 +152,7 @@ func run() error {
 	flag.StringVar(&cfg.Central.URL, "central-url", env("ARMADA_CENTRAL_URL", ""), "report this server's overview to a central Armada server (its URL); the site token goes in ARMADA_CENTRAL_TOKEN")
 	flag.DurationVar(&cfg.Central.Every, "central-every", envDur("ARMADA_CENTRAL_EVERY", 5*time.Minute), "how often to report to the central server")
 	flag.BoolVar(&cfg.Screenshots, "screenshots", envBool("ARMADA_SCREENSHOTS", false), "allow remote screenshots (devices must also set allow_screenshots in their agent config)")
+	flag.BoolVar(&cfg.Tunnels, "tunnels", envBool("ARMADA_TUNNELS", false), "allow remote support tunnels (devices must also list the targets in tunnel_targets in their agent config)")
 	flag.DurationVar(&cfg.ScreenshotRetention, "screenshot-retention", envDur("ARMADA_SCREENSHOT_RETENTION", 7*24*time.Hour), "delete screenshots after this long")
 	groupLabels := flag.String("group-labels", env("ARMADA_GROUP_LABELS", "customer,project"), "label keys the dashboard's customer/project picker offers, comma-separated")
 	flag.StringVar(&cfg.OIDC.Issuer, "oidc-issuer", os.Getenv("ARMADA_OIDC_ISSUER"), "OpenID Connect issuer URL for single sign-on, e.g. https://accounts.google.com (ARMADA_OIDC_ISSUER)")

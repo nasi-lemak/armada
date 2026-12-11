@@ -488,6 +488,9 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 		if a.Type == api.ActionCertCSR || a.Type == api.ActionCertInstall {
 			s.certActionResult(r.Context(), dev, a, res)
 		}
+		if a.Type == api.ActionTunnel {
+			s.tunnelActionResult(r.Context(), a, res)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

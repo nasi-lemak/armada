@@ -128,6 +128,9 @@ type Config struct {
 	// images are kept for ScreenshotRetention.
 	Screenshots         bool
 	ScreenshotRetention time.Duration
+	// Tunnels allows remote support tunnels (devices must list the
+	// targets they allow in tunnel_targets too).
+	Tunnels bool
 	// CustomerLabel is the device label that says which customer owns a
 	// device; it changes only through a transfer ("" turns that off).
 	CustomerLabel string
@@ -295,6 +298,7 @@ type Server struct {
 	// httptest servers on 127.0.0.1.
 	allowPrivateClientTargets bool
 	push                      *pushHub
+	tunnels                   *tunnelHub
 	chunks                    chunkIndexes
 	secrets                   *secretBox
 	mfa                       mfaChallenges
@@ -451,6 +455,7 @@ func New(cfg Config) (*Server, error) {
 		revocations: revocations,
 		challenges:  newChallengeStore(),
 		push:        newPushHub(),
+		tunnels:     newTunnelHub(),
 		metrics:     newMetrics(),
 		secrets:     secrets,
 	}
@@ -507,6 +512,7 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
+		s.closeAllTunnels()
 		s.push.close()
 		s.bg.Wait()
 		s.stopOutbox()
@@ -582,6 +588,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agent/license", s.deviceAuth(s.handleLicense))
 	mux.Handle("GET /api/v1/agent/trust", s.deviceAuth(s.handleAgentTrust))
 	mux.Handle("PUT /api/v1/agent/actions/{id}/attachment", s.deviceAuth(s.handleActionAttachment))
+	mux.Handle("GET /api/v1/agent/tunnels/{id}", s.deviceAuth(s.handleAgentTunnel))
+	mux.Handle("GET /api/v1/agent/tunnels/{id}/conns/{conn}", s.deviceAuth(s.handleAgentTunnelConn))
 
 	// Admin API. Each route states the least role it needs and whether users
 	// limited to some devices (client accounts) may use it.
@@ -657,6 +665,11 @@ func (s *Server) Handler() http.Handler {
 	support(scopedOK, "POST /api/v1/devices/{id}/wake", s.handleWakeDevice)
 	support(scopedOK, "GET /api/v1/devices/{id}/support-bundle", s.handleSupportBundle)
 	operator(scopedOK, "POST /api/v1/devices/{id}/rotate-key", s.handleRotateKey)
+	operator(fleetOnly, "POST /api/v1/devices/{id}/tunnels", s.handleCreateTunnel)
+	viewer(scopedOK, "GET /api/v1/tunnels", s.handleListTunnels)
+	viewer(scopedOK, "GET /api/v1/tunnels/{id}", s.handleGetTunnel)
+	operator(scopedOK, "DELETE /api/v1/tunnels/{id}", s.handleCloseTunnel)
+	operator(fleetOnly, "GET /api/v1/tunnels/{id}/connect", s.handleTunnelConnect)
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
@@ -995,6 +1008,7 @@ func (s *Server) Tick(ctx context.Context) error {
 	if err := s.sweepActions(ctx, now); err != nil {
 		return err
 	}
+	s.sweepTunnels(ctx, now)
 	deps, err := s.store.ListDeployments(ctx, api.DeploymentRunning)
 	if err != nil {
 		return err

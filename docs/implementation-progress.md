@@ -9,6 +9,36 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — P4-5 Windows features; P4-6 remote support tunnels (done)
+
+- **Windows (P4-5):** MSI/EXE installers as packages and Windows health checks (BitLocker,
+  Defender, System event log, `LocalMachine\My` certificates). Unit tests run on recorded probe
+  output. On the hosted Windows Server 2025 VM (Platforms workflow): the live probe
+  (`TestWindowsChecksLive`, ~1.5 s), a real exe installer exiting 3010
+  (`TestExeInstallerLive`), and the installed LocalSystem service reporting every check
+  (`TestPlatform`; run 48695894755 green on all four platforms). Getting there took three VM
+  runs that each found something the unit tests couldn't: the `Cert:` drive is missing under
+  `-NoProfile` (now `X509Store`), `volmgr` 46 ("crash dump initialization failed") was counted as
+  a disk error, BitLocker reports data volumes as `Data`. The last "no health reported" failure
+  was the test's own bug: it read the device's `health` (a status string) instead of `checks`.
+  Chasing it showed that one hung check held back every result; now each check gets 2 minutes,
+  then reports unknown and isn't restarted until it returns (`TestHealthRunnerHungCheck`,
+  mutation-checked), and the PowerShell runner returns with its progress even if the process
+  won't exit. "Expired 1 days ago" fixed (`TestCertWhen`). Not run on physical Windows, Windows
+  10/11 desktop editions or a domain-joined machine.
+- **Tunnels (P4-6):** see the backlog entry for scope. A small RFC 6455 implementation
+  (`internal/ws`) avoids a new dependency; dialing forces HTTP/1.1 so it works against servers
+  with HTTP/2. Mutation checks (each change made, tests run, change reverted): allowing any
+  target, not closing connections when the tunnel closes, byte counting, the creator-only connect
+  rule, refusing cookie sessions, the `tunnels` permission, step-up, the tunnel/device match on
+  the agent's routes: all killed. A separate fleet-role check in the handler survived, being
+  redundant with the route's role and the permission; removed, and the permission moved into
+  the route table so the OpenAPI document shows it.
+- **Verified locally:** `go test ./internal/server ./internal/agent ./internal/ws` and the
+  armadactl tunnel test (3× with `-race`); `scripts/ci.sh dashboard` (smoke + a11y, with the
+  tunnels card and Close); Windows and macOS cross-builds; `go vet`.
+- **CI:** runs 48691848144 (32a41f4) and 48693502126 (e681c18) green in every job.
+
 ### 2026-12-11 — P4 device page summary; `internal/api` split
 
 - **What changed:** `GET /api/v1/devices/{id}` returns `attention`, and the device page opens with

@@ -43,6 +43,7 @@
 | `screenshot_command` | auto | A command that writes a PNG of the screen to stdout, for setups the agent can't capture by itself |
 | `allow_logs` | `true` | Whether the server may read the systemd journal and the files in `log_files` |
 | `log_files` | none | Log files the server may ask for, by name: `{"myapp": "/var/log/myapp/app.log"}`. No other files can be read. |
+| `tunnel_targets` | none | Addresses the server may open [remote support tunnels](tunnels.md) to, e.g. `["127.0.0.1:22"]`. Empty: tunnels are refused. |
 | `disable_push` | `false` | Turn off the long-poll connection; actions then wait for the next heartbeat |
 | `disable_delta` | `false` | Always download updates in full instead of reusing chunks of the installed version |
 | `managed_config` | none | Directories configuration profiles may write files into, by name, each with an optional `reload_command` |

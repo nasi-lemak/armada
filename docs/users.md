@@ -73,6 +73,7 @@ the role shown:
 | `screenshots` | support (viewing: operator) | taking and viewing screenshots |
 | `exec` | operator | commands: `exec` actions (instant, bulk, scheduled), command fixes, command checks (admin) |
 | `wipe` | operator | factory-resetting Android devices |
+| `tunnels` | operator (whole fleet) | opening and connecting through [remote support tunnels](tunnels.md) |
 | `releases` | operator | uploading, deleting and downloading releases |
 | `deploy` | operator | starting, previewing and steering rollouts; freezes |
 | `approve` | operator | approving rollouts |

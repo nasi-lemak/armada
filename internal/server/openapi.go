@@ -41,6 +41,8 @@ var summaryOverrides = map[string]string{
 	"GET /api/v1/openapi.json":          "This document",
 	"GET /api/v1/me":                    "Who you are: your account, role and access",
 	"GET /api/v1/search":                "Quick search: devices, releases, rollouts, users (q=...)",
+	"POST /api/v1/devices/{id}/tunnels": "Open a remote support tunnel to a TCP port the device allows (needs -tunnels)",
+	"GET /api/v1/tunnels/{id}/connect":  "Connect through a tunnel: a WebSocket carrying one TCP connection (API token of the tunnel's opener only)",
 }
 
 // splitCamel splits "CreateSCIMToken" into Create, SCIM, Token.

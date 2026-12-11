@@ -496,6 +496,7 @@ async function viewDevice(root, id) {
   const logs = logsCard(id, () => dev);
   const configCard = h('div', { class: 'card flush hidden fleet-only' });
   const certCard = h('div', { class: 'card flush hidden' });
+  const tunnels = tunnelsCard(id);
   const hist = historySection(id);
   // Identity alert: two copies of this device's key seem to be in use.
   const idBanner = h('div', { class: 'banner hidden', role: 'alert' });
@@ -519,7 +520,7 @@ async function viewDevice(root, id) {
   append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
       h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, logs.el, updates, actionLog),
-      h('div', { class: 'stack' }, meta, actions, lifeCard, timeline.el)),
+      h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, timeline.el)),
     hist.el);
   let dev;
 
@@ -907,6 +908,7 @@ async function viewDevice(root, id) {
           a.type === 'screenshot' && a.status === 'succeeded' ? screenshotCell(a) : null))),
       'No actions yet.'));
     await timeline.refresh();
+    await tunnels.refresh(dev);
     shotBtn.classList.toggle('hidden', !(me.features && me.features.screenshots) || (dev.info.os || '').toLowerCase() === 'android');
   }
   // A screenshot: fetched with the token (an <img> can't send it), shown as a data: URL.
@@ -922,6 +924,38 @@ async function viewDevice(root, id) {
   }
   if (await guard(refresh) === undefined && !dev) replace(root, h('div', { class: 'empty' }, 'Device not found. ', h('a', { href: '#/devices' }, 'Back to devices')));
   return refresh;
+}
+
+// Remote support tunnels (when the server runs with -tunnels): who has one
+// open to this device, to what, and why, with a Close button. They are
+// opened with armadactl (a browser can't serve a local port), so the card
+// shows the command.
+function tunnelsCard(id) {
+  const el = h('section', { class: 'card flush hidden', 'aria-label': 'Remote support tunnels', 'data-section': 'tunnels' });
+  async function refresh(d) {
+    const on = me && me.features && me.features.tunnels && d && !d.parent_id && (d.info.os || '').toLowerCase() !== 'android';
+    el.classList.toggle('hidden', !on);
+    if (!on) return;
+    const list = await api('GET', '/api/v1/tunnels?device_id=' + encodeURIComponent(id));
+    const cmd = `armadactl tunnel ${id} --to 127.0.0.1:22 --reason "…"`;
+    replace(el, h('h2', {}, 'Remote support'),
+      table(['Target', 'Opened by', 'State', ''], list.map(t => h('tr', {},
+        h('td', { class: 'mono' }, t.target),
+        h('td', {}, t.opened_by, h('div', { class: 'muted' }, t.reason), h('div', { class: 'muted' }, ago(t.created_at))),
+        h('td', {}, badge(t.status),
+          t.status === 'open' ? h('div', { class: 'muted' }, `${t.connections} connected · ${bytes(t.bytes_to_device)} sent · ${bytes(t.bytes_from_device)} received`) : null,
+          t.status === 'closed' && t.message ? h('div', { class: 'muted' }, t.message) : null,
+          t.status !== 'closed' ? h('div', { class: 'muted' }, 'until ' + fmtTime(t.expires_at)) : null),
+        h('td', {}, t.status === 'closed' ? null : h('button', { class: 'btn small danger need-operator', type: 'button', onclick: async () => {
+          if (await guard(() => api('DELETE', '/api/v1/tunnels/' + t.id)) === undefined) return;
+          toast('Tunnel closed');
+          refresh(d);
+        } }, 'Close')))), 'No tunnels in the last hour.'),
+      h('p', { class: 'muted pad' }, 'Open one from your computer (an operator API token; the device must list the target in tunnel_targets):'),
+      h('div', { class: 'pad btn-row' }, h('code', { class: 'mono' }, cmd),
+        h('button', { class: 'btn small', type: 'button', onclick: () => navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Copy failed', true)) }, 'Copy')));
+  }
+  return { el, refresh };
 }
 
 // Remote logs: queue a "logs" action and show the result as soon as the

@@ -101,6 +101,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px; }
 }
 .card.flush { padding: 0; overflow: hidden; }
 .card.flush > h2 { padding: 16px 16px 0; }
+.card.flush > .pad { padding: 8px 16px; margin: 0; }
+.card.flush > .pad:last-child { padding-bottom: 16px; }
 .stack > * + * { margin-top: 16px; }
 
 a.card { color: inherit; }

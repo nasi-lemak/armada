@@ -78,6 +78,9 @@ It has three parts, all in Go with no external services:
   filtered by time and text, from the dashboard or `armadactl devices logs`. A **support bundle**
   (device → Support bundle, or `armadactl devices bundle`) puts a device's record, events, alerts,
   updates, configuration, outages, health history and recent logs into one zip to hand to support.
+- **Remote support tunnels** ([details](docs/tunnels.md)). SSH, RDP or a device's local web UI
+  through the server (`armadactl tunnel`), with no inbound port on the device. Opt-in on the
+  server and per device (`tunnel_targets`), limited in time, every one in the activity log.
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.
@@ -332,6 +335,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
 | [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |
+| [Remote support tunnels](docs/tunnels.md) | SSH, RDP or a local web UI on a device through the server, opt-in and audited |
 | [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |
 | [Certificates on devices](docs/certificates.md) | Certificates on devices: inventory, renewal, policies |
 | [Customer reports](docs/reports.md) | Customer reports: availability, software, certificates, disconnections |

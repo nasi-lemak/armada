@@ -564,6 +564,11 @@ func describeAction(a *api.Action) string {
 		return "network check"
 	case api.ActionScreenshot:
 		return "screenshot"
+	case api.ActionTunnel:
+		if len(a.Args) == 2 {
+			return "remote support tunnel to " + a.Args[1]
+		}
+		return "remote support tunnel"
 	case api.ActionCertCSR, api.ActionCertInstall:
 		var ref struct {
 			Target string `json:"target"`

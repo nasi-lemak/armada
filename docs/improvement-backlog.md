@@ -127,8 +127,32 @@ Status: in progress.
   urgent first, each with a next step; `attention` in `GET /api/v1/devices/{id}`. Shares the
   overview's renderer. `TestDeviceAttention` (through the API: alert, ack, offline, maintenance,
   spare), `TestDeviceAttentionItems`, browser smoke test on the seeded device.
-- Remaining: remote support tunnels, Windows features, further file splits (CLI, store, admin
-  handlers).
+- P4-5 done: Windows features. Installers as packages (`"installer": "msi"|"exe"`, exit codes
+  3010/1641 as installed-needs-restart, msiexec failures explained, `success_exit_codes` /
+  `restart_exit_codes`). Health checks for BitLocker per fixed drive, Microsoft Defender, the
+  System event log (disk/file system errors, unexpected shutdowns, bug checks, WHEA hardware
+  errors) and certificates in `LocalMachine\My`, from one PowerShell 5.1 probe. Unit tests on
+  recorded probe output; on the Windows Server 2025 hosted VM the probe runs live
+  (`TestWindowsChecksLive`), a real exe installer returns 3010 (`TestExeInstallerLive`), and the
+  installed service (LocalSystem) reports every check (`TestPlatform`). The VM exposed three bugs
+  the unit tests couldn't (no `Cert:` drive under `-NoProfile`, a false disk alarm from `volmgr`,
+  BitLocker type `Data`), all fixed. Not run on physical Windows hardware, a domain-joined
+  machine or Windows 10/11 desktop editions. Also: a hung health check no longer holds back the
+  rest (reported unknown after 2 minutes).
+- P4-6 done: remote support tunnels. Opt-in twice (server `-tunnels`, device `tunnel_targets`),
+  fleet operators with the `tunnels` permission, step-up for sessions, connect only with the
+  opener's API token; TCP over WebSockets (a small RFC 6455 implementation in `internal/ws`, no
+  new dependency), everything outbound from the device. Limits: 1 h default / 8 h max, 15 min
+  idle, 2 per device, 200 total, 16 connections. Activity log: requested (reason), opened, closed
+  (why, duration, connections, bytes). `armadactl tunnel` serves it on a local port; the device
+  page lists tunnels with Close. Tests: `internal/ws` (echo over plain and TLS+HTTP/2-enabled
+  servers, fragments, limits), `TestTunnelAccess` / `TestTunnelLimitsAndTimeouts` (roles,
+  permission, customers, cookie refusal, wrong device key, timeouts), `TestTunnelEndToEnd` and
+  `TestTunnelRefusedByDevice` (real agent and TCP service), `TestTunnelCommand` (armadactl against
+  a real server and agent: 3 concurrent 200 KB echoes, Ctrl-C, closed on the server), browser
+  smoke test (card and Close). Not yet: tunnels survive a server restart (they don't, by design:
+  in memory), UDP, a browser-based terminal.
+- Remaining: further file splits (CLI, store, admin handlers).
 
 ## P5 — Advanced operations
 

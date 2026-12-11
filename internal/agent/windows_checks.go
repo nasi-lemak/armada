@@ -484,6 +484,8 @@ func certWhen(t, now time.Time) string {
 	switch {
 	case d < 0 && -d < 24*time.Hour:
 		return "expired today"
+	case days == -1:
+		return "expired 1 day ago"
 	case d < 0:
 		return fmt.Sprintf("expired %d days ago", -days)
 	case days == 0:

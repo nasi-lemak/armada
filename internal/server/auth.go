@@ -367,7 +367,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r.Context())
 	me := api.Me{User: p.user, Name: p.name, Role: p.role, Scopes: p.scopes(), Scoped: p.scoped(),
 		Grants: p.grants, FleetRole: p.fleetRole(), Permissions: p.permissions(), SignInMethod: p.method, TwoFactorSetupRequired: p.setupRequired,
-		Features: api.ServerFeatures{Screenshots: s.cfg.Screenshots, CustomerLabel: s.cfg.CustomerLabel}}
+		Features: api.ServerFeatures{Screenshots: s.cfg.Screenshots, Tunnels: s.cfg.Tunnels, CustomerLabel: s.cfg.CustomerLabel}}
 	if p.viaCookie {
 		me.CSRFToken = csrfFor(p.sessionHash)
 	}
