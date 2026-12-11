@@ -20,8 +20,10 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   thresholds, waiting actions, key rotation, order). Writing it caught doubled counts in titles
   ("1 1 action…"), fixed. Browser smoke test: the seeded device's card lists its critical disk,
   alert and expiring certificate.
-- **CI:** run 48689748945 (073af50, the incidents batch): Android, Dashboard (browser), upgrade,
-  S3 and vulnerability scan green; the Go jobs were still running when this was written.
+- **CI:** run 48689748945 (073af50: P4-3 Android journal, P4-4 incidents) green in every job,
+  both Go toolchains included; no recurrence of the TestPasskeys cleanup flake (seen once, in run
+  48684219615; not reproduced in 150 local race runs; the test helper now lists what is left if
+  the data directory can't be removed). Full local `scripts/ci.sh go` green on 2970931.
 
 ### 2026-12-11 — P4-4 Incidents (done)
 
