@@ -198,11 +198,11 @@ func (e *env) checkWindowsHealth() {
 			e.t.Logf("health %-32v %-8v %v", c["name"], c["status"], c["message"])
 		}
 		if health == nil {
-			e.t.Log("no health reported")
+			e.t.Log("no checks reported")
 		}
 	}()
 	e.waitFor("the Windows checks (BitLocker, Defender, event log, certificate store)", func() bool {
-		health, _ = e.getDevice()["health"].([]any)
+		health, _ = e.getDevice()["checks"].([]any)
 		have := map[string]bool{}
 		for _, h := range health {
 			c, _ := h.(map[string]any)

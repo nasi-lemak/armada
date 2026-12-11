@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/exec"
@@ -80,11 +81,23 @@ type healthRunner struct {
 	lastRun       map[string]time.Time
 	changed       chan struct{}
 	heal          selfHealState
+	// running holds checks that overran jobTimeout and haven't returned
+	// yet; they aren't started again until they do.
+	running    map[string]bool
+	jobTimeout time.Duration
+	log        *slog.Logger
 }
+
+// healthJobTimeout bounds how long a round of checks waits for one check.
+// Each check has its own, shorter, timeouts; this catches one that hangs
+// anyway (a wedged driver, a stuck child process) so it can't hold back
+// every other check's results.
+const healthJobTimeout = 2 * time.Minute
 
 func newHealthRunner(cfg HealthConfig) *healthRunner {
 	cfg.defaults()
 	h := &healthRunner{cfg: cfg, now: time.Now, results: map[string][]api.CheckResult{}, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1),
+		running: map[string]bool{}, jobTimeout: healthJobTimeout, log: slog.Default(),
 		heal: selfHealState{attempts: map[string][]time.Time{}, skipped: map[string]time.Time{}, settle: 5 * time.Second, apply: applyFix}}
 	if !cfg.Disabled {
 		h.builtins = platformChecks()
@@ -148,6 +161,9 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 	now := h.now()
 	var due []job
 	for _, j := range jobs {
+		if h.running[j.key] {
+			continue
+		}
 		if last, ok := h.lastRun[j.key]; !ok || now.Sub(last) >= j.interval {
 			due = append(due, j)
 			h.lastRun[j.key] = now
@@ -170,7 +186,7 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res := j.run(ctx)
+			res := h.runBounded(ctx, j.key, j.run)
 			ts := h.now().UTC()
 			for i := range res {
 				if res[i].CheckedAt.IsZero() {
@@ -185,7 +201,7 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 	wg.Wait()
 	runs := map[string]func(context.Context) []api.CheckResult{}
 	for _, j := range due {
-		runs[j.key] = j.run
+		runs[j.key] = func(ctx context.Context) []api.CheckResult { return h.runBounded(ctx, j.key, j.run) }
 	}
 	h.selfHeal(ctx, runs, fresh)
 
@@ -208,6 +224,45 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 		}
 	}
 	return changed
+}
+
+// runBounded runs one check, giving up on it after jobTimeout: the round
+// then reports it as unknown, and it isn't started again until it returns.
+func (h *healthRunner) runBounded(ctx context.Context, key string, run func(context.Context) []api.CheckResult) []api.CheckResult {
+	done := make(chan []api.CheckResult, 1)
+	start := time.Now()
+	go func() { done <- run(ctx) }()
+	t := time.NewTimer(h.jobTimeout)
+	defer t.Stop()
+	select {
+	case res := <-done:
+		return res
+	case <-t.C:
+	}
+	h.mu.Lock()
+	h.running[key] = true
+	h.mu.Unlock()
+	h.log.Warn("health check didn't finish; reporting it as unknown until it does", "check", key, "after", h.jobTimeout)
+	go func() {
+		<-done
+		h.mu.Lock()
+		delete(h.running, key)
+		h.mu.Unlock()
+		h.log.Warn("hung health check returned", "check", key, "took", time.Since(start).Round(time.Second))
+	}()
+	return []api.CheckResult{{Name: key, Kind: key, Status: api.HealthUnknown,
+		Message: fmt.Sprintf("the %s check didn't finish within %s; it will run again once it does", key, roundSpan(h.jobTimeout))}}
+}
+
+// roundSpan prints d as "2 minutes" or "45 seconds".
+func roundSpan(d time.Duration) string {
+	if d >= time.Minute {
+		if m := int(d / time.Minute); m != 1 {
+			return fmt.Sprintf("%d minutes", m)
+		}
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d seconds", int(d/time.Second))
 }
 
 func statusKey(rs []api.CheckResult) string {
