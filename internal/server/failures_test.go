@@ -11,9 +11,9 @@ import (
 func TestFailureReason(t *testing.T) {
 	for in, want := range map[string]string{
 		`download: Get "https://fleet.example.com/api/v1/agent/artifacts/rel_8f3k2": dial tcp 10.0.0.5:443: connect: connection refused`: `download: Get "<url>": dial tcp <addr>: connect: connection refused`,
-		`dial tcp [fd00::12]:8443: i/o timeout`:                         `dial tcp <addr>: i/o timeout`,
+		`dial tcp [fd00::12]:8443: i/o timeout`:                          `dial tcp <addr>: i/o timeout`,
 		`checksum mismatch: want 9f86d081884c7d65, got e3b0c44298fc1c14`: `checksum mismatch: want <hex>, got <hex>`,
-		`postinst exited 1 after 12.5s`:                                 `postinst exited N after Ns`,
+		`postinst exited 1 after 12.5s`:                                  `postinst exited N after Ns`,
 		`device dev_Q2x9 lock 3f2a1c9e-1b2c-4d5e-8f90-a1b2c3d4e5f6`:      `device <id> lock <id>`,
 		// Words that only look a bit like hex, and architectures, stay.
 		`no space left on device for arm64 (decade facade)`: `no space left on device for arm64 (decade facade)`,
