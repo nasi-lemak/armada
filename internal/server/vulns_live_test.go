@@ -162,12 +162,17 @@ func TestVulnLiveData(t *testing.T) {
 				t.Errorf("%s: no fixed finding for %s among %d", name, pkg, len(dv.Findings))
 			}
 		}
+		// Red Hat style advisories carry their rating in a field or in
+		// their title; most findings must have one.
+		if fam, _, _ := strings.Cut(inv.Ecosystem, ":"); (fam == "AlmaLinux" || fam == "Rocky Linux") && by["unknown"]*2 > len(dv.Findings) {
+			t.Errorf("%s: %d of %d findings without a severity", name, by["unknown"], len(dv.Findings))
+		}
 		t.Logf("%s (%s, %d packages): %d findings %v, %d fixable, in %s", name, inv.Ecosystem, len(inv.Packages), len(dv.Findings), by, fixable, took.Round(time.Millisecond))
 		for i, f := range dv.Findings {
 			if i == 5 {
 				break
 			}
-			t.Logf("  %s %s %s %s → %s", f.ID, f.Severity, f.Package, f.Installed, f.Fixed)
+			t.Logf("  %s %s %s %s → %s: %s", f.ID, f.Severity, f.Package, f.Installed, f.Fixed, f.Summary)
 		}
 		fmt.Fprintf(&sum, "| %s | %s | %d | %d | %d | %d | %d | %s |\n", name, inv.Ecosystem, len(inv.Packages), len(dv.Findings), by["critical"], by["high"], fixable, expect)
 	}

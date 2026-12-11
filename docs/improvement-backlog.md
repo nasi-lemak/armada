@@ -178,10 +178,28 @@ trends, declarative configuration (plan/apply). Status: in progress.
     severity from CVSS v3 or the distribution's rating.
   - Fleet and per-device views, scoped to the customer: API, `armadactl vulns`, a dashboard page
     and a device card. The setup check warns when no data is imported or it is stale.
-  - Not yet run against a complete real OSV export: tested with hand-written records in the
-    published shapes and a real Ubuntu 24.04 package database.
+  - Run weekly against the complete osv.dev exports for AlmaLinux, Alpine, Debian, Rocky Linux
+    and Ubuntu (171,673 records) and nine real container images (Vulnerability data workflow).
+    The first run showed the in-memory index needed 4.2 GB, so records are now stored per package
+    and looked up per report: the server holds about 2 MB for them, and matching takes 6–44 ms per
+    device.
   - Not covered: application dependencies, container images, and whether the running kernel or
     processes match what is installed.
+- **P5-2 Device snapshots and replacement restore: done.** See
+  [lifecycle.md](lifecycle.md#snapshots-and-restoring-onto-a-replacement).
+  - A snapshot records exact package versions, managed certificates (public data only), location
+    and contact, configuration state and OS packages. Replacing a device takes one automatically;
+    operators can take more. Each device keeps 20.
+  - A restore shows a plan first. It then installs exact versions through a one-device deployment
+    that completes itself, renews certificates with the same subject and names, and copies the
+    location and contact when the device has none. Configuration follows labels and is only
+    compared; OS packages are only compared.
+  - Guards: fleet-wide operator, deploy and certificate permissions per part, the same customer,
+    not retired, release fit for the platform, no downgrade unless asked, no second install or
+    renewal while one is under way.
+  - Tested through the API (`TestSnapshotReplaceAndRestore`), with a real server and two real
+    agents through the CLI (`TestReplaceAndRestore`: the spare installs the old version and makes
+    a CSR for the old names, the signed certificate is installed), and in the dashboard smoke test.
 
 ## P6 — Scale and enterprise
 

@@ -135,6 +135,9 @@ type LifecycleInfo struct {
 	// Replaces and ReplacedBy link a device and its replacement (RMA).
 	Replaces   string `json:"replaces,omitempty"`
 	ReplacedBy string `json:"replaced_by,omitempty"`
+	// Snapshot is the snapshot of the old device saved when it was
+	// replaced (on both devices), for restoring onto the replacement.
+	Snapshot string `json:"snapshot,omitempty"`
 }
 
 // LifecycleRequest changes a device's lifecycle state.
@@ -382,6 +385,12 @@ type Strategy struct {
 	MinSamples int `json:"min_samples"`
 	// AllowDowngrade permits installing a version lower than the one on the device (rollbacks).
 	AllowDowngrade bool `json:"allow_downgrade"`
+	// CompleteWhenFinished completes the deployment by itself once it is
+	// at its last stage and every device in it has finished (verified,
+	// failed or rolled back) or already had the version. Otherwise a
+	// deployment stays running until someone completes it, so that devices
+	// that join its selector later still get the release.
+	CompleteWhenFinished bool `json:"complete_when_finished,omitempty"`
 
 	// StartAt schedules the rollout: it stays "scheduled" until then.
 	StartAt *time.Time `json:"start_at,omitempty"`

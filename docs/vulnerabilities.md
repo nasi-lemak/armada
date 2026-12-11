@@ -117,11 +117,20 @@ Client accounts see their own devices only.
   here too.
 - **Testing.** Matching was tested against hand-written records in the OSV format, including
   the shapes the Debian, Ubuntu, Alpine and AlmaLinux records take. The version comparison
-  was tested against dpkg's, rpm's and apk's own rules. The agent was tested reading the real
-  package database of Ubuntu 24.04. Armada has not yet been run against a complete real OSV
-  export; check the first import's counts against what you expect.
-- **Memory.** The server keeps the imported records in memory once a report is first asked for.
-  That is roughly a few hundred bytes per record per release they name.
+  was tested against dpkg's, rpm's and apk's own rules. The [Vulnerability data](../.github/workflows/vulndata.yml)
+  workflow imports the complete osv.dev exports for AlmaLinux, Alpine, Debian, Rocky Linux and
+  Ubuntu every week. It then matches the real package databases of nine container images:
+  current and older releases of each, read by `armada-agent inventory`. It checks that known
+  vulnerable packages are found and that an up-to-date image shows few findings.
+- **Size and speed** (measured in that workflow, December 2026):
+  - **Records:** 171,673 records naming 57 releases.
+  - **Database:** about 1.5 GB of the database file.
+  - **Imports:** the 920 MB Ubuntu export took 3.5 minutes; the others take seconds.
+  - **Memory:** the server's peak memory during the imports was 850 MB. Records stay in the
+    database, looked up per package, so a server holds about 2 MB for them afterwards.
+  - **Matching:** a device's report takes 6–44 ms.
+- **AlmaLinux records carry their rating in the title** ("Important: openssl security
+  update") rather than in a field. Armada reads it from there when a record has no other rating.
 
 ## API
 

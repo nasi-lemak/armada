@@ -358,6 +358,7 @@ CREATE INDEX IF NOT EXISTS vuln_targets_vuln ON vuln_targets(vuln_id);
 		return splitVulnRecords(ctx, tx)
 	}},
 	// Append new migrations here.
+	{Version: 37, Name: "advisory ratings from titles", Apply: rateVulnsBySummary},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

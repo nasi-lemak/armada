@@ -5,9 +5,38 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is in progress: P5-1 (vulnerability inventory) is done. Next: the other P5 items.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is in progress: P5-1 (vulnerability inventory) and P5-2 (snapshots and replacement restore) are done. Next: the other P5 items (site-local artifact cache, predictive maintenance trends, declarative configuration, structured deployment workflows).
 
 ## Log
+
+### 2026-12-11 — P5-2 snapshots and replacement restore; vulnerability data at full size (done)
+
+- **Vulnerability data, live:** the new Vulnerability data workflow imports the full osv.dev
+  exports (AlmaLinux, Alpine, Debian, Rocky Linux, Ubuntu: 171,673 records, 57 releases) and
+  matches nine real images read by `armada-agent inventory`.
+  - The first run (48713153181) passed every expectation but showed the in-memory index took
+    4.2 GB of heap.
+  - Records are now stored per package (migration 36, `vuln_targets`) and looked up per report
+    through `vuln.Source`.
+  - Second run (48714531706): same findings, heap held 2 MB, peak RSS 851 MB during the imports,
+    database 1.5 GB, matching 6–44 ms per device.
+  - AlmaLinux findings were all `unknown`: its records carry the rating in the title. Read from
+    there now (migration 37 re-rates stored records). The live test asserts most AlmaLinux and
+    Rocky findings have a rating.
+- **P5-2 server:** migration 35 (`device_snapshots`), `internal/server/snapshots.go`. Replacement
+  takes a snapshot (removed again if the swap fails).
+  - The restore plan diffs packages, certificates, inventory, configuration and OS packages.
+  - Applying it creates one-device deployments with `complete_when_finished`, certificate
+    renewals with an exact CSR spec, and the inventory copy.
+- **Tests:** `TestSnapshotReplaceAndRestore` (API, scoping, plan, apply, completion, an older
+  label rollout taking over afterwards, downgrade, cross-customer) and `TestReplaceAndRestore`
+  (CLI, real server and two real agents, real install and CSR). The dashboard smoke test covers
+  the replacement's restore.
+  - Mutations: removing self-completion, the customer guard or the platform check were caught.
+  - `max_failure_rate: 0` instead of 1 survives: it's equivalent, because self-completion is
+    checked before the failure pause.
+- **Dashboard:** the plan first rendered as a 4-column table that was cut off in the device page's
+  narrow column (seen in a screenshot); it is a list now.
 
 ### 2026-12-11 — P5-1 vulnerability inventory (done)
 

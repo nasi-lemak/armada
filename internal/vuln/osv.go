@@ -139,7 +139,26 @@ func Reduce(r *Record) (v Vuln, ok bool) {
 	}
 	v.Severity = sev
 	v.Score = score
+	RateBySummary(&v)
 	return v, len(v.Affected) > 0
+}
+
+// RateBySummary gives a record without a rating the one in its title, as
+// Red Hat style advisories (AlmaLinux) carry it: "Important: openssl
+// security update". It reports whether it changed the severity.
+func RateBySummary(v *Vuln) bool {
+	if v.Severity != SeverityUnknown {
+		return false
+	}
+	word, _, ok := strings.Cut(v.Summary, ":")
+	if !ok || len(word) > 12 {
+		return false
+	}
+	if s := vendorRating(word); s != SeverityUnknown {
+		v.Severity = s
+		return true
+	}
+	return false
 }
 
 func summarize(r *Record) string {

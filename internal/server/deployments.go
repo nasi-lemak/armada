@@ -515,6 +515,14 @@ func gateSummary(g []api.GateResult) string {
 
 const blockedPrefix = "blocked: "
 
+// finishedItself reports whether a deployment that completes itself is done:
+// at its last stage, with every device in it finished or already current.
+func finishedItself(d *api.Deployment, c api.CohortStats) bool {
+	return d.Strategy.CompleteWhenFinished && d.Status == api.DeploymentRunning &&
+		d.StageIndex >= len(d.Strategy.Stages)-1 && c.Size > 0 &&
+		c.Finished()+c.AlreadyCurrent+c.Excluded == c.Size
+}
+
 func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now time.Time) error {
 	rel, err := s.store.GetRelease(ctx, d.ReleaseID)
 	if err != nil {
@@ -534,6 +542,13 @@ func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now 
 	// since it was read; then the next tick decides again.
 	save := func() (bool, error) { return s.engineSave(ctx, d, from) }
 	switch {
+	case finishedItself(d, c):
+		d.Status, d.UpdatedAt = api.DeploymentCompleted, now
+		d.StatusReason = fmt.Sprintf("finished: %d verified, %d already current, %d failed or rolled back", c.Verified, c.AlreadyCurrent, c.Failed+c.RolledBack)
+		if saved, err := save(); !saved {
+			return err
+		}
+		s.event(ctx, "deployment.completed", "", d.ID, fmt.Sprintf("deployment %q completed by itself (%s)", d.Name, d.StatusReason))
 	case ev.Pause:
 		d.Status, d.StatusReason, d.UpdatedAt = api.DeploymentPaused, ev.Reason, now
 		if saved, err := save(); !saved {

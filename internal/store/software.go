@@ -379,6 +379,55 @@ func splitVulnRecords(ctx context.Context, tx *sql.Tx) error {
 	}
 }
 
+// rateVulnsBySummary gives stored advisories without a rating the one in
+// their title (see vuln.RateBySummary). Imports skip unchanged records, so
+// importing again wouldn't.
+func rateVulnsBySummary(ctx context.Context, tx *sql.Tx) error {
+	var z zipper
+	last := ""
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT id, data FROM vulns WHERE id > ? AND (id LIKE 'ALSA-%' OR id LIKE 'RLSA-%' OR id LIKE 'RHSA-%') ORDER BY id LIMIT 1000`, last)
+		if err != nil {
+			return err
+		}
+		var changed []*vuln.Vuln
+		n := 0
+		for rows.Next() {
+			var data []byte
+			if err := rows.Scan(&last, &data); err != nil {
+				rows.Close()
+				return err
+			}
+			n++
+			v := &vuln.Vuln{}
+			if err := gunzipJSON(data, v); err != nil {
+				rows.Close()
+				return err
+			}
+			if vuln.RateBySummary(v) {
+				changed = append(changed, v)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, v := range changed {
+			data, err := z.json(v)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE vulns SET data=? WHERE id=?`, data, v.ID); err != nil {
+				return err
+			}
+		}
+		if n == 0 {
+			return nil
+		}
+	}
+}
+
 // AddVulnImport records an import.
 func (s *Store) AddVulnImport(ctx context.Context, im api.VulnImport) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO vuln_imports (at, actor, file, records, added, updated, skipped, withdrawn) VALUES (?,?,?,?,?,?,?,?)`,

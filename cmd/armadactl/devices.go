@@ -208,11 +208,14 @@ func (c *cli) devices(verb string, args []string) error {
 		}
 		fmt.Fprintf(c.out, "%s is now %s\n", d.Name, d.Lifecycle)
 		return nil
+	case "snapshot", "snapshots", "restore":
+		return c.snapshotCmd(verb, args)
 	case "replace":
 		fs := flag.NewFlagSet("devices replace", flag.ContinueOnError)
 		with := fs.String("with", "", "")
 		oldState := fs.String("old-state", "", "")
 		note := fs.String("note", "", "")
+		restore := fs.Bool("restore", false, "")
 		pos, err := parse(fs, args)
 		if err != nil {
 			return err
@@ -227,10 +230,22 @@ func (c *cli) devices(verb string, args []string) error {
 		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(pos[0])+"/replace", api.ReplaceRequest{ReplacementID: *with, OldState: *oldState, Note: *note}, &d); err != nil {
 			return err
 		}
+		if *restore {
+			if !c.json {
+				fmt.Fprintf(c.out, "%s (%s) now replaces %s\n\n", d.Name, d.ID, pos[0])
+			}
+			if d.LifecycleInfo == nil || d.LifecycleInfo.Snapshot == "" {
+				return errors.New("the server saved no snapshot of the old device (it is older than this armadactl); nothing restored")
+			}
+			return c.restore(d.ID, api.RestoreRequest{SnapshotID: d.LifecycleInfo.Snapshot, Packages: true, Certificates: true, Inventory: true})
+		}
 		if c.json {
 			return c.printJSON(d)
 		}
 		fmt.Fprintf(c.out, "%s (%s) now replaces %s\n", d.Name, d.ID, pos[0])
+		if d.LifecycleInfo != nil && d.LifecycleInfo.Snapshot != "" {
+			fmt.Fprintf(c.out, "to give it the old device's versions, certificates and location: armadactl devices restore %s --snapshot %s --all\n", d.ID, d.LifecycleInfo.Snapshot)
+		}
 		return nil
 	case "clear-identity":
 		fs := flag.NewFlagSet("devices clear-identity", flag.ContinueOnError)

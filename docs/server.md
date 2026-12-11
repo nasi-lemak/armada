@@ -262,6 +262,13 @@ anything not final ──abort──▶ aborted
 
 `completed` and `aborted` are final: nothing moves a deployment out of them.
 
+A deployment completes only when an operator says so, except one with
+`"complete_when_finished": true` in its strategy. The engine completes such a deployment once its
+last stage is running and every targeted device has finished (verified, failed or rolled back),
+was already on the version, or can't take it. Restores use this
+([lifecycle.md](lifecycle.md#snapshots-and-restoring-onto-a-replacement)), so their one-device
+deployments don't stay running and keep claiming the package.
+
 - **Concurrent changes can't undo each other.** A deployment carries a `revision` that every
   change increments; a write based on an older revision is refused. An operator's request that
   loses such a race is re-checked against the new state (and refused if it no longer applies); the

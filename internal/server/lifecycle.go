@@ -86,7 +86,7 @@ func (s *Server) changeLifecycle(ctx context.Context, d *api.Device, state, note
 func (s *Server) lifecycleChange(ctx context.Context, old *api.LifecycleInfo, note string) *api.LifecycleInfo {
 	li := &api.LifecycleInfo{Note: note, ChangedAt: s.now(), ChangedBy: principalFrom(ctx).name}
 	if old != nil {
-		li.Replaces, li.ReplacedBy = old.Replaces, old.ReplacedBy
+		li.Replaces, li.ReplacedBy, li.Snapshot = old.Replaces, old.ReplacedBy, old.Snapshot
 	}
 	return li
 }
@@ -142,6 +142,17 @@ func (s *Server) handleReplaceDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Record what the old device had, so the replacement can be brought
+	// to the same versions and certificates (POST .../restore).
+	snap, err := s.takeSnapshot(ctx, old, api.SnapshotReplacement, req.Note)
+	if err == nil {
+		err = s.store.PutSnapshot(ctx, snap)
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+
 	// The replacement takes over the old device's place in the fleet.
 	oldName := old.Name
 	replLabels, oldLabels := repl.Labels, old.Labels
@@ -150,6 +161,7 @@ func (s *Server) handleReplaceDevice(w http.ResponseWriter, r *http.Request) {
 	repl.Lifecycle = api.LifecycleActive
 	repl.LifecycleInfo = s.lifecycleChange(ctx, repl.LifecycleInfo, req.Note)
 	repl.LifecycleInfo.Replaces = old.ID
+	repl.LifecycleInfo.Snapshot = snap.ID
 	// The old device leaves it: no labels means it no longer belongs to a
 	// client, rollout or configuration profile.
 	old.Name = oldName + " (replaced)"
@@ -158,7 +170,11 @@ func (s *Server) handleReplaceDevice(w http.ResponseWriter, r *http.Request) {
 	old.Lifecycle = req.OldState
 	old.LifecycleInfo = s.lifecycleChange(ctx, old.LifecycleInfo, req.Note)
 	old.LifecycleInfo.ReplacedBy = repl.ID
+	old.LifecycleInfo.Snapshot = snap.ID
 	if err := s.store.SetDeviceLifecycle(ctx, old, repl); err != nil {
+		if derr := s.store.DeleteSnapshot(context.WithoutCancel(ctx), snap.ID); derr != nil {
+			s.log.Warn("could not remove the snapshot of a failed replacement", "snapshot", snap.ID, "err", derr)
+		}
 		s.internalError(w, err)
 		return
 	}

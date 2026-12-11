@@ -49,7 +49,7 @@ func (s *Store) PutSnapshot(ctx context.Context, sn *api.DeviceSnapshot) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM device_snapshots WHERE device_id=? AND id NOT IN
-		(SELECT id FROM device_snapshots WHERE device_id=? ORDER BY taken_at DESC, id DESC LIMIT ?)`, sn.DeviceID, sn.DeviceID, KeepSnapshots); err != nil {
+		(SELECT id FROM device_snapshots WHERE device_id=? ORDER BY taken_at DESC, rowid DESC LIMIT ?)`, sn.DeviceID, sn.DeviceID, KeepSnapshots); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -82,7 +82,7 @@ func (s *Store) DeviceSnapshot(ctx context.Context, id string) (*api.DeviceSnaps
 
 // DeviceSnapshots lists a device's snapshots, newest first.
 func (s *Store) DeviceSnapshots(ctx context.Context, deviceID string) ([]api.DeviceSnapshotSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT summary FROM device_snapshots WHERE device_id=? ORDER BY taken_at DESC, id DESC`, deviceID)
+	rows, err := s.db.QueryContext(ctx, `SELECT summary FROM device_snapshots WHERE device_id=? ORDER BY taken_at DESC, rowid DESC`, deviceID)
 	if err != nil {
 		return nil, err
 	}

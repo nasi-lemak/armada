@@ -96,6 +96,8 @@ func TestVulnRecordsMigration(t *testing.T) {
 	for _, v := range []*vuln.Vuln{
 		testVuln("OLD-1", t0, target("Ubuntu:22.04", "openssl", "3.0.2-0ubuntu1.10"), target("Ubuntu:24.04", "openssl", "3.0.13-0ubuntu3.1")),
 		testVuln("OLD-2", t0, target("Alpine:v3.19", "musl", "1.2.4-r3")),
+		{ID: "ALSA-2023:1", Modified: t0, Summary: "Important: openssl security update", Severity: vuln.SeverityUnknown,
+			Affected: []vuln.Target{target("AlmaLinux:9", "openssl", "1:3.0.7-17.el9_2")}},
 	} {
 		data, err := gzipJSON(v)
 		if err != nil {
@@ -105,7 +107,7 @@ func TestVulnRecordsMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, q := range []string{`DROP TABLE vuln_targets`, `DELETE FROM schema_migrations WHERE version >= 36`} {
+	for _, q := range []string{`DROP TABLE vuln_targets`, `DELETE FROM schema_migrations WHERE version >= 36`, `DELETE FROM schema_migrations WHERE version >= 37`} {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +124,7 @@ func TestVulnRecordsMigration(t *testing.T) {
 		t.Fatalf("after upgrade: %+v %v", cs, err)
 	}
 	total, ecos, err := s.VulnStats(ctx)
-	if err != nil || total != 2 || len(ecos) != 3 {
+	if err != nil || total != 3 || len(ecos) != 4 {
 		t.Fatalf("stats %d %v %v", total, ecos, err)
 	}
 	// The details row no longer carries the packages.
@@ -133,5 +135,14 @@ func TestVulnRecordsMigration(t *testing.T) {
 	var v vuln.Vuln
 	if err := gunzipJSON(data, &v); err != nil || len(v.Affected) != 0 || v.Summary != "s OLD-1" {
 		t.Fatalf("details %+v %v", v, err)
+	}
+	// The AlmaLinux advisory got the rating in its title (migration 37);
+	// the others kept theirs.
+	cs, err = s.VulnCandidates(ctx, "AlmaLinux:9", []string{"openssl"})
+	if err != nil || len(cs) != 1 || cs[0].Vuln.Severity != vuln.SeverityHigh {
+		t.Fatalf("alma after upgrade: %+v %v", cs, err)
+	}
+	if cs, _ := s.VulnCandidates(ctx, "Alpine:v3.19", []string{"musl"}); len(cs) != 1 || cs[0].Vuln.Severity != vuln.SeverityHigh {
+		t.Fatalf("alpine after upgrade: %+v", cs)
 	}
 }

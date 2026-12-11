@@ -498,6 +498,7 @@ async function viewDevice(root, id) {
   const certCard = h('div', { class: 'card flush hidden' });
   const tunnels = tunnelsCard(id);
   const vulns = vulnsCard(id);
+  const snapshots = snapshotsCard(id);
   const hist = historySection(id);
   // Identity alert: two copies of this device's key seem to be in use.
   const idBanner = h('div', { class: 'banner hidden', role: 'alert' });
@@ -521,7 +522,7 @@ async function viewDevice(root, id) {
   append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
       h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, vulns.el, logs.el, updates, actionLog),
-      h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, timeline.el)),
+      h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, snapshots.el, timeline.el)),
     hist.el);
   let dev;
 
@@ -911,6 +912,7 @@ async function viewDevice(root, id) {
     await timeline.refresh();
     await tunnels.refresh(dev);
     await vulns.refresh(dev);
+    await snapshots.refresh(dev);
     shotBtn.classList.toggle('hidden', !(me.features && me.features.screenshots) || (dev.info.os || '').toLowerCase() === 'android');
   }
   // A screenshot: fetched with the token (an <img> can't send it), shown as a data: URL.

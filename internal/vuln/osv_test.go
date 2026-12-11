@@ -84,6 +84,23 @@ func TestReduce(t *testing.T) {
 	if alma := mustReduce(t, almaRecord); alma.Severity != SeverityMedium {
 		t.Errorf("alma severity from database_specific: %q", alma.Severity)
 	}
+	// No rating field, but one in a Red Hat style title.
+	titled := strings.Replace(strings.Replace(almaRecord, `"database_specific"`, `"x_unused"`, 1), `"Moderate: `, `"Important: `, 1)
+	if alma := mustReduce(t, titled); alma.Severity != SeverityHigh {
+		t.Errorf("alma severity from the title %q: %q", alma.Summary, alma.Severity)
+	}
+	for summary, want := range map[string]string{
+		"Critical: kernel update": SeverityCritical, "Low: vim update": SeverityLow,
+		"openssl: fix a crash": SeverityUnknown, "Security update: openssl": SeverityUnknown, "no colon": SeverityUnknown,
+	} {
+		v := Vuln{Summary: summary, Severity: SeverityUnknown}
+		if RateBySummary(&v); v.Severity != want {
+			t.Errorf("title %q rated %q, want %q", summary, v.Severity, want)
+		}
+	}
+	if v := (Vuln{Summary: "Low: x", Severity: SeverityHigh}); RateBySummary(&v) || v.Severity != SeverityHigh {
+		t.Error("a rating from the record was replaced by the title's")
+	}
 	r, _ := ParseRecord([]byte(npmRecord))
 	if _, ok := Reduce(r); ok {
 		t.Error("npm record kept")

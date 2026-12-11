@@ -429,6 +429,7 @@ async function visit(page, who, hash, expectHeading) {
   if (clientActions.includes('globex') || clientActions.includes('approval') || clientActions.includes('freeze')) fail(`client action list shows other customers or fleet matters: ${clientActions.slice(0, 300)}`);
 
   // RMA: the admin swaps acme's kiosk for the spare from the device page.
+  await api('PATCH', '/api/v1/devices/' + ids.acme, { inventory: { location: 'Front desk', asset_tag: 'A-1' } });
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
   await admin.click('#view button:has-text("Replace…")');
   const replSel = '#view select[aria-label="Replacement device"]';
@@ -440,6 +441,24 @@ async function visit(page, who, hash, expectHeading) {
   ]).catch(e => fail('replace did not open the replacement' + why(e)));
   await admin.waitForTimeout(700);
   if (!(await admin.textContent('#view h1')).includes('acme-kiosk')) fail('replacement did not take over the name');
+  // The replacement offers to restore what the old kiosk had: the plan,
+  // then the restore of the parts ticked.
+  await admin.click('#view [data-section="snapshots"] button:has-text("Review restore…")')
+    .catch(e => fail('replacement offers no restore' + why(e)));
+  await admin.waitForSelector('#view [data-section="restore-plan"] li', { timeout: 5000 }).catch(e => fail('restore plan not shown' + why(e)));
+  const planText = await admin.textContent('#view [data-section="restore-plan"]');
+  for (const want of ['Restore plan', 'location', 'Front desk', 'will copy', 'asset tag', 'myapp', 'same']) {
+    if (!planText.includes(want)) fail(`restore plan lacks "${want}": ${planText.slice(0, 500)}`);
+  }
+  for (const p of await a11y.check(admin, 'admin restore plan')) fail('accessibility: ' + p);
+  if (process.env.ARMADA_SHOTS) await admin.locator('#view [data-section="snapshots"]').screenshot({ path: process.env.ARMADA_SHOTS + '/restore-plan.png' });
+  await admin.click('#view [data-section="restore-plan"] button.primary:has-text("Restore")');
+  await admin.waitForSelector('#view [data-section="restore-plan"] h3:has-text("Restore started")', { timeout: 5000 })
+    .catch(e => fail('restore did not run' + why(e)));
+  const restored = await api('GET', '/api/v1/devices/' + ids.stock);
+  if (!restored.device.inventory || restored.device.inventory.location !== 'Front desk' || restored.device.inventory.asset_tag) {
+    fail('restore did not copy the location (and only the location): ' + JSON.stringify(restored.device.inventory));
+  }
   await visit(client, 'client', '#/devices', 'Devices');
   const after = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
   if (after.length !== 1 || !after[0].includes(ids.stock)) fail(`client devices after the swap: ${JSON.stringify(after)}`);

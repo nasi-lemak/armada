@@ -84,14 +84,25 @@ func (v *vulnStats) Ecosystems() map[string]int {
 func (s *Server) vulnIndex(ctx context.Context) (*vulnStats, int, error) {
 	v := &s.vulns
 	v.mu.Lock()
+	st, gen := v.stats, v.gen
+	v.mu.Unlock()
+	if st != nil {
+		return st, gen, nil
+	}
+	// Counted without the lock held: heartbeats and other pages go on.
+	total, ecos, err := s.store.VulnStats(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.stats == nil {
-		total, ecos, err := s.store.VulnStats(ctx)
-		if err != nil {
-			return nil, 0, err
-		}
+	if v.stats == nil && v.gen == gen {
 		v.stats = &vulnStats{records: total, ecosystems: ecos}
 		v.gen++
+	}
+	if v.stats == nil {
+		// An import finished meanwhile and couldn't count: use ours once.
+		return &vulnStats{records: total, ecosystems: ecos}, v.gen, nil
 	}
 	return v.stats, v.gen, nil
 }
@@ -566,9 +577,15 @@ func (s *Server) handleVulnImport(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	// Reload the index on next use; cached findings are stale.
+	// Count the records now (seconds for a full export) rather than on the
+	// next page view; cached findings are stale.
+	total, ecos, err := s.store.VulnStats(ctx)
 	s.vulns.mu.Lock()
 	s.vulns.stats, s.vulns.cache = nil, nil
+	if err == nil {
+		s.vulns.stats = &vulnStats{records: total, ecosystems: ecos}
+	}
+	s.vulns.gen++
 	s.vulns.mu.Unlock()
 	s.event(ctx, "vulns.imported", "", "", fmt.Sprintf("imported vulnerability data from %s: %d records (%d new, %d updated, %d withdrawn removed, %d for other ecosystems skipped)",
 		im.File, im.Records, im.Added, im.Updated, im.Withdraw, im.Skipped))

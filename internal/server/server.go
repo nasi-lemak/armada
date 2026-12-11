@@ -679,6 +679,11 @@ func (s *Server) Handler() http.Handler {
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/snapshots", s.handleListSnapshots)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/snapshots/{sid}", s.handleGetSnapshot)
+	operator(scopedOK, "POST /api/v1/devices/{id}/snapshots", s.handleTakeSnapshot)
+	operator(scopedOK, "DELETE /api/v1/devices/{id}/snapshots/{sid}", s.handleDeleteSnapshot)
+	operator(fleetOnly, "POST /api/v1/devices/{id}/restore", s.handleRestoreDevice)
 	admin("POST /api/v1/devices/{id}/identity/clear", s.stepUp("clear a device identity alert", s.handleClearIdentity))
 	admin("POST /api/v1/devices/{id}/transfer", s.stepUp("move a device to another customer", s.handleTransferDevice))
 	// Bulk operations: every device is checked as if changed on its own.

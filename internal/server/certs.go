@@ -368,6 +368,11 @@ func (s *Server) startRenewal(ctx context.Context, c *api.DeviceCert, d *api.Dev
 	if err != nil {
 		return renewalSpecError{err}
 	}
+	return s.requestCSR(ctx, c, d, spec, policy)
+}
+
+// requestCSR queues a CSR action for spec and records the renewal.
+func (s *Server) requestCSR(ctx context.Context, c *api.DeviceCert, d *api.Device, spec api.CertCSRSpec, policy *api.CertPolicy) error {
 	now := s.now()
 	spec.RenewalID = newID("rnw")
 	args, _ := json.Marshal(spec)

@@ -16,7 +16,10 @@ armadactl devices wake <id>
 armadactl devices delete <id>
 armadactl devices lifecycle <id> active|spare|repair [--note N]
 armadactl devices retire <id> --yes [--note N]
-armadactl devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
+armadactl devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N] [--restore]
+armadactl devices snapshot <id> [--note N]
+armadactl devices snapshots <id> [<snapshot-id>] [--delete <snapshot-id>]
+armadactl devices restore <id> --snapshot S [--packages] [--certificates] [--inventory] [--all] [--allow-downgrade] [--dry-run]
 armadactl audit key                       # the audit key that signs activity log checkpoints
 armadactl audit checkpoint                # sign one now
 armadactl audit checkpoints --save FILE --key K   # append new checkpoints, after checking they follow

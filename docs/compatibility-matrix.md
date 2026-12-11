@@ -69,12 +69,20 @@ Through reverse proxies: needs WebSocket upgrades passed through (nginx config i
 
 | Agent / system | Package inventory |
 |---|---|
-| Linux agent from this release, dpkg (Debian, Ubuntu, Raspberry Pi OS) | Reported and matched. Tested live on Ubuntu 24.04 (CI runners and the dev container); Debian on recorded data only. |
-| Linux agent, apk (Alpine) | Reported and matched. Recorded data only; not run on Alpine. |
-| Linux agent, rpm (AlmaLinux, Rocky Linux) | Reported and matched. Recorded `rpm -qa` output only; not run on an rpm system. |
+| Linux agent from this release, dpkg (Debian, Ubuntu, Raspberry Pi OS) | Reported and matched. Tested live on Ubuntu 24.04 (CI runners and the dev container), and weekly in Debian 12, Debian 12.1, Ubuntu 22.04 and 24.04 images against the full osv.dev data. Raspberry Pi OS not run. |
+| Linux agent, apk (Alpine) | Reported and matched. Tested weekly in Alpine 3.18.0 and 3.20 images against the full osv.dev data. |
+| Linux agent, rpm (AlmaLinux, Rocky Linux) | Reported and matched. Tested weekly in AlmaLinux 9 and 9.2 and Rocky Linux 9.2 images against the full osv.dev data. |
 | Other rpm/dpkg distributions (Fedora, RHEL, openSUSE, ...) | Reported; no OSV ecosystem mapping, so nothing is matched (shown as such). |
 | Windows, macOS, Android agents; older agents | Nothing reported. |
 | Older servers | Ignore the inventory; the agent notices and stops sending it. |
+
+## Snapshots and restore
+
+| Agent / system | Restore |
+|---|---|
+| Linux / macOS / Windows agent | Package versions and certificates restored. Tested with real agents on Linux; macOS and Windows not run, but they use the same deployment and certificate paths. |
+| Android agent | Not tested. Packages go through the same deployments; Android has no managed certificates. |
+| Peripherals | Not part of a snapshot. |
 
 ## Peripherals
 

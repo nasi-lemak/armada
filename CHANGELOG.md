@@ -45,6 +45,16 @@ verified and how.
   sign-on).
 
 ### Operations
+- Device snapshots and restore: replacing a device saves a snapshot of the old one (exact package
+  versions, managed certificates' names, location, configuration and OS packages). A restore
+  brings the replacement to the same versions through a one-device deployment, renews the
+  certificates for the same names and copies the location, after showing the plan
+  (`armadactl devices replace … --restore`, `devices snapshot`, `devices restore`, a Snapshots card
+  on the device page). Deployments can complete themselves (`complete_when_finished`).
+- Vulnerability records are stored per package and looked up per device report, so the server no
+  longer holds them in memory (4.2 GB for the full osv.dev exports before, 2 MB now). AlmaLinux
+  advisories get the rating from their title. A weekly workflow imports the full exports and checks
+  real AlmaLinux, Alpine, Debian, Rocky Linux and Ubuntu images.
 - "What needs attention": one prioritised list of what is broken or waiting, with the customers it
   touches and the next step, on the overview, at `GET /api/v1/attention` and in
   `armadactl attention`.

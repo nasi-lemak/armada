@@ -64,7 +64,12 @@ Commands:
   devices lifecycle <id> active|spare|repair [--note N]
                                              spare: in stock, gets updates, no alerts; repair: out of service
   devices retire <id> --yes [--note N]       decommission for good: key destroyed, licenses revoked, history kept
-  devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
+  devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N] [--restore]
+  devices snapshot <id> [--note N]           save what the device is set up with now
+  devices snapshots <id> [<snapshot-id>]     list snapshots, or show one (--delete <snapshot-id>)
+  devices restore <id> --snapshot <snapshot-id> [--all | --packages --certificates --inventory]
+          [--allow-downgrade] [--dry-run]    bring a device (a replacement) to a snapshot's versions,
+                                             certificates and location
                                              RMA: the replacement takes over name, channel and labels
   devices clear-identity <id> --reason R [--keep-key]
                                              admin: clear an "identity in question" alert (a copied device key);
