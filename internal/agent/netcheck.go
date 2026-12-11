@@ -40,12 +40,7 @@ func (a *Agent) netCheck(ctx context.Context) (report string, ok bool) {
 	}
 
 	tr, _ := a.client.api.Transport.(*http.Transport)
-	var tlsConf *tls.Config
-	if tr != nil && tr.TLSClientConfig != nil {
-		tlsConf = tr.TLSClientConfig.Clone()
-	} else {
-		tlsConf = &tls.Config{MinVersion: tls.VersionTLS12}
-	}
+	tlsConf := a.client.tls.Clone()
 	tlsConf.ServerName = server.Hostname()
 
 	// Interfaces and gateway first: they explain a lot when the rest fails.

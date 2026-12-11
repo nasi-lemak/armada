@@ -39,10 +39,11 @@ func TestHardenedProfile(t *testing.T) {
 	score := func(name, content string) float64 {
 		path := filepath.Join(dir, name)
 		os.WriteFile(path, []byte(content), 0o644)
-		if out, _ := exec.Command("systemd-analyze", "verify", path).CombinedOutput(); len(strings.TrimSpace(string(out))) > 0 {
-			t.Errorf("systemd-analyze verify %s:\n%s", name, out)
+		out, _ := exec.Command("systemd-analyze", "verify", path).CombinedOutput()
+		if problems := aboutUnit(string(out), dir); problems != "" {
+			t.Errorf("systemd-analyze verify %s:\n%s", name, problems)
 		}
-		out, _ := exec.Command("systemd-analyze", "security", "--offline=yes", path).CombinedOutput()
+		out, _ = exec.Command("systemd-analyze", "security", "--offline=yes", path).CombinedOutput()
 		m := regexp.MustCompile(`Overall exposure level for \S+: ([0-9.]+)`).FindSubmatch(out)
 		if m == nil {
 			t.Fatalf("no exposure level for %s:\n%s", name, out)
@@ -55,4 +56,19 @@ func TestHardenedProfile(t *testing.T) {
 	if h > 3.5 || f-h < 5 {
 		t.Errorf("hardened profile exposure %.1f (full %.1f): it should be at most 3.5", h, f)
 	}
+}
+
+// aboutUnit keeps the lines of systemd-analyze's output that aren't about
+// some other unit file installed on the machine (e.g. a distribution's own
+// unit using a setting its systemd has since dropped).
+func aboutUnit(out, dir string) string {
+	var keep []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		path, _, _ := strings.Cut(line, ":")
+		if line == "" || strings.HasPrefix(path, "/") && !strings.HasPrefix(path, dir+"/") {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.Join(keep, "\n")
 }

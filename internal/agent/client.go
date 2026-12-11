@@ -38,6 +38,10 @@ type client struct {
 	key      func() string
 	api      *http.Client
 	download *http.Client
+	// tls is the TLS setup the transport started from, kept apart from it:
+	// the transport changes its own copy on first use (HTTP/2 setup), so
+	// reading that one from another goroutine races.
+	tls *tls.Config
 	// gzipBodies: the server said it accepts compressed request bodies.
 	// Check-ins are mostly health results that compress to well under
 	// half, which matters on metered links.
@@ -49,6 +53,7 @@ const gzipMinBody = 512
 
 func newClient(cfg *Config, key func() string) (*client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.CACert != "" {
 		pem, err := os.ReadFile(cfg.CACert)
 		if err != nil {
@@ -61,10 +66,12 @@ func newClient(cfg *Config, key func() string) (*client, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, errors.New("ca_cert contains no certificates")
 		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		tlsConf.RootCAs = pool
+		tr.TLSClientConfig = tlsConf.Clone()
 	}
 	return &client{
 		base:     cfg.ServerURL,
+		tls:      tlsConf,
 		key:      key,
 		api:      &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)},
 		download: &http.Client{Transport: tr, CheckRedirect: redirectPolicy(false)}, // bounded by context instead

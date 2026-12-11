@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // endless is a JSON value that never ends.
@@ -22,11 +23,13 @@ func (e *endless) Read(p []byte) (int, error) {
 		n = copy(p, `{"x":"`)
 		e.started = true
 	}
-	for ; n < len(p); n++ {
-		p[n] = 'a'
+	for n < len(p) {
+		n += copy(p[n:], filler)
 	}
 	return n, nil
 }
+
+var filler = bytes.Repeat([]byte("a"), 32<<10)
 
 // TestServerResponsesAreBounded: a damaged or hostile server can't make
 // the agent read without end, fill its disk, or take its key off TLS.
@@ -61,6 +64,9 @@ func TestServerResponsesAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	// Scanning 32 MB under the race detector on a busy CI runner can take
+	// longer than the client's 30s timeout; the bound is what's tested here.
+	c.api.Timeout = 5 * time.Minute
 	if err := c.do(ctx, "GET", "/api/v1/agent/whoami", nil, &out); !errors.Is(err, errResponseTooLarge) {
 		t.Errorf("endless API response: %v", err)
 	}
