@@ -133,7 +133,10 @@ func forecastSeries(ts *store.TrendSeries, now time.Time) (api.Forecast, bool) {
 	f := api.Forecast{DeviceID: ts.DeviceID, Check: ts.Name, Kind: ts.Kind, Unit: fr.shownUnit, What: fr.what,
 		Current: round2(fit.Current), Limit: fr.rule.Limit, RatePerDay: round2(fit.Rate), Days: math.Round(days*10) / 10,
 		At: at.UTC().Truncate(time.Hour), BasisDays: math.Round(fit.Basis*10) / 10, Severity: api.HealthWarning}
-	if days <= fr.rule.Critical {
+	// From the days as shown (and as alert rules compare them): 7.04 days
+	// is "7.0", which a rule for "within 7 days" fires on, and must be as
+	// critical as the threshold of 7 says.
+	if f.Days <= fr.rule.Critical {
 		f.Severity = api.HealthCritical
 	}
 	f.Summary = fmt.Sprintf("%s: %s within %s at the current rate (%s now, rising %s a day over %s)",

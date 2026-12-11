@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/store"
 )
 
 // A device whose disk fills 2% a day: ten days of real check-ins go into
@@ -210,5 +211,40 @@ func TestForecastLeakAndWear(t *testing.T) {
 	// Soonest first.
 	if fc.Forecasts[0].Kind != "memory" {
 		t.Errorf("order: %+v", fc.Forecasts)
+	}
+}
+
+// The severity follows the days as shown: a forecast that reads "7.0 days"
+// with a critical threshold of 7 is critical, however its unrounded days
+// fall. (Severity came from the unrounded days, so a rule for "within 7
+// days" fired at warning when they landed between 7.00 and 7.05.)
+func TestForecastSeverityMatchesShownDays(t *testing.T) {
+	now := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)
+	rule := forecastRuleFor("disk_space", "%")
+	checked, nearLimit := 0, 0
+	for i := 0; i < 4000; i++ {
+		// Disk use rising steadily over ten days, ending at 80-90%.
+		rate := 1 + float64(i%97)/40 // %/day
+		end := 80 + float64(i%101)/10
+		lag := time.Duration(i%360) * time.Minute // the last bucket's age
+		ts := &store.TrendSeries{DeviceID: "d", Name: "disk /", Kind: "disk_space", Unit: "%"}
+		for h := 240; h >= 0; h -= 6 {
+			v := end - rate*float64(h)/24
+			ts.Points = append(ts.Points, store.TrendPoint{At: now.Add(-time.Duration(h)*time.Hour - lag), Min: v, Avg: v, Max: v})
+		}
+		f, ok := forecastSeries(ts, now)
+		if !ok {
+			continue
+		}
+		checked++
+		if math.Abs(f.Days-rule.rule.Critical) <= 0.1 {
+			nearLimit++
+		}
+		if want := f.Days <= rule.rule.Critical; want != (f.Severity == api.HealthCritical) {
+			t.Fatalf("%.1f days (threshold %.0f) is %s", f.Days, rule.rule.Critical, f.Severity)
+		}
+	}
+	if checked < 3000 || nearLimit == 0 {
+		t.Fatalf("only %d forecasts, %d near the threshold: the test doesn't cover the boundary", checked, nearLimit)
 	}
 }
