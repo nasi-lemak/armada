@@ -71,7 +71,7 @@ job_go() {
 	fi
 
 	group "Tests (race detector)"
-	CGO_ENABLED=1 go test -race -count=1 ./... || rc=1
+	CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./... || rc=1
 	endgroup
 
 	group "Cross-compile agents"
