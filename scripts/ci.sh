@@ -43,6 +43,17 @@ job_go() {
 	if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; rc=1; fi
 	endgroup
 
+	group "no compiled programs committed"
+	local built
+	built=$(git ls-files -z 2>/dev/null | while IFS= read -r -d '' f; do
+		[ -f "$f" ] || continue
+		case $(head -c 4 "$f" | od -An -tx1 | tr -d ' \n') in
+		7f454c46 | cffaedfe | cefaedfe | 4d5a*) echo "$f" ;;
+		esac
+	done)
+	if [ -n "$built" ]; then echo "Build output is tracked by git (git rm it):"; echo "$built"; rc=1; fi
+	endgroup
+
 	group "go vet"
 	go vet ./... || rc=1
 	endgroup

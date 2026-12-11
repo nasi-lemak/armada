@@ -9,6 +9,15 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — Regression pass: compiled programs in the repository
+
+- Two Linux executables were tracked at the repository root: `armada-agent` (11.5 MB, since
+  2026-12-06, although `.gitignore` lists it) and `release` (4.2 MB, added by mistake with P2-2,
+  `go build ./tools/release` run at the root). Nothing referred to them. Removed; `/release` ignored.
+- `scripts/ci.sh go` now fails when git tracks an ELF, Mach-O or Windows executable. Checked both
+  ways: clean on the tree, and it named an ELF and an `.exe` staged to try it.
+- The full `go test ./...` passed after P5-7.
+
 ### 2026-12-11 — P5-7 signed offline bundles for air-gapped sites (done)
 
 - **What:** `armadactl bundle export|verify|import` (`cmd/armadactl/bundle.go`). A bundle is a tar
