@@ -136,6 +136,12 @@ armadactl devices action <id> wipe confirm=<id>
 
 Revoking licenses as well stops your app working on it even if the wipe never arrives.
 
+Actions run **once**, as on other agents: the agent records an action before acknowledging it, and
+the server hands out an unacknowledged one again. An action the agent was running when it was
+killed or the device lost power is reported `unknown`, not run again. A lock or wipe may or may
+not have happened, so check the device. A network check is simply run again. Results that
+couldn't be sent wait on the device and are sent at the next check-in.
+
 ## App settings and OS updates
 
 Use [configuration profiles](configuration.md):

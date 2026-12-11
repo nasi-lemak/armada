@@ -113,4 +113,11 @@ class Prefs(context: Context) {
     }
 
     val isEnrolled: Boolean get() = !deviceKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
+
+    /** The remote action journal, written with commit(): an action is on disk before it is acknowledged or run. */
+    val actionJournalStore = object : JournalStore {
+        override fun read(): String = sp.getString("action_journal", "") ?: ""
+        @SuppressLint("ApplySharedPref")
+        override fun write(json: String): Boolean = sp.edit().putString("action_journal", json).commit()
+    }
 }

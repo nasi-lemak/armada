@@ -103,8 +103,14 @@ Status: in progress.
 - P4-2 done: a rollout's failures grouped by reason (normalised messages) with versions, platforms
   and customers per group. It is on the deployment page, in the API and in the CLI, and the
   device table has a status filter and a row cap for large rollouts.
+- P4-3 done: the Android agent journals, acknowledges and runs remote actions once, like the Go
+  agent (P0-3). It announces `action-ack`, records each action before acknowledging it, its start
+  before running it and its result before sending it. It re-sends undelivered results, reports
+  actions interrupted by a restart as `unknown` (re-running only the network check) and
+  recognises repeats for a day. `ActionJournalTest` (JVM) covers repeats, unrecordable actions,
+  restarts, interruption and pruning. Not run on a physical device.
 - Remaining: device detail consolidation, incident grouping, remote support tunnels, Windows
-  features, Android action acknowledgements, splitting large files.
+  features, splitting large files.
 
 ## P5 — Advanced operations
 

@@ -5,9 +5,25 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is in progress: P4-1 and P4-2 are done. Next: further P4 items, then P5.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is in progress: P4-1, P4-2 and P4-3 are done. Next: further P4 items, then P5.
 
 ## Log
+
+### 2026-12-11 — P4-3 Android action acknowledgements (done)
+
+- **What changed:** the Android agent announces `action-ack` and keeps an action journal in its
+  device-protected preferences (written with `commit()`). It records an action before
+  acknowledging it, its start before running it, and its result before sending it. Undelivered
+  results are re-sent at each check-in. At process start, actions interrupted mid-run are
+  reported `unknown`; the network check is re-run, and recorded-but-never-started actions run.
+  Repeats are recognised for a day after the result is delivered. A reboot, restart or wipe
+  records its result before it takes effect.
+- **Verified:** `ActionJournalTest` (6 JVM tests: a repeat runs once, also after a restart; an
+  action that can't be recorded is neither acknowledged nor run; results survive restarts;
+  interruption → `unknown` except netcheck; pruning keeps undelivered results; an unreadable
+  journal starts over). `scripts/ci.sh android` (build, unit tests, lint) passes locally.
+- **Not verified:** on a physical device or emulator; the server side of the protocol is the one
+  already tested with the Go agent (P0-3).
 
 ### 2026-12-11 — P3 production verification (done, except physical hardware); P4-1, P4-2
 
