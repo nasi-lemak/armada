@@ -17,7 +17,7 @@ import (
 // live run is TestWindowsChecksLive, on Windows.
 const winSample = `{"bitlocker":[
  {"mount":"C:","type":"OperatingSystem","protection":"On","status":"FullyEncrypted","percent":100},
- {"mount":"D:","type":"FixedData","protection":"Off","status":"FullyDecrypted","percent":0},
+ {"mount":"D:","type":"Data","protection":"Off","status":"FullyDecrypted","percent":0},
  {"mount":"E:","type":"Removable","protection":"Off","status":"FullyDecrypted","percent":0},
  {"mount":"F:","type":"FixedData","protection":"Off","status":"FullyEncrypted","percent":100},
  {"mount":"G:","type":"FixedData","protection":"Off","status":"EncryptionInProgress","percent":42.5}],
@@ -30,6 +30,7 @@ const winSample = `{"bitlocker":[
  {"provider":"Ntfs","id":55,"level":2,"time":"2026-12-11T04:00:00.0000000Z","message":"A corruption was discovered in the file system structure on volume C:."},
  {"provider":"disk","id":7,"level":2,"time":"2026-12-09T03:00:00.0000000Z","message":"older than a day: not counted"},
  {"provider":"Service Control Manager","id":7000,"level":2,"time":"2026-12-11T03:00:00.0000000Z","message":"The Foo service failed to start."},
+ {"provider":"volmgr","id":46,"level":2,"time":"2026-12-11T03:00:00.0000000Z","message":"Crash dump initialization failed!"},
  {"provider":"Microsoft-Windows-WHEA-Logger","id":18,"level":1,"time":"2026-12-11T06:00:00.0000000Z","message":"A fatal hardware error has occurred."}],
 "certificates":[
  {"subject":"CN=kiosk.example.com","thumbprint":"AA11","not_after":"2026-11-01T00:00:00.0000000Z"},

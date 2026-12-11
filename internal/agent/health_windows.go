@@ -35,9 +35,13 @@ func runPowerShell(ctx context.Context, script string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-EncodedCommand", base64.StdEncoding.EncodeToString(b))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	// After a timeout, don't wait on output pipes a stray child process
+	// still holds.
+	cmd.WaitDelay = 5 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
+		// stderr says how far the probe got.
 		return nil, fmt.Errorf("%v: %s", err, bytes.TrimSpace(errb.Bytes()))
 	}
 	return out.Bytes(), nil

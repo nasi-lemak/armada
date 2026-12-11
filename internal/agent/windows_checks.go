@@ -42,17 +42,20 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 $r = [ordered]@{}
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $t = [ordered]@{}
+[Console]::Error.WriteLine("probe started")
 try {
   $r.bitlocker = @(Get-BitLockerVolume | ForEach-Object {
     [ordered]@{ mount = [string]$_.MountPoint; type = [string]$_.VolumeType; protection = [string]$_.ProtectionStatus; status = [string]$_.VolumeStatus; percent = [double]$_.EncryptionPercentage }
   })
 } catch { $r.bitlocker_error = $_.Exception.Message }
 $t.bitlocker = $sw.ElapsedMilliseconds
+[Console]::Error.WriteLine("bitlocker done at $($sw.ElapsedMilliseconds) ms")
 try {
   $d = Get-MpComputerStatus
   $r.defender = [ordered]@{ service = [bool]$d.AMServiceEnabled; antivirus = [bool]$d.AntivirusEnabled; realtime = [bool]$d.RealTimeProtectionEnabled; mode = [string]$d.AMRunningMode; signature_age_days = [int]$d.AntivirusSignatureAge; signature_version = [string]$d.AntivirusSignatureVersion }
 } catch { $r.defender_error = $_.Exception.Message }
 $t.defender = $sw.ElapsedMilliseconds
+[Console]::Error.WriteLine("defender done at $($sw.ElapsedMilliseconds) ms")
 try {
   $r.events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 300 | ForEach-Object {
     $m = [string]$_.Message
@@ -63,10 +66,17 @@ try {
   if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $r.events = @() } else { $r.events_error = $_.Exception.Message }
 }
 $t.events = $sw.ElapsedMilliseconds
+[Console]::Error.WriteLine("events done at $($sw.ElapsedMilliseconds) ms")
 try {
-  $r.certificates = @(Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.HasPrivateKey } | ForEach-Object {
-    [ordered]@{ subject = [string]$_.Subject; thumbprint = [string]$_.Thumbprint; not_after = $_.NotAfter.ToUniversalTime().ToString('o') }
-  })
+  # The X509Store API, not the Cert: drive: that drive only exists once
+  # its module has loaded, which -NoProfile doesn't do.
+  $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'LocalMachine')
+  $store.Open('ReadOnly, OpenExistingOnly')
+  try {
+    $r.certificates = @($store.Certificates | Where-Object { $_.HasPrivateKey } | ForEach-Object {
+      [ordered]@{ subject = [string]$_.Subject; thumbprint = [string]$_.Thumbprint; not_after = $_.NotAfter.ToUniversalTime().ToString('o') }
+    })
+  } finally { $store.Close() }
 } catch { $r.certificates_error = $_.Exception.Message }
 $t.certificates = $sw.ElapsedMilliseconds
 $r.elapsed_ms = $t
@@ -86,7 +96,7 @@ type winProbe struct {
 
 type winVolume struct {
 	Mount      string  `json:"mount"`
-	Type       string  `json:"type"`       // OperatingSystem, FixedData, Removable
+	Type       string  `json:"type"`       // OperatingSystem, Data (FixedData on some versions), Removable
 	Protection string  `json:"protection"` // On, Off, Unknown
 	Status     string  `json:"status"`     // FullyEncrypted, FullyDecrypted, EncryptionInProgress…
 	Percent    float64 `json:"percent"`
@@ -137,7 +147,9 @@ func (l *jsonList[T]) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-const winProbeTimeout = 2 * time.Minute
+// winProbeTimeout bounds the probe (it takes about 2 seconds): every
+// health check's results wait for the slowest one in the same round.
+const winProbeTimeout = time.Minute
 
 // windowsChecks runs the probe and turns its output into check results.
 // run executes a PowerShell script and returns its standard output.
@@ -300,8 +312,11 @@ type eventClass struct {
 	crit   func(e winEvent) bool
 }
 
+// storageProviders log errors about the disk itself or its file system.
+// (Not volmgr or partmgr: their errors are about crash dump setup and
+// partition signatures, seen on healthy machines.)
 var storageProviders = map[string]bool{"disk": true, "ntfs": true, "microsoft-windows-ntfs": true, "storahci": true,
-	"stornvme": true, "iastora": true, "iastoravc": true, "iastorv": true, "volmgr": true, "partmgr": true}
+	"stornvme": true, "iastora": true, "iastoravc": true, "iastorv": true}
 
 var eventClasses = []eventClass{
 	{key: "disk", none: "no disk or file system errors in the System log in the last 24 hours",
