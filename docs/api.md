@@ -14,7 +14,7 @@ always matches the running version.
 - **What it lists:** every admin endpoint with the least role it needs (`x-armada-min-role`) and
   whether client accounts may use it (`x-armada-client-accounts`).
 - **Bodies:** request and response bodies are the JSON forms of the types in
-  [`internal/api`](../internal/api/types.go).
+  [`internal/api`](../internal/api/) (one file per domain).
 
 ## Event webhooks
 

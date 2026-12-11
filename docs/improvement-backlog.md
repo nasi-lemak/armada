@@ -118,8 +118,11 @@ Status: in progress.
   longer sends "resolved". `TestIncidentGroupsSiteOutage` (real rules, webhooks and ticks),
   `TestSiteOutageCovers`, `TestIncidentClustering`, the CLI test and the browser smoke test (the
   card rendered from a stubbed list; Acknowledge all against the real server).
-- Remaining: device detail consolidation, remote support tunnels, Windows features, splitting
-  large files.
+- Splitting large files: `internal/api/types.go` (2,970 lines) split by its existing sections into
+  one file per domain, moved verbatim (checked line for line; build, vet and tests unchanged).
+  The rest go with functional work in their areas.
+- Remaining: device detail consolidation, remote support tunnels, Windows features, further file
+  splits (CLI, store, admin handlers).
 
 ## P5 — Advanced operations
 

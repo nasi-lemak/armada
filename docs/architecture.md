@@ -129,10 +129,12 @@ Each record: the decision, why, and what was rejected.
 
 ## Known structural debt
 
-- Large files mixing concerns: `internal/api/types.go` (2.4k lines), `cmd/armadactl/main.go`
-  (2.2k), `internal/store/store.go` (1.8k), `internal/server/admin_handlers.go` (1.4k),
-  `internal/server/alerts.go` (1.2k), `internal/agent/agent.go` (1.1k). Splitting is planned by
-  domain (backlog P4), not by line count, and only alongside functional work in that area.
+- Large files mixing concerns: `cmd/armadactl/main.go` (2.4k lines), `internal/store/store.go`
+  (2.1k), `internal/server/admin_handlers.go` (1.7k), `internal/server/alerts.go` (1.3k),
+  `internal/agent/agent.go` (1.3k). Splitting is planned by domain (backlog P4), not by line
+  count, and only alongside functional work in that area. `internal/api` is split by domain
+  (devices and rollouts in `types.go`; `agent.go`, `alerts.go`, `users.go`, `certs.go`,
+  `reports.go`, `history.go`, `selfhealing.go`, `config.go`).
 - Dashboard sessions are `HttpOnly` cookies with a per-session CSRF token
   (`internal/server/sessions.go`); the API also takes bearer tokens.
 - Client isolation is by label selectors (`client_scope`), which are mutable device metadata
