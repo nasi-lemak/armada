@@ -121,8 +121,14 @@ Status: in progress.
 - Splitting large files: `internal/api/types.go` (2,970 lines) split by its existing sections into
   one file per domain, moved verbatim (checked line for line; build, vet and tests unchanged).
   The rest go with functional work in their areas.
-- Remaining: device detail consolidation, remote support tunnels, Windows features, further file
-  splits (CLI, store, admin handlers).
+- Device detail consolidation done: the device page opens with "needs attention" for that device
+  (alerts and acknowledgement, health, offline duration, the latest failed update per package,
+  config failed/drifted, certificates, waiting actions, maintenance, lifecycle, key rotation), most
+  urgent first, each with a next step; `attention` in `GET /api/v1/devices/{id}`. Shares the
+  overview's renderer. `TestDeviceAttention` (through the API: alert, ack, offline, maintenance,
+  spare), `TestDeviceAttentionItems`, browser smoke test on the seeded device.
+- Remaining: remote support tunnels, Windows features, further file splits (CLI, store, admin
+  handlers).
 
 ## P5 — Advanced operations
 

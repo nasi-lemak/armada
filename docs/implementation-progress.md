@@ -9,6 +9,20 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — P4 device page summary; `internal/api` split
+
+- **What changed:** `GET /api/v1/devices/{id}` returns `attention`, and the device page opens with
+  it: the device's problems from the cards below, most urgent first, each with a next step.
+  `internal/api/types.go` is split by domain (moved verbatim, checked line for line).
+- **Verified:** `TestDeviceAttention` (through the API: a health alert fires; acknowledging it
+  makes it info; two days silent is critical; maintenance makes it expected; a spare is not
+  "offline"), `TestDeviceAttentionItems` (latest update per package, config, certificate
+  thresholds, waiting actions, key rotation, order). Writing it caught doubled counts in titles
+  ("1 1 action…"), fixed. Browser smoke test: the seeded device's card lists its critical disk,
+  alert and expiring certificate.
+- **CI:** run 48689748945 (073af50, the incidents batch): Android, Dashboard (browser), upgrade,
+  S3 and vulnerability scan green; the Go jobs were still running when this was written.
+
 ### 2026-12-11 — P4-4 Incidents (done)
 
 - **What changed:** a `device_offline` alert for a device among a firing `site_outage`'s offline

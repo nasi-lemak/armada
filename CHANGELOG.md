@@ -54,6 +54,7 @@ verified and how.
   alerts that are one problem are shown and acknowledged together (`GET /api/v1/incidents`,
   `POST /api/v1/alerts/ack`, `armadactl incidents`).
 - The Android agent acknowledges and journals remote actions, so each runs once.
+- A device's page starts with what needs doing on it, most urgent first, each with its next step.
 - Faster under load: check-in p99 at 8,000 devices fell from 551 ms to 14 ms. Push holds vary so
   devices don't reconnect in lockstep, the device list isn't locked during database writes, and
   SQL statements are prepared once.

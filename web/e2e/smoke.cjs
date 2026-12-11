@@ -175,6 +175,16 @@ async function visit(page, who, hash, expectHeading) {
       const filtered = await admin.$$eval('#view table tbody tr', r => r.length).catch(() => 0);
       if (filtered !== 1 || (await admin.inputValue('input[aria-label="Search devices"]')) !== 'globex') fail(`URL filter: ${filtered} rows`);
     }
+    if (hash === '#/devices/' + ids.acme) {
+      // The device's own "needs attention": its critical disk, the alert
+      // about it and the certificate expiring in 20 days, most urgent first.
+      await admin.waitForSelector('[data-section="device-attention"] [data-kind="health"]', { timeout: 5000 })
+        .catch(e => fail('device page: no needs-attention card' + why(e)));
+      const kinds = await admin.$$eval('[data-section="device-attention"] .attn-item', els => els.map(e => e.dataset.kind));
+      const text = await admin.textContent('[data-section="device-attention"]');
+      if (kinds[0] === 'certificates' || !kinds.includes('alerts') || !kinds.includes('certificates') || !text.includes('disk /: 99% full'))
+        fail(`device page attention: ${kinds.join(', ')} / ${text.slice(0, 300)}`);
+    }
     if (hash === '#/certificates') {
       const rows = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
       if (rows.length !== 1 || !rows[0].includes('mosquitto') || !rows[0].includes('broker.acme.example') || !/1[89] days/.test(rows[0])) fail(`certificates page: ${JSON.stringify(rows)}`);

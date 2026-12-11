@@ -499,6 +499,9 @@ async function viewDevice(root, id) {
   const hist = historySection(id);
   // Identity alert: two copies of this device's key seem to be in use.
   const idBanner = h('div', { class: 'banner hidden', role: 'alert' });
+  // What needs doing on this device, most urgent first (the identity
+  // question has its own banner, with the form to clear it).
+  const attnCard = h('section', { class: 'card mb', 'aria-label': 'Needs attention on this device', 'data-section': 'device-attention' });
   const idWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. kiosk re-imaged from this one; copy wiped', 'aria-label': 'What you found' });
   const idKeep = h('input', { type: 'checkbox', 'aria-label': 'Keep the current key' });
   const idForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
@@ -513,7 +516,7 @@ async function viewDevice(root, id) {
   h('label', { class: 'check' }, idKeep, ' Keep the current key (only if no copy can still be running)'),
   h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Clear alert'),
     h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
-  append(root, head, idBanner,
+  append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
       h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, logs.el, updates, actionLog),
       h('div', { class: 'stack' }, meta, actions, lifeCard, timeline.el)),
@@ -744,6 +747,10 @@ async function viewDevice(root, id) {
   async function refresh() {
     const det = await api('GET', '/api/v1/devices/' + id);
     dev = det.device;
+    const attn = (det.attention || []).filter(it => it.kind !== 'identity');
+    replace(attnCard, attn.length
+      ? [h('h2', {}, 'Needs attention'), h('ul', { class: 'attn-list' }, attn.map(it => attentionRow(it)))]
+      : h('p', { class: 'attn-clear' }, badge('ok'), ' Nothing needs doing here: no alerts firing, no failing checks, failed updates, configuration or certificate problems.'));
     const kr = det.key_rotation;
     const ida = det.identity;
     idBanner.classList.toggle('hidden', !ida);

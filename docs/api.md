@@ -80,7 +80,7 @@ armadactl webhooks retry <id>
 |---|---|
 | `GET /api/v1/summary` | Fleet counts and version distribution |
 | `GET /api/v1/devices` (`?channel=&label=k=v&status=&lifecycle=`) | List devices (retired ones only with `lifecycle=retired` or `all`) |
-| `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events), edit name/channel/labels/inventory, remove |
+| `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events, and `attention`: what needs doing on it, most urgent first), edit name/channel/labels/inventory, remove |
 | `GET /api/v1/devices/{id}/support-bundle` | A zip for support: the device record, events, alerts, updates, configuration, outages, health history, certificates and recent action output (support role; recorded in the activity log) |
 | `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`; on Android `lock`, `wipe`. Optional `expires_in_seconds`. See [action delivery](#action-delivery) |
 | `GET /api/v1/actions/{id}/attachment` | A screenshot action's image (operators on the device) |

@@ -85,6 +85,15 @@ notification delivery. Pick a customer or project above to narrow it. `armadactl
 same list and exits non-zero when anything is critical (`--strict`: when anything is listed), so it can
 feed a monitoring check. The API is `GET /api/v1/attention`.
 
+**On a device's page**, the same kind of list sits at the top: what needs doing on that device, most
+urgent first, each with its next step. It gathers what the cards further down show: firing alerts
+(and whether they're acknowledged), critical and warning health checks, how long it has been offline
+(critical after a day; expected in maintenance), failed or rolled-back updates (the latest per
+package, linking to the rollout), configuration that failed or was changed on the device,
+certificates expired or expiring within 30 days, actions waiting over an hour, maintenance, being
+out of service, and a pending key rotation. When nothing is listed, it says so. The API returns it as
+`attention` in `GET /api/v1/devices/{id}`.
+
 ## Needs attention
 
 Further down, the overview shows, for the devices in view:

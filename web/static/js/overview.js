@@ -123,13 +123,7 @@ function actionList() {
       replace(el, head, h('p', { class: 'attn-clear' }, badge('ok'), ' Nothing needs anyone right now: no alerts firing, every device online and healthy, no rollout waiting or stuck.'));
       return;
     }
-    const row = it => h('li', { class: 'attn-item attn-' + it.severity, 'data-kind': it.kind },
-      h('div', { class: 'attn-title' }, badge(it.severity), ' ',
-        it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title)),
-      it.detail ? h('div', { class: 'muted' }, it.detail) : null,
-      it.customers && it.customers.length ? h('div', { class: 'small' }, (a.customer_label ? cap(a.customer_label) + 's' : 'Customers') + ': ' +
-        it.customers.slice(0, 5).join(', ') + (it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : '')) : null,
-      h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action));
+    const row = it => attentionRow(it, a.customer_label);
     const custs = a.customers.slice(0, 8);
     replace(el, head,
       h('ul', { class: 'attn-list' }, items.map(row)),

@@ -178,6 +178,8 @@ type deviceDetail struct {
 	KeyRotation *api.KeyRotation `json:"key_rotation,omitempty"`
 	// Identity says why the device's identity is in question, if it is.
 	Identity *api.IdentityAlert `json:"identity,omitempty"`
+	// Attention lists what needs doing on this device, most urgent first.
+	Attention []api.AttentionItem `json:"attention"`
 }
 
 func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +243,11 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	det.Updates, det.Actions, det.Events, det.Peripherals, det.Config = nonNil(det.Updates), nonNil(det.Actions), nonNil(det.Events), nonNil(det.Peripherals), nonNil(det.Config)
 	det.Certificates = nonNil(det.Certificates)
+	if det.Attention, err = s.deviceAttention(ctx, &det, s.now()); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	det.Attention = nonNil(det.Attention)
 	writeJSON(w, http.StatusOK, det)
 }
 

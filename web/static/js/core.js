@@ -255,6 +255,20 @@ function healthRank(s) { return { ok: 0, unknown: 1, warning: 2, critical: 3 }[s
 // An action with no outcome yet.
 const actionPending = s => s === 'queued' || s === 'sent' || s === 'running';
 
+// attentionRow renders one "needs attention" item (the overview's and a
+// device page's): severity written out, title (linked when there is a
+// page for it), details, customers touched, and the next step.
+function attentionRow(it, customerLabel) {
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  return h('li', { class: 'attn-item attn-' + it.severity, 'data-kind': it.kind },
+    h('div', { class: 'attn-title' }, badge(it.severity), ' ',
+      it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title)),
+    it.detail ? h('div', { class: 'muted' }, it.detail) : null,
+    it.customers && it.customers.length ? h('div', { class: 'small' }, (customerLabel ? cap(customerLabel) + 's' : 'Customers') + ': ' +
+      it.customers.slice(0, 5).join(', ') + (it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : '')) : null,
+    h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action));
+}
+
 function badge(status) {
   const tone = STATUS_TONE[status] || '';
   return h('span', { class: 'badge ' + tone }, h('span', { class: 'dot ' + (tone === 'info' ? '' : tone) }), status.replace('_', ' '));
