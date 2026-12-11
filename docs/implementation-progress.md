@@ -38,6 +38,12 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   WebSocket close); arm64 and Linux passed; macOS got no runner (GitHub capacity) and didn't run.
   CI's Go job failed once in `TestSmallRun` with one server error that the tool counted but didn't
   print; three local race runs passed, and the tool now prints the server's error lines.
+- **Third run (48839037711):** the WebSocket and key-file fixes held on Windows; CI was green. The
+  one Windows failure was `TestSmallRun`, and the printed lines showed why: `internal error:
+  context canceled`, logged at ERROR when a client went away mid-request. That is not a server
+  fault, and operators alert on ERROR lines. A cancelled request is now logged at debug level and
+  answered 503 (`TestInternalErrorCancelledRequest` fails on the old code). macOS again got no
+  runner.
   - No `.gitattributes`: a Windows checkout converts to CRLF, so a server built there would embed
     a broken `install.sh`. Scripts, units and the Dockerfile now keep LF, and
     `TestShellHasUnixLineEndings` checks the embedded script.
