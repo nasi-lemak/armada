@@ -299,6 +299,39 @@ CREATE TABLE IF NOT EXISTS event_forwarders (
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
 `},
+	{Version: 34, Name: "software inventory and vulnerabilities", SQL: `
+CREATE TABLE IF NOT EXISTS software_sets (
+	hash TEXT PRIMARY KEY,
+	ecosystem TEXT NOT NULL,
+	format TEXT NOT NULL,
+	os TEXT NOT NULL DEFAULT '',
+	package_count INTEGER NOT NULL,
+	packages BLOB NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS device_software (
+	device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+	hash TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_software_hash ON device_software(hash);
+CREATE TABLE IF NOT EXISTS vulns (
+	id TEXT PRIMARY KEY,
+	modified INTEGER NOT NULL,
+	data BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vuln_imports (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	at INTEGER NOT NULL,
+	actor TEXT NOT NULL,
+	file TEXT NOT NULL,
+	records INTEGER NOT NULL,
+	added INTEGER NOT NULL,
+	updated INTEGER NOT NULL,
+	skipped INTEGER NOT NULL,
+	withdrawn INTEGER NOT NULL
+);
+`},
 	// Append new migrations here.
 }
 

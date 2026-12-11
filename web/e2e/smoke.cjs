@@ -61,6 +61,15 @@ async function seed() {
     keys[customer] = er.device_key;
   }
   await api('POST', '/api/v1/users', { email: 'it@acme.example', role: 'operator', scope: { labels: { customer: 'acme' } }, password: 'smoke-test-password' });
+  // Package inventories, as Linux agents send them.
+  for (const [customer, software] of [
+    ['acme', { ecosystem: 'Debian:12', format: 'dpkg', os: 'Debian GNU/Linux 12 (bookworm)', packages: [
+      { name: 'openssh-server', version: '1:9.2p1-2+deb12u2', source: 'openssh', arch: 'arm64' }, { name: 'bash', version: '5.2.15-2+b2', arch: 'arm64' }] }],
+    ['globex', { ecosystem: 'Alpine:v3.19', format: 'apk', packages: [{ name: 'musl', version: '1.2.4-r2', arch: 'x86_64' }] }]]) {
+    const r = await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys[customer] },
+      body: JSON.stringify({ info: { os: 'linux' }, software_hash: 'smoke', software }) });
+    if (!r.ok || !(await r.json()).software_hash) throw new Error('inventory heartbeat: ' + r.status);
+  }
   await api('POST', '/api/v1/users', { email: 'l1@vendor.example', role: 'operator', password: 'smoke-test-password' });
 
   // acme's broker reports a Mosquitto certificate expiring in 20 days.
@@ -124,7 +133,7 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
   const pages = [['#/', 'Fleet overview'], ['#/devices', 'Devices'], ['#/devices/' + ids.acme, 'acme-kiosk'],
     ['#/deployments', 'Deployments'], ['#/releases', 'Releases'], ['#/monitoring', 'Monitoring'], ['#/config', 'Configuration'],
-    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/setup', 'Setup check'], ['#/account', 'My account'],
+    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/vulnerabilities', 'Vulnerabilities'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/setup', 'Setup check'], ['#/account', 'My account'],
     ['#/schedules', 'Scheduled actions'], ['#/webhooks', 'Event webhooks'], ['#/api', 'API reference'], ['#/labels?ids=' + ids.acme, 'Print labels'],
     ['#/runbooks', 'Runbooks'], ['#/runbooks/device_offline', 'Device offline']];
   for (const [hash, heading] of pages) {
@@ -269,6 +278,25 @@ async function visit(page, who, hash, expectHeading) {
   const closedTun = await api('GET', '/api/v1/tunnels/' + tun.id);
   if (closedTun.status !== 'closed' || !closedTun.message.includes('closed by')) fail(`tunnel not closed from the dashboard: ${JSON.stringify(closedTun)}`);
 
+  // Vulnerabilities: import OSV records from the page; the fleet list and
+  // the device card show the match.
+  await visit(admin, 'admin', '#/vulnerabilities', 'Vulnerabilities');
+  if (!(await admin.textContent('#view')).includes('No vulnerability data is imported')) fail('vulnerabilities page does not say nothing is imported');
+  const osv = [{ id: 'DEBIAN-CVE-2024-6387', modified: '2024-07-10T00:00:00Z', summary: 'regreSSHion', aliases: ['CVE-2024-6387'],
+    severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }],
+    affected: [{ package: { ecosystem: 'Debian:12', name: 'openssh' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '1:9.2p1-2+deb12u3' }] }] }] }];
+  await admin.setInputFiles('#view input[type=file]', { name: 'debian.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(osv)) });
+  await admin.click('#view button:has-text("Import")');
+  await admin.waitForSelector('#view td:has-text("DEBIAN-CVE-2024-6387")', { timeout: 5000 }).catch(e => fail('imported vulnerability not listed' + why(e)));
+  const vulnPage = await admin.textContent('#view');
+  for (const want of ['debian.json: 1 record', 'critical 9.8', '1:9.2p1-2+deb12u3', 'No records imported for Alpine:v3.19']) {
+    if (!vulnPage.includes(want)) fail(`vulnerabilities page lacks "${want}"`);
+  }
+  for (const p of await a11y.check(admin, 'admin #/vulnerabilities after import')) fail('accessibility: ' + p);
+  await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  await admin.waitForSelector('[data-section="vulns"] td:has-text("DEBIAN-CVE-2024-6387")', { timeout: 5000 })
+    .catch(e => fail('device vulnerabilities card does not list the finding' + why(e)));
+
   // Asset label: the device page's Print label opens a QR label with its
   // asset tag and serial.
   await admin.click('#view a:has-text("Print label")');
@@ -383,6 +411,10 @@ async function visit(page, who, hash, expectHeading) {
   await visit(client, 'client', '#/certificates', 'Certificates');
   const clientCerts = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
   if (clientCerts.length !== 1 || !clientCerts[0].includes('acme-kiosk')) fail(`client certificates: ${JSON.stringify(clientCerts)}`);
+  await visit(client, 'client', '#/vulnerabilities', 'Vulnerabilities');
+  const clientVulns = await client.textContent('#view');
+  if (!clientVulns.includes('DEBIAN-CVE-2024-6387') || clientVulns.includes('Alpine:v3.19') || !clientVulns.includes('1 device reporting')) fail('client vulnerabilities page is not limited to the client: ' + clientVulns.slice(0, 600));
+  if (await client.$('#view input[type=file]:visible')) fail('client sees the vulnerability import form');
   await visit(client, 'client', '#/reports', 'Reports');
   await client.waitForTimeout(500);
   const clientReport = await client.textContent('#view');

@@ -96,6 +96,7 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
 		s.checkDisk(),
+		s.checkVulnData(ctx),
 		s.checkProfile(),
 	}
 	if s.cfg.Profile == ProfileProduction {

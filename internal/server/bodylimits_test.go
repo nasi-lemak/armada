@@ -76,6 +76,8 @@ func largeBodies(s *Server) map[string]int64 {
 		"POST /api/v1/registrations/import":         importMaxBytes,
 		"POST /api/v1/sites/report":                 maxSnapshotBytes,
 		"POST /api/v1/sites/{id}/import":            maxSnapshotBytes,
+		"POST /api/v1/agent/heartbeat":              heartbeatMaxBody,   // package inventories
+		"POST /api/v1/vulnerabilities/import":       vulnImportMaxBytes, // OSV zips, streamed to a temp file
 	}
 }
 

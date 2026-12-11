@@ -92,7 +92,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *api.Device) {
 	var req api.HeartbeatRequest
-	if !readJSON(w, r, &req) {
+	if !readJSONLimit(w, r, &req, heartbeatMaxBody) {
 		return
 	}
 	ctx := r.Context()
@@ -143,6 +143,9 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	}
 
 	resp := api.HeartbeatResponse{HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds())}
+	if req.SoftwareHash != "" {
+		resp.SoftwareHash = s.syncSoftware(ctx, dev, &req, now)
+	}
 
 	update, err := s.decideUpdate(ctx, dev, req.Busy)
 	if err != nil {

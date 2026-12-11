@@ -150,6 +150,11 @@ type HeartbeatRequest struct {
 	SelfHealing []SelfHealingReport `json:"self_healing,omitempty"`
 	// Number orders this agent's heartbeats (nil from older agents).
 	Number *CheckInNumber `json:"number,omitempty"`
+	// SoftwareHash identifies the device's OS package inventory
+	// (SoftwareInventory.Hash). Software carries the inventory itself, only
+	// when the server's copy differs (HeartbeatResponse.SoftwareHash).
+	SoftwareHash string             `json:"software_hash,omitempty"`
+	Software     *SoftwareInventory `json:"software,omitempty"`
 }
 
 // MaxBacklogPerHeartbeat bounds the readings one heartbeat carries.
@@ -190,6 +195,10 @@ type HeartbeatResponse struct {
 	PeripheralUpdates []UpdateInstruction `json:"peripheral_updates,omitempty"`
 	// Config is set when the device's configuration needs changing.
 	Config *ConfigSync `json:"config,omitempty"`
+	// SoftwareHash is the inventory the server holds for the device ("none"
+	// if it has none), sent when the heartbeat carried a SoftwareHash. The
+	// agent sends its inventory when this differs from its own.
+	SoftwareHash string `json:"software_hash,omitempty"`
 }
 
 // PeripheralReport describes a device a gateway can reach.

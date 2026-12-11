@@ -44,6 +44,7 @@
 | `allow_logs` | `true` | Whether the server may read the systemd journal and the files in `log_files` |
 | `log_files` | none | Log files the server may ask for, by name: `{"myapp": "/var/log/myapp/app.log"}`. No other files can be read. |
 | `tunnel_targets` | none | Addresses the server may open [remote support tunnels](tunnels.md) to, e.g. `["127.0.0.1:22"]`. Empty: tunnels are refused. |
+| `software_inventory` | `true` | Report the OS packages installed (dpkg, apk or rpm) for [vulnerability matching](vulnerabilities.md). The list is sent only when it changes. |
 | `disable_push` | `false` | Turn off the long-poll connection; actions then wait for the next heartbeat |
 | `disable_delta` | `false` | Always download updates in full instead of reusing chunks of the installed version |
 | `managed_config` | none | Directories configuration profiles may write files into, by name, each with an optional `reload_command` |

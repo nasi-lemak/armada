@@ -164,7 +164,24 @@ Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 
 Structured deployment workflows over hooks, device config snapshots and replacement restore,
 site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
-trends, declarative configuration (plan/apply). Status: todo.
+trends, declarative configuration (plan/apply). Status: in progress.
+
+- **P5-1 Vulnerability inventory: done.** See [vulnerabilities.md](vulnerabilities.md).
+  - The agent reads dpkg, apk or rpm and sends a hash each check-in; it sends the list only when
+    the server's copy differs. It stops sending if the server is older or refuses the list as
+    too large.
+  - The server stores one copy per distinct list.
+  - OSV import is offline: a zip, a JSON array or one record. Newer records win, withdrawn ones
+    are removed, and other ecosystems are skipped. Admin with step-up; recorded in the activity
+    log.
+  - Matching uses dpkg, rpm and apk version rules (`internal/vuln`) on source packages, with
+    severity from CVSS v3 or the distribution's rating.
+  - Fleet and per-device views, scoped to the customer: API, `armadactl vulns`, a dashboard page
+    and a device card. The setup check warns when no data is imported or it is stale.
+  - Not yet run against a complete real OSV export: tested with hand-written records in the
+    published shapes and a real Ubuntu 24.04 package database.
+  - Not covered: application dependencies, container images, and whether the running kernel or
+    processes match what is installed.
 
 ## P6 — Scale and enterprise
 

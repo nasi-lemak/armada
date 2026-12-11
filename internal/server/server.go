@@ -299,6 +299,7 @@ type Server struct {
 	allowPrivateClientTargets bool
 	push                      *pushHub
 	tunnels                   *tunnelHub
+	vulns                     vulnState
 	chunks                    chunkIndexes
 	secrets                   *secretBox
 	mfa                       mfaChallenges
@@ -670,6 +671,11 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/tunnels/{id}", s.handleGetTunnel)
 	operator(scopedOK, "DELETE /api/v1/tunnels/{id}", s.handleCloseTunnel)
 	operator(fleetOnly, "GET /api/v1/tunnels/{id}/connect", s.handleTunnelConnect)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/software", s.handleDeviceSoftware)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/vulnerabilities", s.handleDeviceVulns)
+	viewer(scopedOK, "GET /api/v1/vulnerabilities", s.handleFleetVulns)
+	viewer(scopedOK, "GET /api/v1/vulnerabilities/status", s.handleVulnStatus)
+	admin("POST /api/v1/vulnerabilities/import", s.stepUp("import vulnerability data", s.handleVulnImport))
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)

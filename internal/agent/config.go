@@ -123,6 +123,10 @@ type Config struct {
 	// reach from this device, e.g. ["127.0.0.1:22", "127.0.0.1:3389"]
 	// (default none: no tunnels). The server must allow tunnels too.
 	TunnelTargets []string `json:"tunnel_targets,omitempty"`
+	// SoftwareInventory reports the OS packages installed (dpkg, apk or
+	// rpm) for vulnerability matching; default true. The list is sent only
+	// when it changes.
+	SoftwareInventory *bool `json:"software_inventory,omitempty"`
 	// ScreenshotCommand, if set, captures the screen and writes a PNG to
 	// stdout, e.g. ["sudo","-u","kiosk","env","DISPLAY=:0","import","-window","root","png:-"].
 	// Without it the agent tries grim, import, scrot (Linux), screencapture

@@ -33,16 +33,21 @@ func handlerName(h http.HandlerFunc) string {
 
 // summaryOverrides fix summaries the handler name doesn't say well.
 var summaryOverrides = map[string]string{
-	"GET /api/v1/events":                "List activity-log events (filters: type, actor, q, since, until, device_id; format=csv)",
-	"GET /api/v1/devices/{id}":          "Get a device with its updates, actions and events",
-	"POST /api/v1/bulk":                 "Preview (dry_run) or run a bulk operation on devices",
-	"GET /api/v1/reports":               "Availability report (format=json, csv or html)",
-	"POST /api/v1/registrations/import": "Import a CSV: update enrolled devices, pre-register serials (dry_run=1 to preview)",
-	"GET /api/v1/openapi.json":          "This document",
-	"GET /api/v1/me":                    "Who you are: your account, role and access",
-	"GET /api/v1/search":                "Quick search: devices, releases, rollouts, users (q=...)",
-	"POST /api/v1/devices/{id}/tunnels": "Open a remote support tunnel to a TCP port the device allows (needs -tunnels)",
-	"GET /api/v1/tunnels/{id}/connect":  "Connect through a tunnel: a WebSocket carrying one TCP connection (API token of the tunnel's opener only)",
+	"GET /api/v1/events":                       "List activity-log events (filters: type, actor, q, since, until, device_id; format=csv)",
+	"GET /api/v1/devices/{id}":                 "Get a device with its updates, actions and events",
+	"POST /api/v1/bulk":                        "Preview (dry_run) or run a bulk operation on devices",
+	"GET /api/v1/reports":                      "Availability report (format=json, csv or html)",
+	"POST /api/v1/registrations/import":        "Import a CSV: update enrolled devices, pre-register serials (dry_run=1 to preview)",
+	"GET /api/v1/openapi.json":                 "This document",
+	"GET /api/v1/me":                           "Who you are: your account, role and access",
+	"GET /api/v1/search":                       "Quick search: devices, releases, rollouts, users (q=...)",
+	"POST /api/v1/devices/{id}/tunnels":        "Open a remote support tunnel to a TCP port the device allows (needs -tunnels)",
+	"GET /api/v1/tunnels/{id}/connect":         "Connect through a tunnel: a WebSocket carrying one TCP connection (API token of the tunnel's opener only)",
+	"GET /api/v1/devices/{id}/software":        "The OS packages a Linux device reported (dpkg, apk or rpm)",
+	"GET /api/v1/devices/{id}/vulnerabilities": "Known vulnerabilities in a device's OS packages (?severity=high, ?fixable=1)",
+	"GET /api/v1/vulnerabilities":              "Vulnerabilities across the devices you can see, worst and most widespread first (?severity=, ?fixable=1, ?limit=)",
+	"GET /api/v1/vulnerabilities/status":       "The imported vulnerability data: records per distribution release, recent imports",
+	"POST /api/v1/vulnerabilities/import":      "Import OSV vulnerability records: a zip as osv.dev publishes per ecosystem, a JSON array or one record (?file=name)",
 }
 
 // splitCamel splits "CreateSCIMToken" into Create, SCIM, Token.

@@ -27,6 +27,7 @@ const routes = [
   [/^#\/activity(?:\?(.*))?$/, 'activity', viewActivity],
   [/^#\/reports$/, 'reports', viewReports],
   [/^#\/certificates$/, 'certificates', viewCertificates],
+  [/^#\/vulnerabilities$/, 'vulns', viewVulns],
   [/^#\/users$/, 'users', viewUsers, 'admin'],
   [/^#\/sites$/, 'sites', viewSites, 'admin'],
   [/^#\/setup$/, 'setup', viewSetup, 'admin'],

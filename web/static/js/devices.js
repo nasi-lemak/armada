@@ -497,6 +497,7 @@ async function viewDevice(root, id) {
   const configCard = h('div', { class: 'card flush hidden fleet-only' });
   const certCard = h('div', { class: 'card flush hidden' });
   const tunnels = tunnelsCard(id);
+  const vulns = vulnsCard(id);
   const hist = historySection(id);
   // Identity alert: two copies of this device's key seem to be in use.
   const idBanner = h('div', { class: 'banner hidden', role: 'alert' });
@@ -519,7 +520,7 @@ async function viewDevice(root, id) {
     h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
   append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
-      h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, logs.el, updates, actionLog),
+      h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, vulns.el, logs.el, updates, actionLog),
       h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, timeline.el)),
     hist.el);
   let dev;
@@ -909,6 +910,7 @@ async function viewDevice(root, id) {
       'No actions yet.'));
     await timeline.refresh();
     await tunnels.refresh(dev);
+    await vulns.refresh(dev);
     shotBtn.classList.toggle('hidden', !(me.features && me.features.screenshots) || (dev.info.os || '').toLowerCase() === 'android');
   }
   // A screenshot: fetched with the token (an <img> can't send it), shown as a data: URL.

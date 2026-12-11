@@ -65,6 +65,17 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 Through reverse proxies: needs WebSocket upgrades passed through (nginx config in
 [tunnels.md](tunnels.md#reverse-proxies)); not tested behind a proxy.
 
+## Vulnerability inventory
+
+| Agent / system | Package inventory |
+|---|---|
+| Linux agent from this release, dpkg (Debian, Ubuntu, Raspberry Pi OS) | Reported and matched. Tested live on Ubuntu 24.04 (CI runners and the dev container); Debian on recorded data only. |
+| Linux agent, apk (Alpine) | Reported and matched. Recorded data only; not run on Alpine. |
+| Linux agent, rpm (AlmaLinux, Rocky Linux) | Reported and matched. Recorded `rpm -qa` output only; not run on an rpm system. |
+| Other rpm/dpkg distributions (Fedora, RHEL, openSUSE, ...) | Reported; no OSV ecosystem mapping, so nothing is matched (shown as such). |
+| Windows, macOS, Android agents; older agents | Nothing reported. |
+| Older servers | Ignore the inventory; the agent notices and stops sending it. |
+
 ## Peripherals
 
 | Feature | Validation |

@@ -292,7 +292,12 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return expectOne(res)
+	if err := expectOne(res); err != nil {
+		return err
+	}
+	// Its package inventory went with it (cascade); drop the set if no
+	// other device shares it.
+	return s.PruneSoftwareSets(ctx)
 }
 
 func expectOne(res sql.Result) error {

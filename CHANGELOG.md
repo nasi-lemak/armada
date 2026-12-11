@@ -72,6 +72,11 @@ verified and how.
   in the activity log ([docs/tunnels.md](docs/tunnels.md)).
 - A health check that hangs no longer holds back the device's other checks: after two minutes it
   is reported as unknown until it returns.
+- Vulnerability inventory: Linux agents report their OS packages (dpkg, apk, rpm). The server
+  matches them against OSV records imported offline with `armadactl vulns import`, for Debian,
+  Ubuntu, Alpine, AlmaLinux and Rocky Linux. `armadactl vulns`, the Vulnerabilities page and a
+  card on each device show findings with severity and the fixing version
+  ([docs/vulnerabilities.md](docs/vulnerabilities.md)).
 
 ### Verification
 - Fault-injection tests for the agent and server restarts mid-rollout.
@@ -86,6 +91,13 @@ verified and how.
   or Defender can set `encryption_optional` or `defender_optional` under `health.windows` in the
   agent config.
 - A managed certificate or config path that is a symbolic link is now refused instead of followed.
+- Linux agents send the list of installed OS packages to the server: once, then whenever it
+  changes. Turn it off with `"software_inventory": false` in the agent config. The server accepts
+  check-ins up to 4 MB (it was 1 MB) to fit a large package list. Agents compress check-ins, so
+  even 20,000 packages is a few hundred KB on the wire. If a reverse proxy refuses one as too
+  large, the agent stops sending that list until it changes.
+- The setup check has a new "Vulnerability data" item, a warning once devices report packages
+  and no data is imported (or it is more than 30 days old).
 - A notification or webhook-delivery ID that isn't a number now returns 404 instead of 500.
 - With `-backup-encrypt-to`, `GET /api/v1/backup` (`armadactl backup`) returns an age-encrypted
   archive (`.tar.gz.age`) instead of a plain one. Restore or check it with `-backup-identity`.

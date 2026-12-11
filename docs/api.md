@@ -86,6 +86,10 @@ armadactl webhooks retry <id>
 | `POST /api/v1/devices/{id}/tunnels` | Open a [remote support tunnel](tunnels.md): `{"target":"127.0.0.1:22","reason":"…","ttl_seconds":3600}` (server `-tunnels`; fleet operators with `tunnels`) |
 | `GET /api/v1/tunnels`, `GET/DELETE /api/v1/tunnels/{id}` | List (`?device_id=`), get or close tunnels |
 | `GET /api/v1/tunnels/{id}/connect` | WebSocket carrying one TCP connection through the tunnel (API token of the tunnel's opener only) |
+| `GET /api/v1/vulnerabilities` | [Known vulnerabilities](vulnerabilities.md) across the devices you can see (`?severity=high`, `?fixable=1`, `?limit=`) |
+| `GET /api/v1/devices/{id}/vulnerabilities`, `GET /api/v1/devices/{id}/software` | One device's vulnerabilities; the OS packages it reported |
+| `GET /api/v1/vulnerabilities/status` | Imported vulnerability data: records per release, recent imports |
+| `POST /api/v1/vulnerabilities/import` | Import OSV records (a zip from osv.dev, a JSON array or one record) as the body; `?file=` names it (admin, step-up) |
 | `GET /api/v1/actions/{id}/attachment` | A screenshot action's image (operators on the device) |
 | `POST /api/v1/devices/{id}/wake` | Ask a device to check in now |
 | `POST /api/v1/bulk` (`operation`, `selector` or `all`, `dry_run`, `expect`) | Bulk operation: preview, then apply with the previewed count |

@@ -81,6 +81,10 @@ It has three parts, all in Go with no external services:
 - **Remote support tunnels** ([details](docs/tunnels.md)). SSH, RDP or a device's local web UI
   through the server (`armadactl tunnel`), with no inbound port on the device. Opt-in on the
   server and per device (`tunnel_targets`), limited in time, every one in the activity log.
+- **Vulnerability inventory** ([details](docs/vulnerabilities.md)). Linux agents report their OS
+  packages (dpkg, apk, rpm); the server matches them against OSV records you import offline
+  (Debian, Ubuntu, Alpine, AlmaLinux, Rocky Linux) and lists which devices have which known
+  vulnerabilities, and the version that fixes each.
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.
@@ -336,6 +340,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
 | [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |
 | [Remote support tunnels](docs/tunnels.md) | SSH, RDP or a local web UI on a device through the server, opt-in and audited |
+| [Vulnerability inventory](docs/vulnerabilities.md) | OS packages on Linux devices matched against offline OSV data |
 | [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |
 | [Certificates on devices](docs/certificates.md) | Certificates on devices: inventory, renewal, policies |
 | [Customer reports](docs/reports.md) | Customer reports: availability, software, certificates, disconnections |

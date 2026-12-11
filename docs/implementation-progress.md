@@ -5,9 +5,38 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is in progress: P4-1 to P4-4 are done. Next: further P4 items, then P5.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is in progress: P5-1 (vulnerability inventory) is done. Next: the other P5 items.
 
 ## Log
+
+### 2026-12-11 — P5-1 vulnerability inventory (done)
+
+- **Packages and version comparison:** `internal/vuln` implements version comparison for dpkg (epoch, upstream and revision, `~`), rpm
+  (`rpmvercmp` with `~` and `^`) and apk (suffixes, `-rN`). It also has OSV parsing, a
+  CVSS 3.1 base-score calculator and the index. The version tests use vectors from each tool's
+  documented behaviour; 7 mutations of the comparison code were all caught.
+- **Agent:** `internal/agent/software.go`.
+  - It reads `/var/lib/dpkg/status`, `/lib/apk/db/installed` or `rpm -qa`.
+  - It rescans when the database changes or every 6 hours, and sends the list only when the
+    server says it holds a different one.
+  - Tested on recorded output and live on this container's Ubuntu 24.04 (837 packages). Tested
+    against a server that ignores the list (older) and one that returns 413.
+- **Server:** migration 34, `internal/server/vulns.go`.
+  - Heartbeats may be 4 MB; a 20,000-package list is tested.
+  - Imports are streamed to a temp file and written in batches.
+  - The index loads on first use; findings are cached per set until the next import.
+  - `TestVulnImportAndMatch` and `TestSoftwareInventoryHeartbeat` cover zip and array
+    imports, newer-wins, withdrawal, filters, customer scoping, the permissions on import,
+    set sharing and GC on device delete, and the setup check. 7 mutations were all caught.
+  - The body-limit and gzip-bomb guard tests flagged the larger limits, as they should; the
+    limits are now registered there.
+- **CLI:** `TestVulnsCommand` runs a real agent on this machine against a real server: real
+  package list → import → list. **Dashboard:** Vulnerabilities page and device card in the
+  smoke test, including a client account seeing only its own devices.
+- Fixed on the way: `TestPushRunsActionsImmediately` treated an acknowledged (running) action as
+  finished (CI flake in run 48698638955).
+- Not done: a run against a full OSV export (no downloads in this environment); application
+  dependencies; Fedora/RHEL/SUSE ecosystems.
 
 ### 2026-12-11 — P4-5 Windows features; P4-6 remote support tunnels (done)
 

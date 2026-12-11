@@ -35,13 +35,15 @@ const maxSelfUpdateStarts = 3
 type Agent struct {
 	conn    connTracker // failed attempts to reach the server, for the next heartbeat
 	backlog *backlog    // readings taken while cut off, uploaded when back
-	cfg     *Config
-	log     *slog.Logger
-	state   *stateFile
-	trust   *trustFile // release trust (trust.json)
-	actions *actionJournal
-	client  *client
-	windows []Window
+	// software tracks the OS package inventory (nil when turned off).
+	software *softwareTracker
+	cfg      *Config
+	log      *slog.Logger
+	state    *stateFile
+	trust    *trustFile // release trust (trust.json)
+	actions  *actionJournal
+	client   *client
+	windows  []Window
 
 	// ExePath is the agent binary replaced by self-updates (default: os.Executable).
 	ExePath string
@@ -88,6 +90,9 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
 		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
 	a.health.log = a.log
+	if cfg.SoftwareInventory == nil || *cfg.SoftwareInventory {
+		a.software = &softwareTracker{root: "/"}
+	}
 	a.health.allowCommands = cfg.AllowExec
 	if a.sup = supervisionFromEnv(); a.sup != nil {
 		// The supervisor starts the agent again (from the new slot, after a
@@ -321,9 +326,15 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	req.Backlog = a.backlog.batch(api.MaxBacklogPerHeartbeat)
 	req.SelfHealing = a.health.takeReports()
 	req.Number = a.nextNumber()
+	if a.software != nil {
+		a.software.attach(ctx, &req, time.Now())
+	}
 	var resp api.HeartbeatResponse
 	if err := a.client.do(ctx, "POST", "/api/v1/agent/heartbeat", req, &resp); err != nil {
 		a.health.putBack(req.SelfHealing)
+		if a.software != nil && a.software.failed(&req, err) {
+			a.log.Warn("the server refused the package inventory as too large; not sending it until it changes", "packages", len(req.Software.Packages))
+		}
 		if a.conn.failed(err) {
 			// Cut off: keep this reading for when the server is back.
 			a.backlog.add(api.BacklogSample{At: time.Now().UTC(), Health: req.Health, Metrics: req.Metrics})
@@ -332,6 +343,9 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	}
 	a.conn.reached()
 	a.backlog.sent(len(req.Backlog))
+	if a.software != nil {
+		a.software.acknowledge(&req, &resp)
+	}
 	if resp.HeartbeatIntervalSeconds > 0 {
 		a.mu.Lock()
 		a.interval = time.Duration(resp.HeartbeatIntervalSeconds) * time.Second

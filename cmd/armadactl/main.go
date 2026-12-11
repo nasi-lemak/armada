@@ -51,6 +51,13 @@ Commands:
                                              target in the agent's tunnel_targets (docs/tunnels.md)
   tunnel list [--device ID]                  open and recently closed tunnels
   tunnel close <tunnel-id>
+  vulns [--device ID] [--severity high] [--fixable] [--limit 50]
+                                             known vulnerabilities in Linux devices' OS packages,
+                                             worst and most widespread first (docs/vulnerabilities.md)
+  vulns import FILE...                       import OSV data offline: a zip per distribution from
+                                             osv.dev (Debian/all.zip, Ubuntu/all.zip, ...) or JSON
+  vulns status                               the imported data: records per release, recent imports
+  vulns packages <id>                        the OS packages a device reported
   devices action <id> lock                   Android: lock the screen
   devices action <id> wipe confirm=<id>      Android: factory reset (lost or stolen devices)
   devices delete <id>                        remove the device and its history (retire keeps them)
@@ -461,6 +468,8 @@ func (c *cli) run(args []string) error {
 		return c.deployments(verb, rest)
 	case "tunnel", "tunnels":
 		return c.tunnels(verb, rest)
+	case "vulns", "vulnerabilities":
+		return c.vulns(verb, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(os.Stderr, usage)
 		return nil

@@ -26,6 +26,10 @@ armadactl devices transfer <id> --customer C|--no-customer --reason R   # admin:
 armadactl tunnel <id> --to 127.0.0.1:22 --reason R [--listen ADDR] [--for 1h]   # remote support (docs/tunnels.md)
 armadactl tunnel list [--device ID]
 armadactl tunnel close <tunnel-id>
+armadactl vulns [--device ID] [--severity high] [--fixable]   # known vulnerabilities (docs/vulnerabilities.md)
+armadactl vulns import Debian.zip Ubuntu.zip                  # OSV data, downloaded separately
+armadactl vulns status
+armadactl vulns packages <id>
 armadactl tokens create|list|revoke             (create --spare: devices join as spares)
 armadactl releases upload|list|delete      (upload --security-version N --signing-key FILE | --manifest FILE)
 armadactl trust [status]                    release root, delegated release keys, warnings

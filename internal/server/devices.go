@@ -309,6 +309,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	s.forgetSoftware(d.ID)
 	s.event(r.Context(), "device.deleted", "", "", fmt.Sprintf("%s (%s) was removed from the fleet", d.Name, d.ID))
 	w.WriteHeader(http.StatusNoContent)
 }

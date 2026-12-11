@@ -563,3 +563,4 @@ dialog.stepup input { width: 100%; }
 .failure-group { border-left: 3px solid var(--bad); padding: 6px 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 4px; }
 .failure-reason { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
 .incident { border-left: 3px solid var(--bad); padding: 6px 10px; margin-top: 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.plain { list-style: none; padding: 0; margin: 4px 0 0; }
