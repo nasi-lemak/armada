@@ -28,6 +28,8 @@ verified and how.
 ### Security
 - Release trust: offline root keys with a threshold, delegated release keys, signed manifests and
   anti-rollback checked on devices; pinned installers.
+- Signed offline bundles (`armadactl bundle export|verify|import`) carry releases and release
+  trust to air-gapped sites, checked against the root the site trusts before anything is imported.
 - Dashboard sessions are `HttpOnly` cookies with CSRF tokens; step-up confirmation for wipes,
   commands, large bulk operations, tokens, users and other sensitive changes; granular permissions
   on grants.

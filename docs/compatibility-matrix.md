@@ -51,7 +51,7 @@ Android agent send no numbers, so only the machine ID and serial check applies t
 | macOS / Windows server | Compiled | Not a supported production target yet. |
 | PostgreSQL | Not implemented | Backlog P6. |
 | Multiple replicas / HA | Not implemented | Design in `docs/scaling.md`; backlog P6. |
-| Air-gapped | Documented (`docs/operations.md`), offline check | Signed offline bundles: backlog P5. |
+| Air-gapped | Signed offline bundles (`armadactl bundle`, [sites.md](sites.md#releases-for-air-gapped-sites)): export, verify and import between two real servers, 20 kinds of tampering refused (`TestOfflineBundle*`, `TestBundleIndexChecksumIsAChecksum`) | Not tried on a real disconnected network; vulnerability data is imported separately ([vulnerabilities.md](vulnerabilities.md)). |
 | S3-compatible backups | Unit tests against an in-process fake | No MinIO job yet (backlog P3). |
 
 ## Structured deployments

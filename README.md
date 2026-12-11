@@ -101,6 +101,9 @@ It has three parts, all in Go with no external services:
 - **Site caches** ([details](docs/artifact-caches.md)). An agent at a site can keep release files for
   the devices near it, so each file crosses a slow link once. Devices check every file against the
   signed release and fall back to the server.
+- **Air-gapped sites** ([details](docs/sites.md#releases-for-air-gapped-sites)). `armadactl bundle`
+  carries signed releases and your release trust to a server with no connection, in one file. The
+  file is checked against the root that server trusts before anything is imported.
 - **Activity log** of enrollments, updates, failures, pauses and actions, with who did each:
   - filter by type, who did it, text and dates;
   - export as CSV;

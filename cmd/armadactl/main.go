@@ -100,6 +100,14 @@ Commands:
   trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold N]
   trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
                                              print a signed manifest (for releases upload --manifest)
+  bundle export (--release ID | --package P)... [--channel C] -o FILE
+                                             signed releases, their manifests and release trust in one file
+                                             (for a server that can't reach this one: an air-gapped site)
+  bundle verify --release-root sha256:... FILE
+                                             check a bundle offline against the root you trust
+  bundle import [--release-root sha256:...] FILE
+                                             check it against this server's root (or the pinned one, for a
+                                             server without a root yet), then bring in its trust and releases
   installer --release-root sha256:... [--windows] [--version V] [--channel C] [--server-url URL] [-o FILE]
                                              an install script with the agent's version and checksums pinned,
                                              checked against the release root (--trust-server: no root)
@@ -426,6 +434,8 @@ func (c *cli) run(args []string) error {
 		return c.sites(verb, rest)
 	case "trust":
 		return c.trust(verb, rest)
+	case "bundle", "bundles":
+		return c.bundle(verb, rest)
 	case "site":
 		return c.site(verb, rest)
 	case "webhooks", "webhook", "hooks":

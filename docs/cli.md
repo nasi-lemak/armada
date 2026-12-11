@@ -45,6 +45,10 @@ armadactl trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold
 armadactl installer --release-root sha256:... [--windows] [--version V] [--server-url URL] [-o FILE]
                                             an install script with version, checksums and root pinned
 armadactl trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
+armadactl bundle export (--release ID | --package P)... [--channel C] -o FILE
+                                            signed releases and release trust in one file for an air-gapped site
+armadactl bundle verify --release-root sha256:... FILE     check a bundle offline
+armadactl bundle import [--release-root sha256:...] FILE   bring its releases into this server (see sites.md)
 armadactl plan -f armada.json [--prune] [--detailed-exitcode]   what applying the file would change (exit 2 on differences)
 armadactl apply -f armada.json [--prune]     make the server match the file (see declarative.md)
 armadactl export [--only alert_rules,channels] > armada.json

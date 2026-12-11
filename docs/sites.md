@@ -24,8 +24,9 @@ other internet host. So the server can run wherever your devices can reach it:
   - **Linux, macOS and Windows agents:** set `HTTPS_PROXY` for the agent's service. `NO_PROXY` is
     honoured too.
   - **Android:** set a global HTTP proxy, as device owner or through your MDM.
-- **A fully air-gapped site** (nothing leaves the network): run a separate Armada server there, and
-  watch it from your central one with snapshot files (below).
+- **A fully air-gapped site** (nothing leaves the network): run a separate Armada server there,
+  carry releases in with [signed bundles](#releases-for-air-gapped-sites), and watch it from your
+  central one with snapshot files (below).
 
 ## One view of several servers (Sites)
 
@@ -77,6 +78,35 @@ Its server may be down, or cut off.
 - interrupted downloads resume.
 
 When the connection is back, it reports everything, including how long it was cut off.
+
+## Releases for air-gapped sites
+
+A site that can't reach you also can't download releases.
+Carry them over in a signed bundle instead:
+
+1. On your server: `armadactl bundle export --package app -o app.bundle` (or `--release ID`,
+   both repeatable; `--channel C` narrows `--package`). It prints the release root hash to check
+   against.
+2. At the site, on any machine: `armadactl bundle verify --release-root sha256:... app.bundle`.
+3. On the site server: `armadactl bundle import app.bundle`. A new site server with no release root
+   yet needs `--release-root sha256:...`; it takes that root, never simply the bundle's.
+
+What a bundle carries and how it is checked:
+- your release root (every version), the delegated release keys, and for each release its signed
+  manifest and file;
+- only releases with a signed manifest can be exported: upload them with `--signing-key`, or
+  delegate the server's key;
+- the bundle is checked against the root the site already trusts (or the one you pin): every root
+  must chain from it, every manifest must be signed by a delegated key and match the release's
+  package, version, platform, security and version code, and every file its size and SHA-256.
+  Anything else in the file, or anything missing, and nothing is imported;
+- the site server checks each manifest again against its own release trust, and devices check it a
+  third time before installing;
+- a newer root or newer delegations in the bundle are brought into the site server first, so
+  rotating your root reaches the site with the next bundle. An older bundle made before a rotation
+  is refused, as it can't show the root the site now has;
+- a release the site already has with the same file is skipped; one it has with a *different* file
+  is reported and not imported (the command exits non-zero).
 
 ---
 

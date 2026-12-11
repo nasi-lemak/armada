@@ -26,7 +26,7 @@ unattended fleet. Last updated 2026-12-10.
 | Agent sandbox (Linux) | **Pilot-ready (opt-in)** | Hardened systemd profile (P2-10) tested on a hosted VM with install, self-update and rollback; suits devices whose hooks don't use a package manager. Default stays unrestricted root. |
 | Capacity (one server) | **Pilot-ready to 10,000 devices** | Measured with `tools/loadtest` on 4 vCPU/16 GB with push: 99% of check-ins within 15 ms at 8,000–10,000 devices, 0 errors ([numbers](operations.md#capacity)). 25,000 devices run with 99% of check-ins within 21–626 ms over three runs after P6 (1% waited up to 2.6 s before). Raise the open-file limit above the fleet size (the unit and compose file set 65,536). Measured with the load generator on the same machine; not yet on separate machines or on your hardware. |
 | PostgreSQL / HA | **Not available** | Backlog P6. |
-| Air-gapped | **Pilot-ready (manual)** | Documented manual import; signed bundles are P5. |
+| Air-gapped | **Pilot-ready** | Signed offline bundles carry releases and release trust; checked against the root the site trusts before anything is imported ([sites.md](sites.md#releases-for-air-gapped-sites)). Site status comes back as snapshot files. Not yet run on a real disconnected network. |
 
 ## Production deployment checklist (today)
 

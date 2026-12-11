@@ -5,9 +5,35 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done except signed offline bundles for air-gapped sites. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). Next: signed offline bundles, then the remaining P7 items and the final audit.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). Next: the remaining P7 items and the final audit.
 
 ## Log
+
+### 2026-12-11 — P5-7 signed offline bundles for air-gapped sites (done)
+
+- **What:** `armadactl bundle export|verify|import` (`cmd/armadactl/bundle.go`). A bundle is a tar
+  file: `bundle.json` first (format, release trust with every root version and the delegations,
+  and per release its fields and signed manifest), then `artifacts/<sha256>`.
+- **Trust decision:** the importer checks against the root it already has, or one pinned with
+  `--release-root`, never the bundle's own. The export runs the same check against the server's
+  first root, so a bundle that a site would refuse is never written.
+- **Import:** newer roots and delegations go in first through the existing step-up endpoints, then
+  each release is uploaded with its manifest so the server's own release-trust check runs too. A
+  release already there with the same file is skipped; one with a different file is reported and
+  left alone, and the command exits non-zero.
+- **Tests:** `TestOfflineBundle` (two real servers through the CLI: refusals on export, verify,
+  import with and without a pin, same fields and manifests on both sides, re-import, a root
+  rotation followed, a wrong pin, an old bundle after rotation, a clash, a site with its own
+  root), `TestOfflineBundleTampering` (17 altered bundles, each refused by both verify and import
+  with the site unchanged, then the good one imported) and `TestBundleIndexChecksumIsAChecksum`.
+- **Mutations:** 19, all caught. Five survived at first (a release listed twice, a checksum that
+  isn't one, the platform and version code checks, links, a short file caught only by the later
+  checksum); the tests gained a case for each. One mutation was invalid as first written (`false
+  && a || b` only disabled the first comparison) and was redone per field.
+- **Found on the way:** the vendor stores a manifest as uploaded (indented), the bundle carries it
+  compacted. Both verify, as signatures cover the canonical form; the test compares manifests by
+  signed content and signatures, not bytes.
+- **Not done:** a run across a real disconnected network.
 
 ### 2026-12-11 — P6 single-server scale: device keys in memory, read connections, fewer writes
 

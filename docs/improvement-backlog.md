@@ -164,8 +164,8 @@ Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 
 Structured deployment workflows over hooks, device config snapshots and replacement restore,
 site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
-trends, declarative configuration (plan/apply). Status: the six items below are done; signed
-offline bundles for air-gapped sites (listed in the compatibility matrix) are not (todo).
+trends, declarative configuration (plan/apply), signed offline bundles for air-gapped sites.
+Status: done (P5-1 … P5-7).
 
 - **P5-1 Vulnerability inventory: done.** See [vulnerabilities.md](vulnerabilities.md).
   - The agent reads dpkg, apk or rpm and sends a hash each check-in; it sends the list only when
@@ -272,6 +272,27 @@ offline bundles for air-gapped sites (listed in the compatibility matrix) are no
     switch to the test).
   - Not done: Windows (no atomic directory link switch), a real systemd service in the
     Platforms workflow (the tests use `restart_command`).
+- **P5-7 Signed offline bundles for air-gapped sites: done.** See
+  [sites.md](sites.md#releases-for-air-gapped-sites).
+  - `armadactl bundle export|verify|import`: a tar file with an index (release trust: every root
+    version and the delegations; per release its fields and signed manifest) and the files named
+    by SHA-256.
+  - Checked against the root the importer already trusts or pins, never the bundle's own: the
+    root chain, delegations, each manifest's signature and that it matches the release (package,
+    version, size, SHA-256, OS, architecture, security and version code), each file's size and
+    checksum. Unknown fields, unexpected or duplicate entries, links and missing files refuse the
+    whole bundle before anything changes.
+  - Import brings newer roots and delegations in first (a rotation reaches the site), uploads
+    each release with its manifest so the server checks it again, skips releases already there
+    with the same file and reports, without replacing, those with a different one.
+  - Tested between two real servers through the CLI (`TestOfflineBundle`: export refusals,
+    verify, import with and without a pin, same fields and manifests on both sides, re-import,
+    root rotation followed, wrong pin, an old bundle after rotation, a clashing release, a site
+    with its own root) and 20 kinds of tampering (`TestOfflineBundleTampering`,
+    `TestBundleIndexChecksumIsAChecksum`); 19 mutations of the checks were all caught (five only
+    after adding cases).
+  - Not done: running it across a real disconnected network; vulnerability data still goes over
+    by its own offline import.
 
 ## P6 — Scale and enterprise
 
