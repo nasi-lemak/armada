@@ -26,6 +26,11 @@ import (
 // this up to date; see the device functions in store.go.
 type deviceCache struct {
 	loadMu sync.Mutex // one load at a time
+	// writeMu keeps one device's writes in order (by device, striped): its
+	// database write and the change to its cached copy happen in the same
+	// order for every writer. mu is held only to install the change, so
+	// readers never wait on the database.
+	writeMu [64]sync.Mutex
 
 	mu     sync.Mutex
 	byID   map[string]*api.Device // nil: not loaded
@@ -73,15 +78,26 @@ func sortDevices(devs []*api.Device) {
 }
 
 // writeDevice runs a single-device write and, if it succeeds, applies the
-// same change to the cached copy. Holding the lock across both keeps the
-// cache in the order the database saw the writes.
+// same change to the cached copy. The device's write lock, held across
+// both, keeps its cached copy in the order the database saw its writes.
+// The cache lock is held only to install the change: under load the
+// database connection is a queue, and holding the cache lock while waiting
+// in it made every reader of the device list wait too.
+//
+// apply must set absolute values (never "add one"): if the cache was
+// reloaded between the write and apply, apply runs on a copy that already
+// has the change.
 func (s *Store) writeDevice(id string, write func() error, apply func(d *api.Device)) error {
 	c := &s.devs
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	wl := &c.writeMu[stripe(id)]
+	wl.Lock()
+	defer wl.Unlock()
 	if err := write(); err != nil {
 		return err
 	}
+	groups := s.loadGroups(context.Background()) // may read the database
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	switch {
 	case c.byID != nil:
 		old := c.byID[id]
@@ -90,7 +106,7 @@ func (s *Store) writeDevice(id string, write func() error, apply func(d *api.Dev
 		}
 		nd := cloneDevice(old)
 		apply(nd)
-		s.setGroups(context.Background(), nd) // a check-in can change OS or architecture
+		setGroupsFrom(groups, nd) // a check-in can change OS or architecture
 		c.byID[id] = nd
 		if c.sorted != nil {
 			c.sorted[c.pos[id]] = nd
@@ -263,4 +279,13 @@ func cloneDevice(d *api.Device) *api.Device {
 		c.CustomerSince = &t
 	}
 	return &c
+}
+
+// stripe picks a device's write lock.
+func stripe(id string) int {
+	var h uint32 = 2166136261 // FNV-1a
+	for i := 0; i < len(id); i++ {
+		h = (h ^ uint32(id[i])) * 16777619
+	}
+	return int(h % 64)
 }

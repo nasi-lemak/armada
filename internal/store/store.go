@@ -181,7 +181,8 @@ func Open(path string) (*Store, error) {
 	if path == ":memory:" {
 		dsn = "file::memory:?_pragma=foreign_keys(1)"
 	}
-	db, err := sql.Open("sqlite", dsn)
+	registerCachedDriver()
+	db, err := sql.Open(cachedDriverName, dsn)
 	if err != nil {
 		return nil, err
 	}

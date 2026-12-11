@@ -43,8 +43,13 @@ func (s *Store) loadGroups(ctx context.Context) []*api.DeviceGroup {
 
 // setGroups fills in a device's groups.
 func (s *Store) setGroups(ctx context.Context, d *api.Device) {
+	setGroupsFrom(s.loadGroups(ctx), d)
+}
+
+// setGroupsFrom sets d.Groups to those of gs that contain it.
+func setGroupsFrom(gs []*api.DeviceGroup, d *api.Device) {
 	d.Groups = nil
-	for _, g := range s.loadGroups(ctx) {
+	for _, g := range gs {
 		if g.Contains(d) {
 			d.Groups = append(d.Groups, g.ID)
 		}
