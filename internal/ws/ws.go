@@ -60,6 +60,7 @@ type Conn struct {
 	netc   net.Conn
 
 	wmu       sync.Mutex
+	rmu       sync.Mutex // held by ReadMessage, and by the read after a close
 	closeOnce sync.Once
 	closed    chan struct{}
 	// What the other end sent with its close frame.
@@ -264,6 +265,8 @@ func (c *Conn) writeFrameLocked(op int, data []byte) error {
 // ReadMessage returns the next text or binary message. Pings are answered
 // and pongs skipped. After the other end closes it returns io.EOF.
 func (c *Conn) ReadMessage() (int, []byte, error) {
+	c.rmu.Lock()
+	defer c.rmu.Unlock()
 	var msg []byte
 	op := 0
 	for {
@@ -383,21 +386,22 @@ func (c *Conn) closeWith(code int, reason string) {
 		c.writeFrameLocked(opClose, append(binary.BigEndian.AppendUint16(nil, uint16(code)), reason...))
 		c.wmu.Unlock()
 		close(c.closed)
-		if c.netc == nil {
-			c.closer.Close()
-			return
-		}
 		// Closing a socket with unread data in it resets the connection, and
 		// the other end can then lose what it hadn't read yet: our close
-		// frame (Windows does this). So say we're done writing, and read what
-		// is still coming (the other end's close frame) for up to a second
-		// before closing.
+		// frame (Windows does this). So say we're done writing where we can,
+		// and read what is still coming (the other end's close frame, then
+		// its end of the connection) for up to a second before closing. The
+		// read waits for a ReadMessage under way, which may be the one that
+		// got the other end's close frame; the timer ends both.
 		if cw, ok := c.netc.(interface{ CloseWrite() error }); ok {
 			cw.CloseWrite()
 		}
 		go func() {
-			c.netc.SetReadDeadline(time.Now().Add(closeDrain))
-			io.Copy(io.Discard, io.LimitReader(c.netc, closeDrainMax))
+			timer := time.AfterFunc(closeDrain, func() { c.closer.Close() })
+			c.rmu.Lock()
+			io.Copy(io.Discard, io.LimitReader(c.br, closeDrainMax))
+			c.rmu.Unlock()
+			timer.Stop()
 			c.closer.Close()
 		}()
 	})

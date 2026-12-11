@@ -27,7 +27,17 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
     resets the connection, and Windows then drops the close frame, so the other end saw an abort,
     not the tunnel's close code. It now half-closes, reads what is still coming for up to a second,
     then closes. `TestCloseFrameArrivesWithUnreadData` covers it, but Linux delivers the frame
-    either way, so only the Windows run tells the difference.
+    either way, so only the Windows run tells the difference. The second Windows run (48835413796)
+    still failed it: a client's connection comes from Go's HTTP client as a response body, not a
+    socket, so it had nothing to drain and closed at once. Now both sides drain through the
+    connection's own reader, behind a lock that `ReadMessage` holds too (no second reader), and a
+    one-second timer ends both.
+  - A missing key file was reported in the system's words ("no such file" on Linux, "cannot find
+    the file" on Windows); armadactl now says "no such key file" everywhere.
+- **Second run (48835413796):** Windows went from 25 failing tests to 3 (the two above and the
+  WebSocket close); arm64 and Linux passed; macOS got no runner (GitHub capacity) and didn't run.
+  CI's Go job failed once in `TestSmallRun` with one server error that the tool counted but didn't
+  print; three local race runs passed, and the tool now prints the server's error lines.
   - No `.gitattributes`: a Windows checkout converts to CRLF, so a server built there would embed
     a broken `install.sh`. Scripts, units and the Dockerfile now keep LF, and
     `TestShellHasUnixLineEndings` checks the embedded script.

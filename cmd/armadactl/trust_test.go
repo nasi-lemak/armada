@@ -87,7 +87,7 @@ func TestTrustWorkflow(t *testing.T) {
 		t.Fatalf("init: %s / %+v", out, st)
 	}
 	fail("at least one key", "trust", "delegate", "--root-key", root)
-	fail("no such file", "trust", "delegate", "--root-key", ci+".missing", "--server")
+	fail("no such key file", "trust", "delegate", "--root-key", ci+".missing", "--server")
 	notKey := filepath.Join(dir, "notes.txt")
 	os.WriteFile(notKey, []byte("hello"), 0o600)
 	fail("not a key file", "trust", "delegate", "--root-key", notKey, "--server")

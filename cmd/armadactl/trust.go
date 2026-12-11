@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -31,6 +32,9 @@ const defaultDelegationExpiry = 180 * 24 * time.Hour
 // armadactl trust keygen and of the server's signing.key.
 func readKey(path string) (ed25519.PrivateKey, error) {
 	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s: no such key file", path) // the same words on every system
+	}
 	if err != nil {
 		return nil, err
 	}

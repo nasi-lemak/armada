@@ -554,6 +554,9 @@ func runSize(bin string, n int, duration, interval time.Duration, push, rollout,
 	for _, line := range strings.Split(srv.logs.String(), "\n") {
 		if strings.Contains(line, "level=ERROR") {
 			r.ServerErrors++
+			if r.ServerErrors <= 5 { // say what went wrong, not only how often
+				fmt.Printf("   server error: %s\n", line)
+			}
 		}
 	}
 	for kind, msg := range rec.last {
