@@ -615,6 +615,28 @@ type DeploymentStats struct {
 	FailureRate float64 `json:"failure_rate"`
 }
 
+// FailureGroup is a deployment's devices that failed or rolled back for
+// the same reason. The reason is the devices' message with what differs
+// from one device to the next (numbers, addresses, IDs, URLs) taken out,
+// so that 300 "connection refused" failures read as one line.
+type FailureGroup struct {
+	Reason  string `json:"reason"`
+	Example string `json:"example"` // one device's message, as it sent it
+	Count   int    `json:"count"`
+	// Statuses counts the group's devices by update status (failed,
+	// rolled_back).
+	Statuses map[string]int `json:"statuses"`
+	// Devices names the first ones, most recent first (at most 20).
+	Devices []string `json:"devices"`
+	// What the group's devices have in common, or don't: counts by the
+	// version they updated from, OS/architecture, and customer (by the
+	// server's customer label; "" when a device has none).
+	FromVersions map[string]int `json:"from_versions"`
+	Platforms    map[string]int `json:"platforms"`
+	Customers    map[string]int `json:"customers,omitempty"`
+	LastAt       time.Time      `json:"last_at"`
+}
+
 // CreateDeploymentRequest is the admin request to start a rollout.
 type CreateDeploymentRequest struct {
 	Name      string    `json:"name"`

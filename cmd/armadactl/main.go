@@ -1457,6 +1457,7 @@ func (c *cli) deployments(verb string, args []string) error {
 			Targeted    int                 `json:"targeted"`
 			Eligible    int                 `json:"eligible"`
 			Progression *api.Progression    `json:"progression"`
+			Failures    []api.FailureGroup  `json:"failures"`
 		}
 		if err := c.do("GET", "/api/v1/deployments/"+url.PathEscape(args[0]), nil, &det); err != nil {
 			return err
@@ -1484,6 +1485,17 @@ func (c *cli) deployments(verb string, args []string) error {
 					}
 					fmt.Fprintf(c.out, "  %s %-11s %s\n", mark, g.Gate, g.Detail)
 				}
+			}
+		}
+		if len(det.Failures) > 0 {
+			fmt.Fprintln(c.out, "\nWhy devices failed:")
+			for _, g := range det.Failures {
+				fmt.Fprintf(c.out, "  %s: %s\n", plural(g.Count, "device"), g.Example)
+				parts := []string{"from " + spread(g.FromVersions, "unknown version"), spread(g.Platforms, "?")}
+				if g.Customers != nil {
+					parts = append(parts, "customers "+spread(g.Customers, "(none)"))
+				}
+				fmt.Fprintf(c.out, "    %s\n    e.g. %s\n", strings.Join(parts, " · "), strings.Join(g.Devices[:min(3, len(g.Devices))], ", "))
 			}
 		}
 		if len(det.Updates) > 0 {
@@ -2402,3 +2414,27 @@ var httpClient = &http.Client{CheckRedirect: func(req *http.Request, via []*http
 	}
 	return nil
 }}
+
+// spread lists a count map largest first ("1.0 ×3, 1.1 ×1"), at most four
+// entries; none names the empty key.
+func spread(m map[string]int, none string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if m[keys[i]] != m[keys[j]] {
+			return m[keys[i]] > m[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	var parts []string
+	for _, k := range keys[:min(4, len(keys))] {
+		if k == "" {
+			parts = append(parts, fmt.Sprintf("%s ×%d", none, m[k]))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s ×%d", k, m[k]))
+		}
+	}
+	return strings.Join(parts, ", ")
+}

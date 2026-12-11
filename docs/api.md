@@ -96,7 +96,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/config/drift` | [Configuration drift](configuration.md#drift): devices whose configuration doesn't match their profiles. Filters: `state` (drifted, failed, pending, removing; repeatable), `group`, `label`, `profile` |
 | `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}` | Enrollment tokens (`"lifecycle": "spare"` enrolls devices as spares) |
 | `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`; optional fields `security_version` and `manifest`, a signed manifest that must match the file; releases show `signed_by`) |
-| `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments |
+| `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments; one deployment includes its devices, the stage evidence (`progression`) and failures grouped by reason (`failures`) |
 | `POST /api/v1/deployments/preview` | What a deployment (same body as creating one) would do: each matching device updates, gets it later (offline, maintenance) or is skipped, and why. Creates nothing |
 | `GET /api/v1/freezes` | Rollout freezes (active first) and the [concurrency limits](server.md#rollout-freezes-and-concurrency-limits) with the number of devices updating now |
 | `POST /api/v1/freezes` | Freeze rollouts (operator): `{"reason": "...", "selector": {...}, "ends_at": "..."}`; an empty selector freezes every rollout |

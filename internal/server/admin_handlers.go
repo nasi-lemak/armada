@@ -1215,6 +1215,8 @@ type deploymentDetail struct {
 	Progression *api.Progression `json:"progression,omitempty"`
 	// Frozen is the fleet-wide freeze holding every rollout, if any.
 	Frozen *api.RolloutFreeze `json:"frozen,omitempty"`
+	// Failures groups the failed and rolled-back devices by reason.
+	Failures []api.FailureGroup `json:"failures"`
 }
 
 func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
@@ -1257,7 +1259,9 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	byID := make(map[string]*api.Device, len(devs))
 	for _, dev := range devs {
+		byID[dev.ID] = dev
 		if rollout.Matches(d.Selector, dev) && rollout.PlatformMatches(det.Release, dev) && dev.GetsUpdates() {
 			det.Targeted++
 			if rollout.InStage(d, dev.ID) {
@@ -1265,6 +1269,7 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	det.Failures = failureGroups(det.Updates, func(id string) *api.Device { return byID[id] }, s.cfg.CustomerLabel)
 	if det.Events, err = s.store.ListEvents(ctx, "", d.ID, 100); err != nil {
 		s.internalError(w, err)
 		return

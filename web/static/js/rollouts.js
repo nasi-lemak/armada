@@ -196,9 +196,11 @@ async function viewDeployments(root) {
 async function viewDeployment(root, id) {
   const head = h('div', {});
   const summary = h('div', { class: 'card' });
+  const failures = h('div', { class: 'card failures-card' });
   const devs = h('div', { class: 'card flush' });
   const events = h('div', { class: 'card flush' });
-  append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, devs), events));
+  append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, failures, devs), events));
+  let statusFilter = '';
 
   const op = async (name, msg) => { if (await guard(() => api('POST', `/api/v1/deployments/${id}/${name}`), msg)) refresh(); };
   // Advancing by hand skips the soak time, never the evidence. If the stage
@@ -263,8 +265,18 @@ async function viewDeployment(root, id) {
       h('div', { class: 'mt' }, stageStrip(d), scheduleLine(d), h('div', { class: 'spacer' }), progressBar(s, det.targeted)),
       det.progression ? progressionView(det.progression) : null);
 
-    replace(devs, h('h2', {}, 'Devices'), table(['Device', 'From', 'Status', 'Updated', 'Details'],
-      (det.updates || []).map(u => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + u.device_id; } },
+    const all = det.updates || [];
+    const counts = {};
+    all.forEach(u => { counts[u.status] = (counts[u.status] || 0) + 1; });
+    const shown = all.filter(u => !statusFilter || u.status === statusFilter);
+    const filter = h('select', { 'aria-label': 'Show devices by status', onchange: e => { statusFilter = e.target.value; guard(refresh); } },
+      h('option', { value: '' }, `All (${all.length})`),
+      ...Object.keys(counts).sort().map(st => h('option', { value: st, selected: st === statusFilter || undefined }, `${st.replace('_', ' ')} (${counts[st]})`)));
+    replace(failures, failureGroupsView(det.failures || []));
+    replace(devs, h('div', { class: 'card-head' }, h('h2', {}, 'Devices'), all.length ? filter : null),
+      shown.length > DEVICE_ROWS ? h('p', { class: 'muted', style: 'padding: 0 16px' }, `Showing the ${DEVICE_ROWS} most recently updated of ${shown.length}.`) : null,
+      table(['Device', 'From', 'Status', 'Updated', 'Details'],
+      shown.slice(0, DEVICE_ROWS).map(u => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + u.device_id; } },
         h('td', { class: 'mono' }, u.device_id),
         h('td', { class: 'mono' }, u.from_version || '—'),
         h('td', {}, badge(u.status)),
@@ -275,6 +287,32 @@ async function viewDeployment(root, id) {
   }
   await guard(refresh);
   return refresh;
+}
+
+// DEVICE_ROWS caps the per-device table; the failure groups and the
+// status filter are how to find devices in a large rollout.
+const DEVICE_ROWS = 200;
+
+// failureGroupsView: why devices failed, one line per reason, with what
+// the devices in it have in common.
+function failureGroupsView(groups) {
+  if (!groups.length) return null;
+  const spread = (m, none) => sortedEntries(m || {}).sort((a, b) => b[1] - a[1]).slice(0, 4)
+    .map(([k, n]) => `${k || none} ×${n}`).join(', ');
+  return h('div', { 'data-section': 'failures' },
+    h('h2', {}, 'Why devices failed'),
+    h('ul', { class: 'failure-groups' }, groups.map(g => h('li', { class: 'failure-group' },
+      h('div', {}, h('strong', {}, g.count === 1 ? '1 device' : `${g.count} devices`), ' ',
+        sortedEntries(g.statuses).map(([st, n]) => [badge(st), n === g.count ? '' : ` ${n} `]),
+        ' ', h('span', { class: 'muted' }, 'last ' + ago(g.last_at))),
+      h('div', { class: 'mono failure-reason' }, g.example),
+      h('div', { class: 'muted' }, [
+        'from ' + spread(g.from_versions, 'unknown version'),
+        spread(g.platforms, '?'),
+        g.customers ? 'customers ' + spread(g.customers, '(none)') : '',
+      ].filter(Boolean).join(' · ')),
+      h('div', {}, g.devices.map((id, i) => [i ? ', ' : '', h('a', { href: '#/devices/' + id, class: 'mono' }, id)]),
+        g.count > g.devices.length ? h('span', { class: 'muted' }, ` and ${g.count - g.devices.length} more`) : null)))));
 }
 
 // The evidence for advancing the current stage: the gates and where the

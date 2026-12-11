@@ -196,6 +196,15 @@ verified, observing, installing, rebooting (an A/B update activating), offered, 
 check-in, offline, failed, rolled back, unknown (went quiet mid-update), already on the version and
 can't take it (wrong platform, unregistered Android app, peripheral firmware for another model).
 
+**Why devices failed.** The deployment page (and `armadactl deployments get`) groups failed and
+rolled-back devices by reason: their messages with what differs per device (numbers, addresses,
+URLs, IDs, hashes) taken out, so 300 `connection refused` failures read as one line. Each group
+shows how many devices, one device's message as sent, the versions they updated from, their
+OS/architecture and customers (by `-customer-label`), and the first devices. A reason that only
+one architecture or one customer has usually points at the cause. The API returns at most 20
+groups and 20 devices per group (`failures` in `GET /api/v1/deployments/{id}`). The device table
+below it filters by status and shows the 200 most recently updated.
+
 **Advancing by hand** (`advance`) skips the soak time, not the other gates: it fails with
 `409` and the gates that are not met. An **admin** can override with a reason of at least 10
 characters (`{"override": true, "reason": "..."}`, or `armadactl deployments advance <id>
