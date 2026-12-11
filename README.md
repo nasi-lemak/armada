@@ -91,6 +91,10 @@ It has three parts, all in Go with no external services:
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.
+- **Configuration as a file** ([details](docs/declarative.md)). Alert rules, channels, device groups,
+  configuration profiles, monitors and other settings in a JSON file under version control:
+  `armadactl plan` shows the difference, `armadactl apply` makes it, `armadactl export` writes the
+  file from a server. Secrets come from environment variables.
 - **Site caches** ([details](docs/artifact-caches.md)). An agent at a site can keep release files for
   the devices near it, so each file crosses a slow link once. Devices check every file against the
   signed release and fall back to the server.
@@ -346,6 +350,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
 | [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |
 | [Remote support tunnels](docs/tunnels.md) | SSH, RDP or a local web UI on a device through the server, opt-in and audited |
+| [Configuration as a file](docs/declarative.md) | Plan, apply and export alert rules, channels, groups, profiles and other settings as JSON |
 | [Site caches](docs/artifact-caches.md) | Release files kept at a site for the devices there |
 | [Vulnerability inventory](docs/vulnerabilities.md) | OS packages on Linux devices matched against offline OSV data |
 | [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |

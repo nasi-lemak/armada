@@ -9,6 +9,23 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-11 — P5-5 declarative configuration (done)
+
+- **CLI:** `cmd/armadactl/declare.go`. A table of the ten kinds (API path, server-only fields,
+  fields that force a replace, secret paths, how references are named) drives `plan`, `apply` and
+  `export`; nothing on the server changed.
+- **Compare:** a deep subset check of the file's fields against the server's object, numbers as
+  numbers, lists exactly; secret paths left out on both sides.
+- **Apply:** creations and updates kind by kind (groups and channels first), resolving names again
+  after each creation; deletions last in reverse order. An update sends the server's object with
+  the file's fields over it.
+- **Found on the way:** the first version of the test passed with an exact-match compare and with
+  updates that dropped fields set elsewhere, because nothing in it had a server default or a field
+  set outside the file. A configuration profile (the server fills in the file mode) and an alert
+  rule's repeat interval set through the API now cover both. Applying an exported file to another
+  server would have set channel secrets to `********`; it is refused now. References to a name the
+  server has twice used to pick one of them silently; they stop the apply now.
+
 ### 2026-12-11 — P5-4 predictive maintenance trends (done)
 
 - **Fit:** `internal/trend`. The Theil–Sen slope (pairs subsampled above 200 points) and the

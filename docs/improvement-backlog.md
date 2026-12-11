@@ -231,6 +231,27 @@ trends, declarative configuration (plan/apply). Status: in progress.
   - Not validated against devices that really failed: the thresholds are the agent's own and the
     fit is conservative, but how early real failures show is unmeasured.
 
+- **P5-5 Declarative configuration: done.** See [declarative.md](declarative.md).
+  - `armadactl plan`, `apply` and `export` over a JSON file (no new dependency): ten sections from
+    device groups to site caches, matched by name, references by name, `${VAR}` for secrets.
+  - Plan compares only the fields the file gives, so server defaults and fields set elsewhere
+    don't show as differences and are kept on update; fields that can't change in place make a
+    replace; `--prune` deletes within the sections the file has; `--detailed-exitcode` exits 2.
+  - Apply goes through the normal API (same permissions, validation and activity log), in
+    reference order, and says how far it got when a change is refused. It is not a transaction
+    and takes no lock.
+  - Secrets can't be read back, so they never count as differences; an exported `********` keeps
+    the current secret and is refused for a new object.
+  - Tested in `TestDeclarativeConfig` against a real server: create, clean second plan, a
+    server-defaulted field, a field set through the API kept through an update, export round
+    trip, prune limits, refused files, a missing and an ambiguous reference, a redacted secret on
+    a new object, server validation, a site cache replaced. Ten mutations were all caught
+    (exact-match compare, no secret masking, update sending only the file, references not
+    resolved, prune ignored, prune outside the file's sections, created IDs not recorded, redacted
+    secret allowed on create, ambiguous names ignored, replace done as an update).
+  - Not covered: users, access grants, tokens, releases, deployments, freezes and maintenance
+    windows (access and one-off operations). No Terraform provider (P6).
+
 ## P6 — Scale and enterprise
 
 Optional PostgreSQL backend, leader election and multi-replica operation (see `docs/scaling.md`),

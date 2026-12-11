@@ -45,6 +45,9 @@ armadactl trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold
 armadactl installer --release-root sha256:... [--windows] [--version V] [--server-url URL] [-o FILE]
                                             an install script with version, checksums and root pinned
 armadactl trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
+armadactl plan -f armada.json [--prune] [--detailed-exitcode]   what applying the file would change (exit 2 on differences)
+armadactl apply -f armada.json [--prune]     make the server match the file (see declarative.md)
+armadactl export [--only alert_rules,channels] > armada.json
 armadactl caches                            site caches: devices served, online, files, hits, fills, errors
 armadactl caches add NAME --device ID --url URL --serve K=V [--serve K=V]...   # admin
 armadactl caches remove <id>

@@ -45,6 +45,11 @@ verified and how.
   sign-on).
 
 ### Operations
+- Configuration as a file: `armadactl plan`, `apply` and `export` manage alert rules, channels,
+  device groups, configuration profiles, monitors, certificate policies, self-healing rules,
+  scheduled actions, event webhooks and site caches from a JSON file, matched by name, with
+  references by name and secrets from `${VAR}`. `plan --detailed-exitcode` exits 2 when the server
+  has drifted from the file; `--prune` deletes what a managed section leaves out.
 - Predicted failures: forecasts of disks filling, memory running out, storage wearing out and
   temperatures rising, from the health history (robust trend fits that ignore spikes and restart
   after a cleanup). On the overview and device page, in What needs attention, as a `forecast` alert

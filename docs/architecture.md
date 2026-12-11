@@ -14,6 +14,7 @@ were considered and rejected. Status of individual improvements is tracked in
 | Android agent | `android/agent`, `android/client` | Android 10+ as Device Owner | Silent app updates, lock-task policy, OS update policy, key attestation enrollment, hardware-bound licensing. |
 | CLI (`armadactl`) | `cmd/armadactl` | Operator workstation / CI | Thin client over the REST API. |
 | Trends | `internal/trend`, `internal/server/forecasts.go` | Server | Forecasts from the history's hourly summaries (predictive maintenance); see [health.md](health.md#trends). |
+| Configuration as a file | `cmd/armadactl/declare.go` | Operator's machine or CI | `armadactl plan`/`apply`/`export` over the public API; see [declarative.md](declarative.md). |
 | Site caches | `internal/agent/sitecache.go`, `internal/server/caches.go` | An agent at a site | Keeps release files for nearby devices; see [artifact-caches.md](artifact-caches.md). |
 | Sites | `internal/server/sites.go` | Customer premises | A full server reporting a summary to a central one (federation, not replication). |
 | Activity log checkpoints | `internal/eventchain` | Server (signs, stores, exports), `armadactl audit` (checks away from the server) | The event hash, signed checkpoints and the verifier both sides share. See [security.md](security.md#checkpoints). |

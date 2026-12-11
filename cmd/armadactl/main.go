@@ -225,6 +225,10 @@ Maintenance (alerts held and updates paused for the covered devices):
                                              a webhook's outbox: waiting, retrying, delivered or given up on
   webhooks retry ID [DELIVERY]               send one delivery, or all given up on, again now
   openapi                                    print the API's OpenAPI document (JSON)
+  plan -f FILE [--prune] [--detailed-exitcode]   compare a configuration file (alert rules, channels, groups,
+                                             profiles, monitors, ...) with the server; exit 2 on differences
+  apply -f FILE [--prune]                    make the server match the file (--prune: also delete what it leaves out)
+  export [--only alert_rules,channels,...]   write the server's configuration as a file plan and apply accept
   sites list | sites add NAME [NOTE] | sites token|delete ID | sites import ID FILE   (on a central server)
   caches list | caches remove ID             site caches: agents keeping release files for the devices near them
   caches add NAME --device ID --url http://ADDRESS:8089 --serve KEY=VALUE [--serve ...]
@@ -334,7 +338,9 @@ func main() {
 		os.Exit(2)
 	}
 	c.server = strings.TrimRight(c.server, "/")
-	if err := c.run(fs.Args()); err != nil {
+	if err := c.run(fs.Args()); errors.Is(err, errChanges) {
+		os.Exit(2) // plan --detailed-exitcode: the plan has changes
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -366,6 +372,10 @@ func (c *cli) run(args []string) error {
 		return c.doctor(append([]string{verb}, rest...))
 	case "attention":
 		return c.attention(append([]string{verb}, rest...))
+	case "plan", "apply":
+		return c.declare(noun, declArgs(verb, rest))
+	case "export":
+		return c.export(declArgs(verb, rest))
 	case "forecasts", "forecast":
 		if verb == "" {
 			return c.forecasts(rest)
