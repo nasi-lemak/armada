@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
@@ -38,11 +40,66 @@ func (s *Server) applyCutoff(d *api.Deployment) bool {
 	return false
 }
 
+// testCohortHook, set by tests, runs as a cohort is worked out.
+var testCohortHook func()
+
+// stageSizing lets one check-in size a stage that has just started while
+// the others arriving meanwhile wait for its answer. Sizing reads every
+// device; at 25,000 devices, each check-in in the first second doing it
+// for itself held the server up for several seconds.
+type stageSizing struct {
+	mu    sync.Mutex
+	calls map[string]*sizingCall // deployment ID/stage → sizing under way
+}
+
+type sizingCall struct {
+	done chan struct{}
+	err  error
+}
+
+// sizeStage sets d.StageCutoff for its current stage, working it out
+// unless a check-in is already doing so.
+func (s *Server) sizeStage(ctx context.Context, d *api.Deployment, rel *api.Release, now time.Time) error {
+	key := fmt.Sprintf("%s/%d", d.ID, d.StageIndex)
+	z := &s.stageSizing
+	z.mu.Lock()
+	if c, ok := z.calls[key]; ok {
+		z.mu.Unlock()
+		select {
+		case <-c.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if c.err == nil && s.applyCutoff(d) {
+			return nil
+		}
+		// It failed, or the stage moved on meanwhile: size it ourselves.
+		_, err := s.deploymentCohort(ctx, d, rel, now)
+		return err
+	}
+	if z.calls == nil {
+		z.calls = map[string]*sizingCall{}
+	}
+	c := &sizingCall{done: make(chan struct{})}
+	z.calls[key] = c
+	z.mu.Unlock()
+	// Not cut short by this request going away: others wait on it.
+	_, c.err = s.deploymentCohort(context.WithoutCancel(ctx), d, rel, now)
+	z.mu.Lock()
+	delete(z.calls, key)
+	z.mu.Unlock()
+	close(c.done)
+	return c.err
+}
+
 // deploymentCohort sorts the devices in a deployment's current stage by
 // what they show about the release, widening the stage first so it holds at
 // least Strategy.MinStageDevices devices that can take it (and sets
 // d.StageCutoff).
 func (s *Server) deploymentCohort(ctx context.Context, d *api.Deployment, rel *api.Release, now time.Time) (api.CohortStats, error) {
+	if testCohortHook != nil {
+		testCohortHook()
+	}
 	devs, err := s.store.ListAllDevices(ctx)
 	if err != nil {
 		return api.CohortStats{}, err

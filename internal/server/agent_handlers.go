@@ -276,7 +276,7 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		if !s.applyCutoff(d) {
 			// First look at this stage since it started (or since a
 			// restart): size its canary now rather than at the next tick.
-			if _, err := s.deploymentCohort(ctx, d, rel, now); err != nil {
+			if err := s.sizeStage(ctx, d, rel, now); err != nil {
 				return nil, err
 			}
 		}

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -240,4 +242,65 @@ func callAny(t *testing.T, ts *httptest.Server, token, method, path string, in, 
 		t.Fatal(err)
 	}
 	return resp.StatusCode
+}
+
+// A stage that has just started is sized once, however many devices check
+// in while that runs; each gets the same answer as a check-in afterwards,
+// including the widening that makes a small stage hold enough devices.
+func TestStageSizedOnceForConcurrentCheckIns(t *testing.T) {
+	s, ts := setup(t)
+	var tok api.EnrollmentToken
+	call(t, ts, admin, "POST", "/api/v1/tokens", api.CreateTokenRequest{}, &tok)
+	const n = 30
+	keys := make([]string, n)
+	beat := func(k string) bool {
+		var hr api.HeartbeatResponse
+		if c := call(t, ts, k, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"app": "1.0"}}, &hr); c != 200 {
+			t.Errorf("heartbeat: %d", c)
+		}
+		return hr.Update != nil
+	}
+	for i := range keys {
+		var er api.EnrollResponse
+		call(t, ts, "", "POST", "/api/v1/agent/enroll", api.EnrollRequest{Token: tok.Token, Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}}, &er)
+		keys[i] = er.DeviceKey
+		beat(keys[i]) // online, on 1.0
+	}
+	rel := uploadFor(t, ts, "app", "2.0.0", "linux", "amd64")
+	var d api.Deployment
+	call(t, ts, admin, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: rel.ID, Strategy: &api.Strategy{
+		Stages: []int{1, 100}, StageDurationSeconds: 60, MinStageDevices: 5}}, &d)
+	s.stageCutoffs.Delete(d.ID) // as after a restart: the stage isn't sized yet
+
+	var runs atomic.Int32
+	testCohortHook = func() {
+		runs.Add(1)
+		time.Sleep(300 * time.Millisecond) // long enough for every check-in to arrive
+	}
+	t.Cleanup(func() { testCohortHook = nil })
+	offered := make([]bool, n)
+	var wg sync.WaitGroup
+	for i, k := range keys {
+		wg.Add(1)
+		go func() { defer wg.Done(); offered[i] = beat(k) }()
+	}
+	wg.Wait()
+	if r := runs.Load(); r != 1 {
+		t.Fatalf("the stage was sized %d times for %d concurrent check-ins, want once", r, n)
+	}
+	testCohortHook = nil
+	got := 0
+	for i, k := range keys {
+		if offered[i] {
+			got++
+		}
+		// An offer, once made, is repeated; a device left out stays out.
+		if again := beat(k); again != offered[i] {
+			t.Errorf("device %d: offered %v during the burst, %v after", i, offered[i], again)
+		}
+	}
+	// 1% of 30 is nobody: the stage is widened to hold at least 5.
+	if got < 5 || got == n {
+		t.Errorf("%d of %d devices offered the update in a 1%% stage of at least 5", got, n)
+	}
 }

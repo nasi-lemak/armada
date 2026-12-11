@@ -264,6 +264,7 @@ func DefaultConfig() Config {
 // Server is the Armada control plane.
 type Server struct {
 	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
+	stageSizing  stageSizing
 	// offerMu serialises new update offers while a concurrency limit
 	// applies, so two check-ins can't both take the last slot.
 	offerMu sync.Mutex
