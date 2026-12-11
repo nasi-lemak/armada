@@ -503,7 +503,10 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.checkpoints.exported = -1
 	s.startOutbox()
-	s.startEventHooks()
+	if err := s.startEventHooks(); err != nil {
+		s.Close()
+		return nil, err
+	}
 	if err := s.startForwarder(); err != nil {
 		s.Close()
 		return nil, err

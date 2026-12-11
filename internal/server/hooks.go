@@ -58,18 +58,26 @@ type eventHookState struct {
 	loaded bool
 	all    []*api.EventHook
 	q      outboxState
-	// cursor is the last event fanned out (owned by the outbox loop; -1
-	// until read from the database).
+	// cursor is the last event fanned out (read from the database at
+	// start, then owned by the outbox loop).
 	cursor   int64
 	statusMu sync.Mutex // serializes delivery-status writes
 }
 
-func (s *Server) startEventHooks() {
-	s.hooks.cursor = -1
+// startEventHooks fixes where the fan-out starts before the server takes
+// any request: read later, on the loop's first pass, it would count events
+// logged meanwhile as already fanned out, and they'd never be sent.
+func (s *Server) startEventHooks() error {
+	c, err := s.store.HookFanoutCursor(context.Background())
+	if err != nil {
+		return fmt.Errorf("event webhooks: could not read the fan-out position: %w", err)
+	}
+	s.hooks.cursor = c
 	s.hooks.q.start(func() {
 		s.fanoutHooks()
 		s.dispatchHooks()
 	})
+	return nil
 }
 
 func (s *Server) stopEventHooks() { s.hooks.q.shutdown() }
@@ -124,14 +132,6 @@ func (s *Server) fanoutHooks() {
 		if ctx.Err() == nil {
 			s.log.Error("event webhooks: "+what, "err", err)
 		}
-	}
-	if s.hooks.cursor < 0 {
-		c, err := s.store.HookFanoutCursor(ctx)
-		if err != nil {
-			fail("could not read the fan-out position", err)
-			return
-		}
-		s.hooks.cursor = c
 	}
 	for ctx.Err() == nil {
 		events, err := s.store.EventsAfter(ctx, s.hooks.cursor, hookFanoutBatch)

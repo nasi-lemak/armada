@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -369,5 +370,30 @@ func TestHookOutboxStartsAtNewestEvent(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if n := rv.received.Load(); n != 1 {
 		t.Fatalf("old events were replayed: %d requests", n)
+	}
+}
+
+// Events logged as soon as the server is up reach a webhook that already
+// exists: the fan-out's starting point is fixed before New returns, not
+// whenever the outbox loop first gets to run (it used to be read on the
+// loop's first pass, and a slow machine dropped what came before).
+func TestHookOutboxEventsRightAfterStart(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	rv := newOutboxReceiver(t)
+	for i := range 20 {
+		dir := t.TempDir()
+		st, err := store.Open(dir + "/armada.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		h := &api.EventHook{ID: "h" + strconv.Itoa(i), Name: "siem", URL: rv.ts.URL, Types: []string{"custom.*"}, Enabled: true, CreatedAt: time.Now()}
+		if err := st.PutEventHook(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		s, _ := setupWith(t, func(c *Config) { c.DataDir = dir })
+		s.logEvent(ctx, "custom.early", "", "", "straight after start")
+		waitFor(t, "event logged straight after start (server "+strconv.Itoa(i)+")", func() bool { return len(rv.got()) == i+1 })
 	}
 }

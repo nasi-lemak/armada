@@ -34,6 +34,10 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
     one-second timer ends both.
   - A missing key file was reported in the system's words ("no such file" on Linux, "cannot find
     the file" on Windows); armadactl now says "no such key file" everywhere.
+  - No `.gitattributes`: a Windows checkout converts to CRLF, so a server built there would embed
+    a broken `install.sh`. Scripts, units and the Dockerfile now keep LF, and
+    `TestShellHasUnixLineEndings` checks the embedded script.
+  - `tools/loadtest` built the server without `.exe` on Windows.
 - **Second run (48835413796):** Windows went from 25 failing tests to 3 (the two above and the
   WebSocket close); arm64 and Linux passed; macOS got no runner (GitHub capacity) and didn't run.
   CI's Go job failed once in `TestSmallRun` with one server error that the tool counted but didn't
@@ -50,10 +54,21 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   The 8 s bound was not raised. Instead, the test now prints when the device was last seen
   against when the wake was sent, with the agent's debug log, so a repeat says where the time
   went.
-  - No `.gitattributes`: a Windows checkout converts to CRLF, so a server built there would embed
-    a broken `install.sh`. Scripts, units and the Dockerfile now keep LF, and
-    `TestShellHasUnixLineEndings` checks the embedded script.
-  - `tools/loadtest` built the server without `.exe` on Windows.
+- **Fifth run (48843494705):** Windows, Linux and arm64 passed; macOS passed the push test this
+  time but failed `TestHookOutboxDisabledHook`: the first webhook request never came within 5 s,
+  although the outbox loop runs every second and is woken by each event. The cause was a product
+  bug. The fan-out's starting point ("the newest event") was read on the outbox loop's first pass,
+  in its own goroutine, not when the server started. An event logged before that pass counted as
+  already fanned out and was never sent. On a fast machine the loop nearly always runs first; on a
+  busy runner it didn't. In production the window is the first moments after a start, or longer
+  if that first read failed (it was retried on the next pass, by which time more events could
+  have been logged and skipped). The position is now read in `New`, before the server takes a
+  request, and a failure stops the start. `TestHookOutboxEventsRightAfterStart` logs an event
+  straight after start on one CPU, 20 times. It fails on the old code at the first server.
+  The earlier arm64 failure of the expiry test (below) was most likely the same bug, not the
+  300 ms it was put down to; the longer max age stays because the test needs it either way.
+  Ruled out first: a stale read from the read pool. modernc resets a statement when its rows are
+  closed, which ends the read transaction, and `TestReadPool` checks read-after-write.
 - **Tests that assumed Linux, made portable:**
   - The supervisor tests now name the fake agent `.exe` on Windows.
   - The "no success report without confirming" check put a folder where the confirmation goes

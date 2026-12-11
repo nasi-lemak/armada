@@ -120,6 +120,18 @@ verified and how.
 - Backups tested against a real S3-compatible service in CI.
 - `tools/loadtest`: measured capacity of one server.
 
+### Fixes
+- Events logged in the first moments after the server started could be skipped by event
+  webhooks: the fan-out's starting point was read after them. It is now fixed before the server
+  takes a request.
+- `armadactl trust delegate --key NAME=FILE:pkg` no longer cuts a Windows path at its drive letter.
+- A resumed agent download on Windows is written at its offset, so an oversized response is cut
+  back; the network check names refused and unreachable connections on Windows and macOS too.
+- A WebSocket tunnel's close code reaches the other end on Windows when data is still arriving.
+- A request the client gave up on is logged at debug level and answered 503, not logged as an
+  internal error.
+- Release scripts keep Unix line endings in a Windows checkout (`.gitattributes`).
+
 ### Behaviour changes to note when upgrading
 - Windows devices report the new checks above, so a drive without BitLocker, Defender turned off
   or a certificate in `LocalMachine\My` expiring within 30 days now makes the device's health
