@@ -263,7 +263,16 @@ func TestHookOutboxDeadLetters(t *testing.T) {
 	if code := call(t, ts, admin, "POST", "/api/v1/event-hooks/"+h.ID+"/deliveries/"+strconv.FormatInt(dead[1].ID, 10)+"/retry", nil, &res); code != 200 || res.Retried != 1 {
 		t.Fatalf("retry one: %d %+v", code, res)
 	}
+	// The receiver has it before the outbox records the answer: wait for
+	// the record, not just the request.
+	delivered := func(id int64) func() bool {
+		return func() bool {
+			d, _, err := s.store.GetHookDelivery(ctx, id)
+			return err == nil && d.Status == api.DeliveryDelivered
+		}
+	}
 	waitFor(t, "retried delivery", func() bool { return len(rv.got()) == 1 })
+	waitFor(t, "retried delivery recorded", delivered(dead[1].ID))
 	if code := call(t, ts, admin, "POST", "/api/v1/event-hooks/"+h.ID+"/deliveries/"+strconv.FormatInt(dead[1].ID, 10)+"/retry", nil, nil); code != 409 {
 		t.Fatalf("retry delivered: %d", code)
 	}
@@ -272,6 +281,7 @@ func TestHookOutboxDeadLetters(t *testing.T) {
 		t.Fatalf("retry all: %d %+v", code, res)
 	}
 	waitFor(t, "all delivered", func() bool { return len(rv.got()) == 2 })
+	waitFor(t, "all delivered recorded", delivered(dead[0].ID))
 	d, _, err := s.store.GetHookDelivery(ctx, dead[0].ID)
 	if err != nil || d.Status != api.DeliveryDelivered || d.History[len(d.History)-2].Note == "" {
 		t.Fatalf("after retry: %v %+v", err, d)

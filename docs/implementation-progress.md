@@ -25,6 +25,9 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   rule's repeat interval set through the API now cover both. Applying an exported file to another
   server would have set channel secrets to `********`; it is refused now. References to a name the
   server has twice used to pick one of them silently; they stop the apply now.
+- **CI:** `TestHookOutboxDeadLetters` failed once on GitHub (Go stable): it read a retried
+  delivery's status as soon as the receiver had the request, before the outbox recorded the
+  answer. It now waits for the recorded status (same assertions, five-second limit).
 
 ### 2026-12-11 — P5-4 predictive maintenance trends (done)
 
