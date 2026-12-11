@@ -217,9 +217,10 @@ async function visit(page, who, hash, expectHeading) {
       await admin.route('**/api/v1/incidents', r => r.fulfill({ json: [{ key: 'rul_x/site=sg', title: 'Site down', condition: 'site_outage',
         rule_name: 'Site down', severity: 'critical', summary: '3 of 4 devices at site=sg are offline', root_alert_id: 'alr_root', alerts: 4, acked: 0,
         devices: 3, device_names: ['sg-1', 'sg-2', 'sg-3'], started_at: started, updated_at: started, alert_ids: ['alr_root', 'alr_a', 'alr_b', 'alr_c'] }] }));
-      await visit(admin, 'admin', '#/monitoring', 'Monitoring');
+      await admin.reload(); // the same address: goto would not fetch again
       await admin.waitForSelector('#incidents:has-text("3 of 4 devices at site=sg"):has-text("sg-1, sg-2, sg-3")', { timeout: 5000 })
         .catch(e => fail('incident not shown' + why(e)));
+      for (const p of await a11y.check(admin, 'admin #/monitoring with an incident')) fail('accessibility: ' + p);
       admin.once('dialog', d => d.accept('ISP ticket'));
       await admin.click('#incidents button:has-text("Acknowledge all")').catch(e => fail('no Acknowledge all button: ' + e.message));
       await admin.waitForSelector(':text("Acknowledged 0; 4 skipped (alert not found)")', { timeout: 5000 })
