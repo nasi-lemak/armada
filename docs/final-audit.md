@@ -184,7 +184,9 @@ and hold a root-key ceremony before the first release.
 - **Every Go test, natively:** the Platforms workflow now runs the whole suite on each machine.
   Every machine has now passed it: Windows, Linux amd64 and Linux arm64 from run 48842152245,
   and macOS in run 48847163530, the first macOS run with the webhook fix below. In that run,
-  arm64 failed the push test. The cause was a precision bug in the test, now fixed (see section 13).
+  arm64 failed the push test. The cause was a precision bug in the test, now fixed (see section 13). Run 48849315424
+  was the first with every machine green in the same run: all five jobs, and the whole suite on
+  four.
 - **Compiled only:** armv7, 386, riscv64, Windows arm64 and FreeBSD.
 - **Android:** builds, its unit tests and lint pass. It hasn't run on a device and doesn't check
   signed manifests.

@@ -82,6 +82,9 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   check, with "heartbeats 4 before the wake, 4 now". 30 plain and 10 race runs pass. The fourth
   run's macOS failure of this test came before these diagnostics, so its cause isn't known; this
   is the likely one.
+- **Seventh run (48849315424, `b15f2f0`):** every job green. The whole Go suite passed natively on
+  Windows, macOS, Linux amd64 and Linux arm64 in the same run, for the first time. CI for
+  `cefd04b` (48847173270) was green on all seven jobs.
 - **Tests that assumed Linux, made portable:**
   - The supervisor tests now name the fake agent `.exe` on Windows.
   - The "no success report without confirming" check put a folder where the confirmation goes
