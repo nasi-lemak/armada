@@ -43,6 +43,20 @@ type deviceCache struct {
 	touched map[string]bool
 }
 
+// cachedDevice returns a copy of a device from the cache, if it is loaded.
+func (c *deviceCache) cachedDevice(id string) (*api.Device, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byID == nil {
+		return nil, false
+	}
+	d, ok := c.byID[id]
+	if !ok {
+		return nil, false
+	}
+	return cloneDevice(d), true
+}
+
 // invalidate drops the cache after a change it doesn't track in place.
 func (c *deviceCache) invalidate() {
 	c.mu.Lock()

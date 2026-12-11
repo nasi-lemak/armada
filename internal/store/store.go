@@ -24,6 +24,7 @@ type Store struct {
 	db        *sql.DB
 	migration MigrationInfo
 	devs      deviceCache
+	keys      keyIndex
 	groups    groupCache
 	eventMu   sync.Mutex // appends to the activity log's hash chain one at a time
 }

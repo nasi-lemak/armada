@@ -154,9 +154,23 @@ func (s *Store) withGroups(ctx context.Context) func(*api.Device, error) (*api.D
 	}
 }
 
-// GetDeviceByKeyHash authenticates a device.
+// GetDeviceByKeyHash authenticates a device: from memory when it can (the
+// key index and the device cache), from the database otherwise.
 func (s *Store) GetDeviceByKeyHash(ctx context.Context, keyHash string) (*api.Device, error) {
-	return s.withGroups(ctx)(scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE key_hash = ?`, keyHash)))
+	id, err := s.deviceIDForKey(ctx, keyHash)
+	if err != nil {
+		return nil, err
+	}
+	d, ok := s.devs.cachedDevice(id)
+	if ok {
+		s.setGroups(ctx, d)
+	} else if d, err = s.GetDevice(ctx, id); err != nil {
+		return nil, err
+	}
+	if d.Lifecycle == api.LifecycleRetired { // its key was destroyed
+		return nil, ErrNotFound
+	}
+	return d, nil
 }
 
 // ListDevices returns the fleet's devices ordered by name: every device but
@@ -176,6 +190,19 @@ func (s *Store) ListAllDevices(ctx context.Context) ([]*api.Device, error) {
 // licenses.
 func (s *Store) SetDeviceLifecycle(ctx context.Context, devs ...*api.Device) error {
 	defer s.devs.invalidate()
+	var retired []string
+	for _, d := range devs {
+		if d.Lifecycle == api.LifecycleRetired {
+			retired = append(retired, d.ID)
+		}
+	}
+	if len(retired) == 0 {
+		return s.setDeviceLifecycle(ctx, devs)
+	}
+	return s.changeKeys(func() ([]string, string, error) { return retired, "", s.setDeviceLifecycle(ctx, devs) })
+}
+
+func (s *Store) setDeviceLifecycle(ctx context.Context, devs []*api.Device) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -288,11 +315,13 @@ func (s *Store) UpdateDeviceMeta(ctx context.Context, id, name, channel string, 
 // DeleteDevice removes a device and its history. Its key stops working immediately.
 func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	defer s.devs.invalidate()
-	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id=?`, id)
-	if err != nil {
-		return err
-	}
-	if err := expectOne(res); err != nil {
+	if err := s.changeKeys(func() ([]string, string, error) {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id=?`, id)
+		if err != nil {
+			return nil, "", err
+		}
+		return []string{id}, "", expectOne(res)
+	}); err != nil {
 		return err
 	}
 	// Its package inventory went with it (cascade); drop the set if no
