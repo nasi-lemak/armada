@@ -118,6 +118,12 @@ func (t *softwareTracker) failed(req *api.HeartbeatRequest, err error) bool {
 	return true
 }
 
+// CollectSoftware reads this machine's OS package inventory as the agent
+// reports it (nil if there is no dpkg, apk or rpm database).
+func CollectSoftware(ctx context.Context) (*api.SoftwareInventory, error) {
+	return collectSoftware(ctx, "/")
+}
+
 // collectSoftware reads the installed packages, or returns nil if this
 // system has no package manager Armada reads.
 func collectSoftware(ctx context.Context, root string) (*api.SoftwareInventory, error) {

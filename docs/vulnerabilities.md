@@ -39,6 +39,8 @@ To turn it off on a device, put this in its config:
 { "software_inventory": false }
 ```
 
+To see what a device sends, run `armada-agent inventory` on it.
+
 The list holds package names, versions, architectures and source package names. It holds no file
 contents or configuration. Up to 20,000 packages are sent. A server older than this release
 ignores the list, and the agent stops sending it.

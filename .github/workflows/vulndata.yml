@@ -1,0 +1,61 @@
+name: Vulnerability data
+
+# Checks vulnerability matching (docs/vulnerabilities.md) against real data:
+# armada-agent's package inventory taken inside real Debian, Ubuntu, Alpine,
+# AlmaLinux and Rocky Linux images (older ones with known, since-fixed
+# vulnerabilities, and current ones), matched against the complete OSV
+# exports for those distributions (internal/server TestVulnLiveData).
+#
+# It downloads the OSV data from osv.dev, so it runs weekly, by hand, and
+# on pushes that change the matching or the inventory code, not on every push.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+  push:
+    paths:
+      - .github/workflows/vulndata.yml
+      - internal/vuln/**
+      - internal/agent/software*.go
+      - internal/server/vulns*.go
+      - internal/store/software.go
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Real images, real OSV data
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the agent
+        run: CGO_ENABLED=0 go build -o bin/armada-agent ./cmd/armada-agent
+      - name: Package inventories inside distribution images
+        run: |
+          mkdir -p live/inventory
+          for img in debian:12.1 debian:12 ubuntu:jammy-20230425 ubuntu:24.04 \
+                     alpine:3.18.0 alpine:3.20 almalinux:9.2 almalinux:9 rockylinux:9.2; do
+            name=$(echo "$img" | tr ':/' '--')
+            echo "== $img"
+            docker run --rm -v "$PWD/bin:/armada:ro" "$img" /armada/armada-agent inventory > "live/inventory/$name.json"
+            jq -r '"\(.os) (\(.ecosystem), \(.format)): \(.packages | length) packages"' "live/inventory/$name.json"
+          done
+      - name: Download the OSV exports
+        run: |
+          mkdir -p live/osv
+          for eco in Debian Ubuntu Alpine AlmaLinux "Rocky Linux"; do
+            curl -fsSL --retry 3 -o "live/osv/${eco// /-}.zip" "https://osv-vulnerabilities.storage.googleapis.com/${eco// /%20}/all.zip"
+          done
+          ls -la live/osv
+      - name: Import and match
+        env:
+          ARMADA_OSV_LIVE: ${{ github.workspace }}/live
+        run: go test -count=1 -v -timeout 30m -run TestVulnLiveData ./internal/server
+      - name: Summary
+        if: always()
+        run: cat live/summary.md >> "$GITHUB_STEP_SUMMARY" || true

@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/nasi-lemak/armada/internal/agent"
+	"github.com/nasi-lemak/armada/internal/api"
 )
 
 func main() {
@@ -46,6 +49,9 @@ func run() (err error) {
 	if *showVersion {
 		fmt.Println("armada-agent", agent.Version)
 		return nil
+	}
+	if flag.NArg() > 0 && flag.Arg(0) == "inventory" {
+		return printInventory(os.Stdout)
 	}
 	if *installSvc || *removeSvc {
 		abs, err := filepath.Abs(*configPath)
@@ -281,4 +287,22 @@ func runDoctor(cfg *agent.Config, configPath string) error {
 		return fmt.Errorf("the setup check found %d to fix", fails)
 	}
 	return nil
+}
+
+// printInventory prints the OS package inventory the agent reports for
+// vulnerability matching (armada-agent inventory), as JSON.
+func printInventory(w io.Writer) error {
+	inv, err := agent.CollectSoftware(context.Background())
+	if err != nil {
+		return err
+	}
+	if inv == nil {
+		return errors.New("no dpkg, apk or rpm package database on this machine")
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
+		Hash string `json:"hash"`
+		*api.SoftwareInventory
+	}{inv.Hash(), inv})
 }
