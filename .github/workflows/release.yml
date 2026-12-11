@@ -2,10 +2,15 @@ name: Release
 
 # Builds and publishes a release when a version tag (v1.4.0, v1.4.0-rc1) is
 # pushed: binaries and packages as a GitHub release, and the server's
-# Docker image (linux/amd64 and arm64) to ghcr.io. It runs for tags only.
+# Docker image (linux/amd64 and arm64) to ghcr.io.
+#
+# Run by hand (Actions > Release > Run workflow) it is a rehearsal: the same
+# checks and builds, binaries, packages, SBOM and both image architectures,
+# as version 0.0.0-rehearsal, but nothing is attested, published or pushed.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write # to create the release
@@ -25,14 +30,21 @@ jobs:
       - name: gofmt, vet, race tests, cross-builds
         run: scripts/ci.sh go
       - name: Build binaries and packages
-        run: go run ./tools/release -version "$GITHUB_REF_NAME" -out dist/release
+        env:
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-rehearsal' }}
+        run: go run ./tools/release -version "$VERSION" -out dist/release
+      - name: List what a release would publish
+        if: github.event_name != 'push'
+        run: ls -l dist/release
       # Signed SLSA build provenance for every file: which workflow, commit and
       # runner built it. Check with: gh attestation verify FILE --repo OWNER/armada
       - name: Attest build provenance
+        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/release/*
       - name: Publish
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
@@ -45,6 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -57,17 +70,19 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=0.0.0-rehearsal,enable=${{ github.event_name != 'push' }}
       - name: Build and push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - name: Attest image provenance
+        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/armada-server

@@ -326,7 +326,10 @@ Status: partly done.
   - SLSA build provenance attestations (Sigstore keyless) for every release file and the Docker
     image, with how to verify in `docs/security.md`;
   - SECURITY.md, CONTRIBUTING.md and CHANGELOG.md.
-- Not verified: the attestation steps run only on a version tag, and none has been pushed.
+- Release rehearsal: running the Release workflow by hand checks, builds every release file and both
+  image architectures without attesting, publishing or pushing anything.
+- Not verified: the attestation and publish steps run only on a version tag, and none has been
+  pushed.
 - Blocked on the owner: the licence, and the versioning/deprecation policy (a proposal is in
   CHANGELOG.md).
 - Remaining: a full regression pass and the final audit.
