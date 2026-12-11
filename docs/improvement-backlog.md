@@ -65,7 +65,27 @@ real agent on GitHub-hosted Ubuntu, macOS and Windows VMs (passed on `1f84391`).
 
 Upgrade tests (exists), backup restore rehearsal (exists for folder backups), MinIO-backed S3 test,
 performance benchmarks at 100…50,000 simulated devices with documented hardware, setup-check
-production profile. Status: todo.
+production profile.
+
+Status: done, except as noted.
+- Done:
+  - upgrade tests and the backup restore rehearsal (existing, in CI);
+  - the backup S3 client against a real S3 gateway (VersityGW) in CI;
+  - `-profile production` (refuses unsafe settings, stricter setup check);
+  - encrypted, step-up-protected backup downloads;
+  - `tools/loadtest`, which drives a real server, plus the loopback-only `-debug-listen` profiler.
+- Measured at 1,000, 5,000, 8,000, 10,000 and 25,000 devices, on documented hardware, in
+  operations.md#capacity.
+- Fixed from the profiles:
+  - push holds in lockstep (jitter);
+  - the device cache lock held across database writes;
+  - SQL re-parsed on every query (statement cache).
+  - Check-in p99 at 8,000 devices went from 551 ms to 14 ms.
+- Not done:
+  - 50,000 devices: 25,000 already saturates one SQLite connection on this hardware. The next
+    steps are in scaling.md.
+  - a load generator on a separate machine (the numbers are pessimistic);
+  - physical hardware.
 
 ## P4 — Operational experience
 
@@ -73,7 +93,18 @@ Dashboard information architecture, deployment progress breakdown (depends on P0
 device detail consolidation, incident grouping, remote support (SSH/RDP over authorised tunnels),
 Windows first-class features (MSI/EXE installers, Event Log, BitLocker/Defender status, cert store),
 macOS/Linux/Android improvements (Android agent: action acknowledgements + journal, matching the Go
-agent's P0-3 behaviour), splitting large files by domain. Status: todo.
+agent's P0-3 behaviour), splitting large files by domain.
+
+Status: in progress.
+- P4-1 done: "what needs attention", one prioritised list with next steps and affected customers.
+  It is on the overview, at `GET /api/v1/attention` and in `armadactl attention` (non-zero exit
+  for scripts). It is scoped: client accounts see only their own devices and no fleet-wide items.
+  Tested in the server tests and the browser smoke test.
+- P4-2 done: a rollout's failures grouped by reason (normalised messages) with versions, platforms
+  and customers per group. It is on the deployment page, in the API and in the CLI, and the
+  device table has a status filter and a row cap for large rollouts.
+- Remaining: device detail consolidation, incident grouping, remote support tunnels, Windows
+  features, Android action acknowledgements, splitting large files.
 
 ## P5 — Advanced operations
 
@@ -84,7 +115,9 @@ trends, declarative configuration (plan/apply). Status: todo.
 ## P6 — Scale and enterprise
 
 Optional PostgreSQL backend, leader election and multi-replica operation (see `docs/scaling.md`),
-external KMS, Terraform/OpenTofu provider. Status: todo.
+external KMS, Terraform/OpenTofu provider. First, within one server (measured as the limit at
+25,000 devices): one transaction per check-in, a read-only connection pool, and in-memory device
+authentication. Status: todo.
 
 ## P7 — Release preparation
 

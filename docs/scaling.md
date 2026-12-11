@@ -5,16 +5,31 @@ local files. This note records what that handles, and what would change to run s
 
 ## What one server handles
 
-- SQLite in WAL mode with a single writer. A heartbeat is a few small writes. At the default
-  30-second heartbeat, 5,000 devices is about 170 heartbeats a second, which is comfortably within
-  that budget on an SSD.
-- Push connections are cheap: one idle HTTP request per device (a goroutine and a socket).
+- **Measured** (operations.md#capacity): 10,000 devices at the default 30-second heartbeat answer
+  99% of check-ins within 15 ms using half a core. 25,000 run without errors, but 1% of check-ins
+  wait over a second.
+- SQLite in WAL mode, used through **one connection**. A check-in is a handful of small queries and
+  two writes, each taking that connection in turn. At 25,000 devices (833 check-ins a second) the
+  queue for it is the limit, not the CPU.
+- Push connections are cheap: one idle HTTP request per device (a goroutine, a socket, roughly
+  50 KB measured).
 - Artifacts stream from disk with range support. Delta updates cut transfer volume a lot.
 - Recovery: `armadactl backup` nightly; restore into a fresh data directory. Devices retry with
   backoff and catch up when the server returns. Nothing on a device depends on the server being up,
   except receiving new work.
 
 For most fleets the right first step is a bigger machine and a tested restore, not replicas.
+
+**Before replicas, within one server** (not built yet):
+
+1. Write a check-in's device row and health in one transaction instead of two.
+2. Serve reads from a small pool of read-only connections, which WAL allows alongside the writer.
+   Writes would keep the single connection.
+3. Authenticate devices from memory, with the key hashes kept in step with enrollment, key
+   rotation and retirement. This is security-sensitive: a stale entry must never accept a key.
+
+Each of these shortens the queue for the one writer. Measure with `tools/loadtest` before and
+after.
 
 ## Running several replicas
 

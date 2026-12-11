@@ -9,6 +9,8 @@ DynamicUser=yes
 StateDirectory=armada-server
 StateDirectoryMode=0700
 Restart=on-failure
+# Each device holds a push connection (a socket): allow well above the fleet size.
+LimitNOFILE=65536
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

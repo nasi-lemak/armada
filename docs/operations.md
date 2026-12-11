@@ -365,29 +365,58 @@ on-prem server, the routine differs in a few ways:
 
 ## Capacity
 
-- **What one server handles:** one server with SQLite handles thousands of devices at a 30-second
-  heartbeat. See [scaling.md](scaling.md) for what to change beyond that.
-- **Measured** with 10,000 simulated devices on one machine
-  (`ARMADA_SCALE_DEVICES=10000 go test -run TestScale ./internal/server`):
+One server with SQLite handles **10,000 devices** at the default 30-second heartbeat with room to
+spare, and 25,000 without errors but with slow tails. See [scaling.md](scaling.md) for what to
+change beyond that.
 
-  | | |
-  |---|---|
-  | Heartbeats | about 850–950 a second (10,000 devices at 30 seconds need about 330); p99 under 40 ms |
-  | Overview, search, groupings | 10–25 ms |
-  | Device list, Needs attention, reports, certificates | 70–140 ms |
-  | One device, its timeline, the activity log, alerts | about 1 ms |
-  | The device list on the wire (gzip) | about 300 KB, from 10 MB of JSON |
-  | One engine tick | about 45 ms (every 10 seconds) |
+**Measured** with `tools/loadtest` ([development.md](development.md#load-test)): a real
+`armada-server` with simulated devices sending realistic check-ins (health checks, metrics,
+packages), each holding a push long-poll, a staged rollout to every device, and an operator
+reading the dashboard. Three minutes per size, on a 4-vCPU Intel Xeon at 2.1 GHz with 16 GB of
+RAM and a local SSD, with the load generator **on the same machine** (it used a fifth to a third
+of a core), so these numbers are on the pessimistic side.
 
-  The server keeps every device in memory, already decoded, so these pages don't read and decode
-  the whole table each time. Check-ins update their device in place; renames, relabels, lifecycle
-  changes, enrollments and deletions reload it (about 200 ms at 10,000 devices). It costs a few KB
-  per device.
+| Devices | Push | Heartbeats/s | Heartbeat p50 / p99 (max) | Errors | Device list p99 | Server CPU | Peak RSS | Database |
+|---|---|---|---|---|---|---|---|---|
+| 1,000 | yes | 33 | 1.4 / 3.9 ms (161 ms) | 0 | 24 ms | 9% | 118 MB | 6.7 MB |
+| 5,000 | yes | 166 | 1.2 / 11 ms (680 ms) | 0 | 130 ms | 35% | 402 MB | 15 MB |
+| 8,000 | yes | 266 | 1.0 / 14 ms (1.1 s) | 0 | 293 ms | 46% | 736 MB | 22 MB |
+| 10,000 | no | 333 | 1.1 / 15 ms (392 ms) | 0 | 343 ms | 49% | 409 MB | 26 MB |
+| 25,000 | no | 833 | 1.5 / 1,392 ms (2.7 s) | 0 | 648 ms | 111% | 1.4 GB | 58 MB |
 
+CPU is of one core (100% = one core busy). "Device list" is the dashboard's full device list. In
+three minutes a rollout reaches its first stages only: stages advance on evidence and soak time,
+not load.
+
+- **Up to 10,000 devices:** check-ins answer in a millisecond or two, and 99% within 15 ms.
+- **25,000 devices:** nothing fails, but 1% of check-ins wait over a second. Check-ins queue for
+  the database's one connection. Devices retry, and a 30-second heartbeat has room for that, but
+  this is the limit of one SQLite server on this hardware. A faster disk and CPU move it; scaling.md
+  says what would remove it.
+- **Push connections** each hold a socket: the server needs an open-file limit well above the
+  number of devices. `deploy/armada-server.service` and `deploy/docker-compose.yml` set 65,536;
+  set it yourself elsewhere (`docker run --ulimit nofile=65536`). The test machine's limit
+  (20,000, shared with the load generator's sockets) capped push runs at 8,000 devices.
+- **Memory** grows with push connections (roughly 50 KB each, measured) and with the device list (a few KB
+  per device).
 - **Fleet-wide pages cost the most.** Each open dashboard tab refreshes its page every 10 seconds.
   *Needs attention* refreshes once a minute. With many people watching a large fleet, give the
-  server a couple of cores. Run the test above on your own hardware to see where you stand, and watch
-  `armada_http_request_duration_seconds` in [Prometheus](#prometheus).
+  server a couple of cores. Run the load test on your own hardware to see where you stand, and
+  watch `armada_http_request_duration_seconds` in [Prometheus](#prometheus).
+- **What the measurements changed:**
+  - Push long-polls used to end within the same second for every device, so a fleet that
+    connected together (after a restart) reconnected together every 50 seconds. Holds now vary
+    by up to a quarter.
+  - The in-memory device list was locked while a check-in waited for the database; now it is
+    locked only to install the change.
+  - SQLite parsed every query's SQL each time, a fifth of the CPU and all of it while holding the
+    database. Statements are now prepared once per connection.
+  - At 8,000 devices with push, these took check-in p99 from 551 ms to 14 ms and the dashboard
+    summary's p99 from 2.2 s to under 1 s.
+- **Disk growth comes from:**
+  - artifacts (delete old releases you no longer deploy);
+  - history (`-history-retention`, 90 days by default);
+  - the activity log (`-event-retention`, 30 days by default; `8760h` keeps a year for audits).
 
 ### Diagnosing slowness
 
@@ -409,8 +438,3 @@ go tool pprof -top http://127.0.0.1:6060/debug/pprof/block
 
 `profile` shows where CPU time goes; `block` and `mutex` show what requests wait for. Attach the
 files (`curl -o cpu.pprof …`) to a bug report. Turn it off again when you're done.
-
-- **Disk growth comes from:**
-  - artifacts (delete old releases you no longer deploy);
-  - history (`-history-retention`, 90 days by default);
-  - the activity log (`-event-retention`, 30 days by default; `8760h` keeps a year for audits).

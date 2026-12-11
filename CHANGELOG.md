@@ -44,6 +44,17 @@ verified and how.
 - `go-jose` updated to 4.1.6 (GO-2026-6810, GO-2026-6812, GO-2026-6813, reachable through single
   sign-on).
 
+### Operations
+- "What needs attention": one prioritised list of what is broken or waiting, with the customers it
+  touches and the next step, on the overview, at `GET /api/v1/attention` and in
+  `armadactl attention`.
+- A rollout's failures are grouped by reason, with the versions, platforms and customers in each
+  group.
+- Faster under load: check-in p99 at 8,000 devices fell from 551 ms to 14 ms. Push holds vary so
+  devices don't reconnect in lockstep, the device list isn't locked during database writes, and
+  SQL statements are prepared once.
+- `-debug-listen` serves Go's profiler on a loopback address.
+
 ### Verification
 - Fault-injection tests for the agent and server restarts mid-rollout.
 - Platforms workflow: real installs on Linux (both profiles), macOS and Windows.
@@ -57,3 +68,5 @@ verified and how.
   archive (`.tar.gz.age`) instead of a plain one. Restore or check it with `-backup-identity`.
 - Downloading a backup from a dashboard session needs a recent sign-in or confirmation, like other
   sensitive operations. API tokens are unaffected.
+- `deploy/armada-server.service` and `deploy/docker-compose.yml` raise the open-file limit to
+  65,536 (one socket per device with push).

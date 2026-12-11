@@ -5,9 +5,56 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phase 1 (P0) is done. Phase 2 security in progress: P2-1, P2-2, P2-3, P2-4, P2-5, P2-6 and P2-11 done; P2-7 clone detection, P2-8, P2-9 and P2-10 done (P2-7b mTLS/hardware keys and P2-10b root helper deferred); next P3 production verification.
+Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is in progress: P4-1 and P4-2 are done. Next: further P4 items, then P5.
 
 ## Log
+
+### 2026-12-11 — P3 production verification (done, except physical hardware); P4-1, P4-2
+
+- **What changed:**
+  - `-profile production` refuses unsafe settings at start-up and makes the setup check stricter.
+  - Backup downloads are encrypted for `-backup-encrypt-to` and need step-up from a dashboard
+    session.
+  - The backup S3 client is tested in CI against a real S3 gateway (VersityGW).
+  - `tools/loadtest` drives a real `armada-server` with simulated devices: heartbeats, push
+    long-polls, a staged rollout and dashboard reads. It measures latency, CPU, RSS and database
+    size, and can save profiles (`-pprof`) from the server's new loopback-only `-debug-listen`
+    profiler.
+  - Release engineering (P7 items): pinned actions, SBOM, provenance attestations,
+    SECURITY/CONTRIBUTING/CHANGELOG.
+  - P4-1: "what needs attention" (`GET /api/v1/attention`, the overview's action list,
+    `armadactl attention`).
+  - P4-2: a rollout's failures grouped by reason, plus a status filter and row cap on the
+    deployment page's devices.
+- **Found by measuring, and fixed:**
+  - Push long-polls all ended within the same second (p50 50.0 s, p95 51.1 s): the fixed hold
+    kept a fleet that connected together in lockstep, a reconnect storm every 50 s after a
+    restart. Holds now vary by up to a quarter (`TestHoldJitter`).
+  - The in-memory device list was locked across each check-in's database write, so readers waited
+    on the database queue. Now a per-device striped lock orders writes, and the cache lock only
+    installs the change.
+  - SQLite parsed every query's SQL every time: 22% of CPU, all while holding the one connection.
+    There is now a per-connection statement cache (`TestStatementCache`; a mutation that shares a
+    statement in use is caught).
+  - Check-in p99 at 8,000 devices with push: 551 ms → 14 ms. Dashboard summary p99: 2.2 s →
+    under 1 s. 25,000 devices without push: p99 5.1 s → 1.4 s, with 0 errors throughout. The
+    table is in operations.md#capacity; scaling.md has the next steps (one transaction per
+    check-in, a read pool, in-memory device auth).
+  - The server unit and compose file set an open-file limit of 65,536 for push sockets.
+- **CI fixes:** a real data race in the agent (the network check cloned the TLS config while the
+  transport set up HTTP/2 in it); test races and timing in the revocation, bounded-response and
+  systemd tests; and the load test's own log buffer.
+- **Verified:**
+  - CI run 48676543091: the vulnerability scan passes with go-jose 4.1.6.
+  - CI run 48679190670: the dashboard (with the attention list), upgrade, S3 and Android jobs
+    pass; the Go jobs failed only on the load test's log race, since fixed.
+  - `go test ./...`; `-race` on the store, agent and load test packages; load runs at
+    1,000–25,000 devices on recorded hardware.
+- **Not verified:**
+  - physical hardware;
+  - the release attestation steps, which run only on a version tag;
+  - capacity with the load generator on a separate machine (results here are pessimistic);
+  - 50,000 devices.
 
 ### 2026-12-10 — P2-10 agent privilege separation (done; P2-10b deferred)
 
