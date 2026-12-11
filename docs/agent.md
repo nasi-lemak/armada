@@ -159,6 +159,39 @@ reboots after `install_command`. On the next start it checks which version boote
 check, then `confirm_command` (for example `rauc status mark-good`). If the bootloader fell back, or the
 health check fails, the update is reported as rolled back. See [`examples/os-image/`](../examples/os-image).
 
+**Windows installers** don't need an install script. Set `installer` to `msi` or `exe`:
+
+```json
+"packages": {
+  "kiosk-app": {
+    "installer": "msi",
+    "installer_args": ["ALLUSERS=1"],
+    "version_command": ["powershell.exe", "-NoProfile", "-Command",
+      "(Get-Package -Name 'Kiosk App').Version"]
+  },
+  "scanner-driver": {
+    "installer": "exe",
+    "installer_args": ["/VERYSILENT", "/NORESTART"]
+  }
+}
+```
+
+- `msi` runs `msiexec.exe /i <artifact> /qn /norestart /l*v <artifact>.log` followed by
+  `installer_args` (MSI properties). A failure names msiexec's reason (for example 1618: another
+  installation is in progress) and the log file.
+- `exe` runs the artifact itself with `installer_args`. These must make it silent (`/S`,
+  `/VERYSILENT`, `/quiet` or `/s`, depending on the installer), because a window on the service's
+  desktop waits for a click that never comes.
+- The artifact is kept with a `.msi` or `.exe` name, which Windows requires.
+- Exit codes 3010 and 1641 mean the install worked but needs a restart. The update is reported as
+  succeeded with "a restart is needed to finish". Add `reboot_required: true` to have the agent
+  restart the device.
+- `restart_exit_codes` replaces that list, and `success_exit_codes` adds other exit codes that
+  mean success. Both also work with any `install_command`.
+- Downgrading an MSI is usually blocked by the package itself, so a `rollback_command` has to
+  uninstall first. It gets the previous artifact's path in `ARMADA_PREVIOUS_ARTIFACT`. Without
+  one, a failed install is reported as failed.
+
 `version_command` must print exactly the version string you upload (for example `2.1.0`).
 Without it, the agent reports the last version it installed.
 

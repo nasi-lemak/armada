@@ -652,7 +652,7 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if err := os.MkdirAll(pkgDir, 0o700); err != nil {
 		return api.UpdateFailed, err.Error()
 	}
-	artifact := filepath.Join(pkgDir, safeFileName(u.Version))
+	artifact := filepath.Join(pkgDir, safeFileName(u.Version)+pc.artifactExt())
 	if err := os.Rename(downloaded, artifact); err != nil {
 		return api.UpdateFailed, err.Error()
 	}
@@ -703,10 +703,20 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		return fail("install failed: " + err.Error())
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
-	out, code, err := runCommand(cctx, pc.InstallCommand, env)
+	out, code, err := runCommand(cctx, pc.installArgv(artifact), env)
 	cancel()
-	if err != nil || code != 0 {
-		return fail("install failed: " + describeRun(out, code, err))
+	var restartNote string
+	if err == nil && code != 0 {
+		ok, restart := pc.installOutcome(code)
+		if !ok {
+			return fail("install failed: " + pc.describeInstallFailure(artifact, out, code, err))
+		}
+		if restart {
+			restartNote = fmt.Sprintf("; a restart is needed to finish (exit code %d)", code)
+		}
+	}
+	if err != nil {
+		return fail("install failed: " + pc.describeInstallFailure(artifact, out, code, err))
 	}
 	if err := fault("installed"); err != nil {
 		return fail(err.Error())
@@ -768,8 +778,9 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	}
 	if stale != "" {
 		os.Remove(stale) // only once the new record no longer needs it
+		os.Remove(stale + ".log")
 	}
-	return api.UpdateSucceeded, "installed " + u.Version
+	return api.UpdateSucceeded, "installed " + u.Version + restartNote
 }
 
 // runHealth runs a package's health command with retries.

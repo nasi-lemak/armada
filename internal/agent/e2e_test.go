@@ -35,6 +35,12 @@ func newHarness(t *testing.T, opts ...func(*server.Config)) *harness {
 	if runtime.GOOS == "windows" {
 		t.Skip("end-to-end test uses /bin/sh")
 	}
+	return startHarness(t, opts...)
+}
+
+// startHarness is newHarness on any OS, for tests that don't use /bin/sh.
+func startHarness(t *testing.T, opts ...func(*server.Config)) *harness {
+	t.Helper()
 	cfg := server.DefaultConfig()
 	cfg.DataDir = t.TempDir()
 	cfg.AdminTokens = []string{adminToken}

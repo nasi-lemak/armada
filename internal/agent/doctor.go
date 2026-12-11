@@ -292,7 +292,11 @@ func doctorLocal(cfg *Config) []DoctorCheck {
 	for _, name := range sortedKeysOf(cfg.Packages) {
 		p := cfg.Packages[name]
 		var missing []string
-		for _, cmd := range [][]string{p.InstallCommand, p.HealthCommand, p.RollbackCommand, p.VersionCommand, p.ConfirmCommand} {
+		cmds := [][]string{p.InstallCommand, p.HealthCommand, p.RollbackCommand, p.VersionCommand, p.ConfirmCommand}
+		if p.Installer == "msi" {
+			cmds = append(cmds, []string{"msiexec.exe"})
+		}
+		for _, cmd := range cmds {
 			if len(cmd) == 0 {
 				continue
 			}

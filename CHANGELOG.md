@@ -55,6 +55,9 @@ verified and how.
   `POST /api/v1/alerts/ack`, `armadactl incidents`).
 - The Android agent acknowledges and journals remote actions, so each runs once.
 - A device's page starts with what needs doing on it, most urgent first, each with its next step.
+- Windows installers as packages: `"installer": "msi"` or `"exe"` instead of an install script.
+  Exit codes 3010/1641 count as installed-needs-restart, and msiexec failures are explained.
+  `success_exit_codes` and `restart_exit_codes` work for any package.
 - Windows agents check BitLocker, Microsoft Defender, the System event log (disk and file system
   errors, unexpected shutdowns, blue screens, hardware errors) and certificates in
   `LocalMachine\My`.

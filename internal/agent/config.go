@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,8 +48,25 @@ func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()
 //	ARMADA_PACKAGE, ARMADA_VERSION, ARMADA_ARTIFACT,
 //	ARMADA_PREVIOUS_VERSION, ARMADA_PREVIOUS_ARTIFACT
 type PackageConfig struct {
-	// InstallCommand installs the downloaded artifact. Required.
+	// InstallCommand installs the downloaded artifact. Required unless
+	// Installer is set.
 	InstallCommand []string `json:"install_command"`
+	// Installer installs a Windows installer without an install_command:
+	// "msi" runs msiexec /i ARTIFACT /qn /norestart (logging next to the
+	// artifact), "exe" runs the artifact itself with InstallerArgs. The
+	// artifact is kept with that extension.
+	Installer string `json:"installer,omitempty"`
+	// InstallerArgs are extra arguments: MSI properties (e.g. ALLUSERS=1)
+	// or an exe installer's silent-install flags (required, e.g. /S,
+	// /VERYSILENT, /quiet: without them it waits for a click nobody sees).
+	InstallerArgs []string `json:"installer_args,omitempty"`
+	// SuccessExitCodes are install exit codes, besides 0, that mean it worked.
+	SuccessExitCodes []int `json:"success_exit_codes,omitempty"`
+	// RestartExitCodes mean it installed and needs a restart to finish
+	// (default with an installer: 3010 and 1641, the Windows convention).
+	// The update is reported as succeeded with that note; with
+	// reboot_required the agent restarts the device as usual.
+	RestartExitCodes []int `json:"restart_exit_codes,omitempty"`
 	// HealthCommand verifies the new version works; non-zero exit means unhealthy.
 	HealthCommand []string `json:"health_command,omitempty"`
 	// HealthRetries is how many times to try the health check (default 3).
@@ -236,8 +254,23 @@ func (c *Config) Validate() error {
 		}
 	}
 	for name, p := range c.Packages {
-		if len(p.InstallCommand) == 0 {
-			return fmt.Errorf("package %q: install_command is required", name)
+		switch p.Installer {
+		case "":
+			if len(p.InstallCommand) == 0 {
+				return fmt.Errorf("package %q: install_command (or installer) is required", name)
+			}
+		case "msi", "exe":
+			if len(p.InstallCommand) > 0 {
+				return fmt.Errorf("package %q: use install_command or installer, not both", name)
+			}
+			if p.Installer == "exe" && len(p.InstallerArgs) == 0 {
+				return fmt.Errorf("package %q: an exe installer needs installer_args with its silent-install flags (e.g. /S or /VERYSILENT)", name)
+			}
+			if p.RestartExitCodes == nil {
+				p.RestartExitCodes = []int{3010, 1641}
+			}
+		default:
+			return fmt.Errorf("package %q: installer must be msi or exe, not %q", name, p.Installer)
 		}
 		if p.RebootRequired && len(p.VersionCommand) == 0 {
 			return fmt.Errorf("package %q: reboot_required needs version_command, to tell which version booted", name)
@@ -262,3 +295,59 @@ func ParseWindows(s string) ([]Window, error) { return rollout.ParseWindows(s) }
 
 // InWindow reports whether t falls in any window. No windows means always.
 func InWindow(ws []Window, t time.Time) bool { return rollout.InWindow(ws, t) }
+
+// artifactExt is the extension a package's artifacts are kept with:
+// msiexec and Windows need .msi and .exe.
+func (p PackageConfig) artifactExt() string {
+	switch p.Installer {
+	case "msi":
+		return ".msi"
+	case "exe":
+		return ".exe"
+	}
+	return ""
+}
+
+// installArgv is the command that installs artifact.
+func (p PackageConfig) installArgv(artifact string) []string {
+	switch p.Installer {
+	case "msi":
+		return append([]string{"msiexec.exe", "/i", artifact, "/qn", "/norestart", "/l*v", artifact + ".log"}, p.InstallerArgs...)
+	case "exe":
+		return append([]string{artifact}, p.InstallerArgs...)
+	}
+	return p.InstallCommand
+}
+
+// installOutcome classifies a non-zero install exit code.
+func (p PackageConfig) installOutcome(code int) (ok, restart bool) {
+	if slices.Contains(p.RestartExitCodes, code) {
+		return true, true
+	}
+	return slices.Contains(p.SuccessExitCodes, code), false
+}
+
+// msiExitCodes explains msiexec's common failures.
+var msiExitCodes = map[int]string{
+	1602: "the installation was cancelled",
+	1603: "fatal error during installation",
+	1618: "another installation is already in progress; try again when it has finished",
+	1619: "the installation package could not be opened",
+	1620: "the installation package could not be opened (not a valid package)",
+	1625: "installation is forbidden by system policy",
+	1633: "this package is not supported on this platform",
+	1638: "another version of this product is already installed",
+	1639: "invalid command line argument",
+}
+
+// describeInstallFailure is describeRun with what an installer's exit code means.
+func (p PackageConfig) describeInstallFailure(artifact, out string, code int, err error) string {
+	s := describeRun(out, code, err)
+	if err == nil && p.Installer == "msi" {
+		if m, ok := msiExitCodes[code]; ok {
+			s += " (" + m + ")"
+		}
+		s += "; the msiexec log is " + artifact + ".log"
+	}
+	return s
+}
