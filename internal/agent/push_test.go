@@ -13,7 +13,8 @@ import (
 )
 
 // With a 30s heartbeat, a queued action still runs within a few seconds
-// because the server wakes the agent over its long-poll.
+// because the server wakes the agent over its long-poll. (Acknowledged
+// actions are "running" until the result arrives: wait for the result.)
 func TestPushRunsActionsImmediately(t *testing.T) {
 	h := newHarness(t)
 	logDir := t.TempDir()
@@ -51,7 +52,7 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 			var acts []api.Action
 			h.admin("GET", "/api/v1/devices/"+dev.ID+"/actions", nil, &acts)
 			for _, x := range acts {
-				if x.ID == act.ID && x.Status != api.ActionQueued && x.Status != api.ActionSent {
+				if x.ID == act.ID && x.Status != api.ActionQueued && x.Status != api.ActionSent && x.Status != api.ActionRunning {
 					act = x
 					return true
 				}
