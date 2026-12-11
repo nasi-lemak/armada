@@ -204,7 +204,22 @@ func (s *Store) Migration() MigrationInfo { return s.migration }
 // addColumns upgrades databases created by earlier versions in place.
 
 // Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+//
+// database/sql closes a connection that is in use, or still being opened
+// (its opener replaces a connection a cancelled query left unusable while
+// another query waits), only when it comes back, after db.Close has
+// returned. Close waits for that, so nothing touches the database files
+// once it returns: a restore, or a test, may remove them next.
+func (s *Store) Close() error {
+	err := s.db.Close()
+	for deadline := time.Now().Add(closeWait); s.db.Stats().OpenConnections > 0 && time.Now().Before(deadline); {
+		time.Sleep(2 * time.Millisecond)
+	}
+	return err
+}
+
+// closeWait bounds how long Close waits for connections still in use.
+const closeWait = 10 * time.Second
 
 // ---- helpers ----
 

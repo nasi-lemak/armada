@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 // cacheState reads the connection's statement cache.
@@ -127,5 +130,44 @@ func TestStatementCache(t *testing.T) {
 	}
 	if _, total := cacheState(t, db, ""); total > maxCachedStatements {
 		t.Errorf("%d cached statements, limit %d", total, maxCachedStatements)
+	}
+}
+
+// Close returns only once every connection is closed, also one still in
+// use when it was called, so nothing touches the files afterwards.
+func TestCloseWaitsForConnectionsInUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "armada.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := st.db.Begin() // holds the only connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("CREATE TABLE IF NOT EXISTS close_test (x)"); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() { st.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a connection was in use")
+	case <-time.After(200 * time.Millisecond):
+	}
+	tx.Rollback()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close didn't return after the connection came back")
+	}
+	if n := st.db.Stats().OpenConnections; n != 0 {
+		t.Errorf("%d connections open after Close", n)
+	}
+	// The WAL files are gone: the last connection really closed.
+	for _, f := range []string{path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(f); err == nil {
+			t.Errorf("%s left after Close", filepath.Base(f))
+		}
 	}
 }

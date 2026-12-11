@@ -18,6 +18,14 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
   `ARMADA_VERSION` as the failed version (as rollback hooks do). `ARMADA_RELEASE_VERSION` and
   `ARMADA_RELEASE_DIR` now name the release being started. Reinstalling the version that already
   runs restarts and checks it rather than unpacking over the live folder.
+- **CI flake found and fixed:** tests failed now and then because their data folder couldn't be
+  removed. Instrumenting the driver showed `database/sql`'s own opener starting a replacement
+  connection while the server closed (a query interrupted by the shutdown leaves its connection
+  unusable while another waits), finishing after `Close` returned and recreating the database
+  file. `Store.Close` now waits (up to 10 s) until no connection is open. Reproduced 30 times
+  in 300 runs before, none in 300 after; `TestCloseWaitsForConnectionsInUse` fails without the
+  wait. The race-enabled CI run also gets 20 minutes per package (the server package took 7.7
+  minutes on GitHub and over 10 on a 4-CPU container).
 - **Lost work:** the session's container was replaced before P5-5 was committed; it was
   rewritten from the design and the parts kept in the transcript, and its test and mutations
   were run again in full.
