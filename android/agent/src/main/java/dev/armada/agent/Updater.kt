@@ -107,7 +107,9 @@ class Updater(private val context: Context, private val agent: Agent) {
     @Suppress("DEPRECATION")
     private fun archiveInfo(apk: File): PackageInfo? {
         val pm = context.packageManager
-        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        // Android 10 reads an APK file's certificates only if GET_SIGNATURES is
+        // asked for as well; with GET_SIGNING_CERTIFICATES alone there are none.
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         return if (Build.VERSION.SDK_INT >= 33) {
             pm.getPackageArchiveInfo(apk.path, PackageManager.PackageInfoFlags.of(flags.toLong()))
         } else {
