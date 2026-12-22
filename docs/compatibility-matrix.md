@@ -25,7 +25,7 @@ Nothing is listed above the level it reached. Last updated 2026-12-22.
 | Windows amd64 (SCM service) | ✅ | ✅ native (every Go test, run 48842152245) | ✅ | ✅ windows-latest (PowerShell 5.1 and 7 paths) | — | The supervisor runs inside the service and stops the agent by closing its input. Rollback of a crashing release and migration from a pre-supervisor agent passed on the hosted VM (same runs). Windows checks (BitLocker, Defender, event log, certificate store) reported by the LocalSystem service and a real exe installer's 3010 on Windows Server 2025 (Platforms run 48695894755). Not tested: Windows 10/11 desktop editions, domain-joined machines, an MSI from a real vendor. |
 | Windows arm64 | ✅ | — | — | — | — | |
 | FreeBSD | ✅ | — | — | — | — | Health subset only. |
-| Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests | — | — | — | Lint passes; no emulator job; no physical device validation recorded. Checks signed release manifests like the Go agent; the two run the same test vectors. |
+| Android 10+ (Device Owner) | ✅ Gradle | ✅ JVM unit tests | ✅ emulator, real server | ✅ emulator, Android 10, 12, 13, 15 and 16 | — | Emulator tested (Platforms run 51010766101): the shrunk release build as device owner enrolls, installs and updates an app silently, refuses releases it must refuse, restarts, updates itself, and after a restart works before the first unlock. Not covered: scanning the QR code, hardware attestation and licenses, a physical device. Checks signed release manifests like the Go agent; the two run the same test vectors. |
 
 ## Release trust
 
@@ -33,7 +33,7 @@ Nothing is listed above the level it reached. Last updated 2026-12-22.
 |---|---|
 | Linux / macOS / Windows agent from this release | Checked (integration tests with a real server: delegation, rollback, rotation, pinning, damaged trust file) |
 | Older Go agents | Ignore manifests; keep checking the server's signature |
-| Android agent from this release | Checked, and the setup QR code pins the root. Unit tests only: the Go test vectors, real Ed25519 signatures, pinning, damaged files. Not run on a device. |
+| Android agent from this release | Checked, and the setup QR code pins the root. Unit tests (the Go test vectors, real Ed25519 signatures, pinning, damaged files), and on an emulator with a real server and a pinned root. Not run on a physical device. |
 | Older Android agents | Ignore manifests; keep checking the server's signature |
 
 Pinned install (`ARMADA_AGENT_VERSION` and `ARMADA_AGENT_SHA256` as `armadactl installer` writes

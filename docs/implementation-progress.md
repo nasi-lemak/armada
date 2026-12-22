@@ -9,6 +9,29 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-22 — The Android agent runs on real Android (emulators)
+
+- **New:** `TestAndroid` (`internal/platformtest`, `scripts/android-emulator.sh`), run by the Platforms
+  workflow on Android 10, 12, 13, 15 and 16. It uses the shrunk release build as device owner
+  against a real server with a release root pinned as the setup QR code pins it.
+- **Two bugs stopped every app update, and no unit test could see them:**
+  - Android 11+ hides other apps unless an app asks to see them. The agent installed an app, then
+    reported "installer reported success but nothing is installed", which pauses the rollout. It now
+    has `QUERY_ALL_PACKAGES`.
+  - Android 10 leaves an APK file's certificates out unless `GET_SIGNATURES` is asked for too, so
+    each update was refused as "not signed with a registered certificate".
+- **Fixed by reading the code, before the first run:**
+  - After a restart the agent didn't start until someone unlocked the device. Its settings were
+    already kept where they can be read before that; its components weren't marked for it, and
+    downloads and disk readings used locked storage. The test covers the fixed agent; the old one
+    was not run on an emulator to show the failure.
+  - `-android-allow-unattested` refused an attestation Google doesn't vouch for, which is what an
+    emulator sends, though it accepted none at all (`TestAndroidUnattestedDevelopmentDevice`).
+- **Verified:** Platforms run 51010766101, all five versions, every step. Run 51009962734 shows both update
+  bugs (Android 10 and 15).
+- **Not verified:** a physical device, scanning the QR code, hardware attestation, licenses, wipe and
+  lock, a full-size app.
+
 ### 2026-12-22 — Android checks signed releases (P2-1 on Android)
 
 - **Gap closed.** The Android agent trusted the server's key alone, so whoever took over the server

@@ -116,11 +116,17 @@ verified and how.
 
 ### Verification
 - Fault-injection tests for the agent and server restarts mid-rollout.
-- Platforms workflow: real installs on Linux (both profiles), macOS and Windows.
+- Platforms workflow: real installs on Linux (both profiles), macOS and Windows, and the Android agent
+  on emulators with Android 10 to 16.
 - Backups tested against a real S3-compatible service in CI.
 - `tools/loadtest`: measured capacity of one server.
 
 ### Fixes
+- Android: app updates no longer fail on Android 11 and later (the agent couldn't see the app it had
+  just installed) or on Android 10 (it couldn't read the APK's certificates). On Android 10 the old
+  agent also refuses its own update, so install the new one by setting the device up again.
+- Android: after a restart the agent starts before anyone unlocks the device.
+- `-android-allow-unattested` also accepts devices whose attestation isn't valid, such as emulators.
 - Events logged in the first moments after the server started could be skipped by event
   webhooks: the fan-out's starting point was read after them. It is now fixed before the server
   takes a request.

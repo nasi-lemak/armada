@@ -21,7 +21,7 @@ and your app can't simply be copied to other phones. Customers can still install
    - the file's SHA-256;
    - the APK itself: package name, versionCode, and that it's signed with a certificate you registered.
    It then installs with no user prompt and blocks the app from being uninstalled. USB debugging is
-   turned off by default.
+   turned off by default. After a restart the agent works before anyone unlocks the device.
 4. **Device-bound licenses.** Your app asks the agent for a license through the client library. The agent
    signs the request with the hardware key. The server issues a short-lived license (a standard EdDSA JWT)
    only if all of these hold:
@@ -169,10 +169,13 @@ Use [configuration profiles](configuration.md):
 - **Rollback:** Android doesn't let apps install an older versionCode. To undo a bad release, ship a
   fixed build with a higher versionCode. The rollout's automatic pause stops a bad release at the
   canary devices first.
-- **Testing status:** the Android code compiles and passes Android Lint and its unit tests. The
-  server-side attestation verifier is tested against real device attestations from Google's sample
-  repo. The full flow has **not yet been run on a physical device**, so pilot it on one device before
-  provisioning a batch.
+- **Testing status:** the agent passes its unit tests and Android Lint, and runs on emulators with
+  Android 10, 12, 13, 15 and 16 against a real server: enrolling as device owner, silent installs and
+  updates, refused releases, updating itself, and working after a restart before anyone unlocks the
+  device ([how to run it](development.md#testing-on-android)). The server-side attestation verifier
+  is tested against real device attestations from Google's sample repo. Scanning the QR code,
+  hardware attestation and licenses have **not yet been run on a physical device**, so pilot one
+  before provisioning a batch.
 
 ## Server flags for Android
 
@@ -182,7 +185,7 @@ Use [configuration profiles](configuration.md):
 | `-public-url` | from request | URL devices use to reach the server; put it behind HTTPS |
 | `-android-require-strongbox` | off | Require keys in a dedicated security chip, not just the TEE |
 | `-android-allow-unverified-boot` | off | Accept unlocked bootloaders (development devices only) |
-| `-android-allow-unattested` | off | Accept enrollments without attestation (such devices can't get licenses) |
+| `-android-allow-unattested` | off | Accept enrollments without a valid attestation, such as emulators (such devices can't get licenses) |
 | `-android-allow-adb` | off | Don't disable USB debugging |
 | `-attestation-status-url` | Google's list | Revocation list for attestation keys; set it to empty to disable |
 | `-attestation-status-file` | — | Servers without internet: a copy of that list, re-read when it changes |

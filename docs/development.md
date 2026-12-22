@@ -46,7 +46,7 @@ The CI jobs:
 
 The **Platforms** workflow (by hand) installs the agent with the real installers on Linux amd64 (full and
 hardened systemd profiles), Linux arm64, macOS and Windows, and runs the whole Go test suite on each
-of them; see `internal/platformtest`.
+of them; see `internal/platformtest`. It also runs the Android agent on emulators (below).
 
 ## Load test
 
@@ -189,6 +189,35 @@ ARMADA_PLATFORM_TEST=install go test -v -run TestPlatform ./internal/platformtes
 
 `ARMADA_PLATFORM_TEST=direct` runs the same checks with the agent as a plain process, changing
 nothing (Linux and macOS).
+
+## Testing on Android
+
+`TestAndroid` runs the Android agent on an emulator against a real server with a release root. It makes
+the agent device owner, hands it what the setup QR code holds, and checks that it:
+
+- enrolls, and installs and updates an app without anybody touching the device;
+- refuses a release only the server signed, and an APK signed with an unregistered certificate;
+- restarts from the dashboard and updates itself;
+- after a restart with a screen lock, checks in and installs an update before the first unlock.
+
+It uses the `emulator` build of the agent: the shrunk release build, plus plain HTTP to localhost and
+a receiver that stands in for the QR code (`android/agent/src/emulator`). Never ship that build. The
+Platforms workflow runs the test on five Android versions; choose `android` under "What to run" for
+only these. With the Android SDK on a machine with KVM:
+
+```bash
+scripts/android-emulator.sh build
+```
+
+```bash
+scripts/android-emulator.sh start 35
+```
+
+```bash
+scripts/android-emulator.sh test
+```
+
+An emulator has no attested hardware key, so licenses can't be tested this way.
 
 ## Fuzz testing
 

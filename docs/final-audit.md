@@ -46,7 +46,7 @@ physical devices.
 | 27 | Upgrade a server from each older release's database | `TestUpgrade` (CI "Upgrade from older releases") | ✅ |
 | 28 | 10,000 and 25,000 devices on one server | `tools/loadtest` ([operations.md](operations.md#capacity)) | ✅ 10,000; 25,000 with slow tails |
 | 29 | An operator uses the dashboard end to end in a browser | CI "Dashboard (browser)" | ✅ |
-| 30 | Android device as Device Owner | Unit tests and lint only | ❌ not run on a device |
+| 30 | Android device as Device Owner | `TestAndroid` on emulators with Android 10 to 16 (Platforms run 51010766101, after this audit) | ◐ emulator; no hardware attestation, licenses or QR scan |
 | 31 | BLE peripheral firmware update | `TestEndToEndPeripheralFirmware` against a simulated peripheral | ◐ simulated |
 | 32 | Two server replicas behind a load balancer | Not built | ❌ (design only) |
 
@@ -55,7 +55,7 @@ physical devices.
 Armada is ready for **supervised pilots** of up to about 10,000 Linux, macOS and Windows devices on
 one server. The work on deployment safety, recovery, security and operations is done, and each
 part is tested against real binaries. It is **not** ready for large unattended fleets yet, for
-three reasons: nothing has run on physical hardware, the Android agent has never run on a device,
+three reasons: nothing has run on physical hardware, the Android agent has run only on emulators,
 and there is no high availability. The owner still has to choose a licence and a versioning policy,
 and hold a root-key ceremony before the first release.
 
@@ -189,7 +189,9 @@ and hold a root-key ceremony before the first release.
   four.
 - **Compiled only:** armv7, 386, riscv64, Windows arm64 and FreeBSD.
 - **Android:** builds, its unit tests and lint pass. It checks signed manifests like
-  the Go agent (added after this audit, 2026-12-22). It hasn't run on a device.
+  the Go agent (added after this audit, 2026-12-22). The first emulator run, the same day, found
+  that app updates failed on every version tried (see section 13); fixed, and green on five
+  versions. It hasn't run on a physical device.
 - **Older agents** keep working with this server; see the protocol section in
   [compatibility-matrix.md](compatibility-matrix.md).
 
@@ -238,6 +240,10 @@ and hold a root-key ceremony before the first release.
   - a WebSocket tunnel's close code was lost on Windows when data was still arriving;
   - a request the client gave up on was logged as an internal error;
   - events logged in the first moments after the server started could be skipped by webhooks.
+- **The first emulator runs (2026-12-22) found two bugs that stopped every Android app update:**
+  - on Android 11 and later the agent couldn't see the apps it installed, and reported each update
+    as failed;
+  - on Android 10 it couldn't read an APK's certificates, and refused it.
     Only a busy macOS runner showed it; on Linux the race was nearly always won.
   - One test was itself wrong: the push test compared the server's last-seen time, kept to the
     millisecond, with the nanosecond of the wake. On a quick machine the agent answered within
@@ -293,7 +299,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
 | Limitation or risk | Where it stands |
 |---|---|
 | No physical hardware validation | VMs and simulations only |
-| Android | No device run |
+| Android | Emulators only: no physical device, hardware attestation or license run |
 | High availability | One server only. A failed host is recovered from backup, so the RPO is the backup interval. |
 | Agent privileges | Runs as root by default; the hardened profile is opt-in |
 | Device keys | Bearer secrets, detected if copied but not hardware-bound |
@@ -315,8 +321,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
 ## 18. Recommended next steps
 
 1. **Run a pilot** following [pilot.md](pilot.md), on real devices and networks.
-2. **Close the platform gaps:** an Android emulator job, and running the
-   Platforms workflow on every push rather than by hand.
+2. **Close the platform gap:** run the Platforms workflow on every push rather than by hand.
 3. **Build the privileged helper (P2-10b)** so the agent need not run as root.
 4. **Bind device keys to hardware** (P2-7b) where a TPM, the Keychain or CNG is available.
 5. **Only if a fleet needs more than one server:** batch writes first, then the multi-replica
