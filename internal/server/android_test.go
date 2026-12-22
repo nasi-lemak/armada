@@ -436,3 +436,36 @@ func TestAndroidProvisioningPinsReleaseRoot(t *testing.T) {
 		}
 	}
 }
+
+// With -android-allow-unattested (emulators, development devices), a failed
+// attestation counts as none: the device enrolls and gets no license. A good
+// one still counts.
+func TestAndroidUnattestedDevelopmentDevice(t *testing.T) {
+	e := setupAndroid(t)
+	emulator := func(o *attestationtest.Options, _ *api.EnrollRequest) {
+		o.SignerDigest = []byte("someone else's certificate......")
+	}
+	if _, code, _ := e.enroll(emulator); code != 403 {
+		t.Fatalf("a failed attestation without the flag: %d", code)
+	}
+	e.s.cfg.Android.RequireAttestation = false
+	attested := func(d *fakeDevice) *api.DeviceAttestation {
+		var det struct{ Device api.Device }
+		call(t, e.ts, admin, "GET", "/api/v1/devices/"+d.id, nil, &det)
+		return det.Device.Attestation
+	}
+	d, code, body := e.enroll(emulator)
+	if code != 200 {
+		t.Fatalf("with the flag: %d %s", code, body)
+	}
+	if a := attested(d); a != nil {
+		t.Fatalf("a failed attestation was recorded: %+v", a)
+	}
+	if _, code, body := e.requestLicense(d, "com.acme.app", e.appSigner, nil, nil, ""); code != 403 || !strings.Contains(body, "no attested hardware key") {
+		t.Fatalf("license for an unattested device: %d %s", code, body)
+	}
+	good, code, body := e.enroll(nil)
+	if code != 200 || attested(good) == nil {
+		t.Fatalf("a good attestation with the flag: %d %s", code, body)
+	}
+}

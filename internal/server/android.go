@@ -132,6 +132,13 @@ func (s *Server) verifyEnrollment(ctx context.Context, req *api.EnrollRequest) (
 		policy.AllowedSigners = app.Signers
 	}
 	res, err := s.verifier.Verify(chain, policy)
+	if err != nil && !s.cfg.Android.RequireAttestation {
+		// An emulator or a development device attests with a key Google
+		// doesn't vouch for. Leaving the attestation out would be accepted
+		// here, so a failed one is worth the same: nothing.
+		s.log.Warn("Android device enrolling without a valid attestation (-android-allow-unattested); it can't get licenses", "err", err)
+		return nil, "", nil
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", errAttestation, err)
 	}

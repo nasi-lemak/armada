@@ -269,7 +269,7 @@ func (e *env) buildLegacy(ref, version string) string {
 	return out
 }
 
-func (e *env) startServer(bin string) {
+func (e *env) startServer(bin string, args ...string) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		e.t.Fatal(err)
@@ -277,8 +277,8 @@ func (e *env) startServer(bin string) {
 	addr := l.Addr().String()
 	l.Close()
 	e.url = "http://" + addr
-	cmd := exec.Command(bin, "-data-dir", filepath.Join(e.dir, "data"), "-admin-token", adminToken, "-listen", addr,
-		"-public-url", e.url, "-heartbeat-interval", "3s", "-engine-interval", "1s", "-rollout-approval", "off")
+	cmd := exec.Command(bin, append([]string{"-data-dir", filepath.Join(e.dir, "data"), "-admin-token", adminToken, "-listen", addr,
+		"-public-url", e.url, "-heartbeat-interval", "3s", "-engine-interval", "1s", "-rollout-approval", "off"}, args...)...)
 	cmd.Stdout, cmd.Stderr = e.logs, e.logs
 	if err := cmd.Start(); err != nil {
 		e.t.Fatal(err)
@@ -547,6 +547,9 @@ func (e *env) servicePID() string {
 func agentLog(e *env) string {
 	var out []byte
 	switch {
+	case e.mode == "android":
+		out, _ = exec.Command("adb", "logcat", "-d", "-v", "time", "-t", "300", "-s",
+			"ArmadaAgent:V", "ArmadaUpdater:V", "ArmadaKey:V", "AndroidRuntime:E", "PackageInstaller:V", "DevicePolicyManager:V").CombinedOutput()
 	case e.mode == "direct":
 		out, _ = os.ReadFile(filepath.Join(e.dir, "agent.log"))
 	case runtime.GOOS == "windows":

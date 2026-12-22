@@ -13,8 +13,8 @@ import java.io.File
  * the manifest, so this never leaves the device.
  */
 class Prefs(context: Context) {
-    private val sp: SharedPreferences =
-        context.createDeviceProtectedStorageContext().getSharedPreferences("armada", Context.MODE_PRIVATE)
+    private val storage = context.createDeviceProtectedStorageContext()
+    private val sp: SharedPreferences = storage.getSharedPreferences("armada", Context.MODE_PRIVATE)
 
     var serverUrl: String?
         get() = sp.getString("server_url", null)
@@ -119,7 +119,10 @@ class Prefs(context: Context) {
     }
 
     /** Where the release trust is kept: with this state, but in files of its own. */
-    val trustDir = File(context.createDeviceProtectedStorageContext().noBackupFilesDir, "trust")
+    val trustDir = File(storage.noBackupFilesDir, "trust")
+
+    /** Where APKs are downloaded: updates install before the first unlock too. */
+    val downloadDir = File(storage.noBackupFilesDir, "downloads")
 
     val isEnrolled: Boolean get() = !deviceKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
 

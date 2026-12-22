@@ -12,14 +12,23 @@ android {
         applicationId = "dev.armada.agent"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // For a release: ./gradlew ... -ParmadaVersionCode=2 -ParmadaVersionName=1.0.1
+        versionCode = (findProperty("armadaVersionCode") as String? ?: "1").toInt()
+        versionName = findProperty("armadaVersionName") as String? ?: "1.0.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // The release build as customers get it (shrunk), plus what the
+        // emulator test needs (src/emulator): plain HTTP to localhost, and a
+        // way to hand over what the setup QR code holds. Never ship it.
+        create("emulator") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
     compileOptions {

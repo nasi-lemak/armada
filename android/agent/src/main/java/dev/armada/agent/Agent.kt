@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
 import android.os.UserManager
@@ -423,7 +424,7 @@ class Agent private constructor(private val context: Context) {
 
     private fun metrics(): JSONObject {
         val mem = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        val fs = StatFs(context.filesDir.absolutePath)
+        val fs = StatFs(Environment.getDataDirectory().path)
         return JSONObject()
             .put("uptime_seconds", SystemClock.elapsedRealtime() / 1000)
             .put("num_cpu", Runtime.getRuntime().availableProcessors())
