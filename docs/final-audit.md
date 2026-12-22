@@ -55,8 +55,8 @@ physical devices.
 Armada is ready for **supervised pilots** of up to about 10,000 Linux, macOS and Windows devices on
 one server. The work on deployment safety, recovery, security and operations is done, and each
 part is tested against real binaries. It is **not** ready for large unattended fleets yet, for
-three reasons: nothing has run on physical hardware, Android doesn't check signed releases, and
-there is no high availability. The owner still has to choose a licence and a versioning policy,
+three reasons: nothing has run on physical hardware, the Android agent has never run on a device,
+and there is no high availability. The owner still has to choose a licence and a versioning policy,
 and hold a root-key ceremony before the first release.
 
 ## 2. Scope and method
@@ -116,8 +116,8 @@ and hold a root-key ceremony before the first release.
 ## 6. Security
 
 - **Threat model:** 29 threats are listed in [threat-model.md](threat-model.md).
-  - 17 are mitigated (✅).
-  - 12 are partly mitigated (◐), each with the residual risk stated.
+  - 18 are mitigated (✅).
+  - 11 are partly mitigated (◐), each with the residual risk stated.
 - **Key changes:**
   - release trust with anti-rollback;
   - pinned installers;
@@ -188,8 +188,8 @@ and hold a root-key ceremony before the first release.
   was the first with every machine green in the same run: all five jobs, and the whole suite on
   four.
 - **Compiled only:** armv7, 386, riscv64, Windows arm64 and FreeBSD.
-- **Android:** builds, its unit tests and lint pass. It hasn't run on a device and doesn't check
-  signed manifests.
+- **Android:** builds, its unit tests and lint pass. It checks signed manifests like
+  the Go agent (added after this audit, 2026-12-22). It hasn't run on a device.
 - **Older agents** keep working with this server; see the protocol section in
   [compatibility-matrix.md](compatibility-matrix.md).
 
@@ -283,7 +283,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
   - air-gapped sites;
   - capacity to 10,000 devices.
 - **Experimental:**
-  - Linux on ARM;
+  - Linux on 32-bit ARM;
   - Android;
   - BLE peripherals.
 - **Not available:** PostgreSQL and HA.
@@ -293,7 +293,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
 | Limitation or risk | Where it stands |
 |---|---|
 | No physical hardware validation | VMs and simulations only |
-| Android | Server signature only; no device run |
+| Android | No device run |
 | High availability | One server only. A failed host is recovered from backup, so the RPO is the backup interval. |
 | Agent privileges | Runs as root by default; the hardened profile is opt-in |
 | Device keys | Bearer secrets, detected if copied but not hardware-bound |
@@ -315,7 +315,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
 ## 18. Recommended next steps
 
 1. **Run a pilot** following [pilot.md](pilot.md), on real devices and networks.
-2. **Close the platform gaps:** Android manifest checks, an Android emulator job, and running the
+2. **Close the platform gaps:** an Android emulator job, and running the
    Platforms workflow on every push rather than by hand.
 3. **Build the privileged helper (P2-10b)** so the agent need not run as root.
 4. **Bind device keys to hardware** (P2-7b) where a TPM, the Keychain or CNG is available.

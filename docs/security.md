@@ -143,6 +143,11 @@ manifest. Trust is kept in `trust.json` in the state directory, apart from the d
 re-enrolling or losing `state.json` doesn't fall back to the old check. If `trust.json` is damaged
 the agent refuses updates until you fix or remove it.
 
+The Android agent follows the same rules. The setup QR code pins the server's current root, so a new
+device never has to trust the first one it is offered; a device set up before there was a root takes
+the server's first. Nobody can edit files on a locked-down device, so it keeps two copies of its
+trust, and if both are damaged it must be set up again.
+
 **Anti-rollback.** A release has a security version (0 by default). Once a device has accepted
 security version N of a package, it refuses manifests for that package with a lower one. The floor
 is raised when the manifest is accepted, before the install, so a failed install can't be used to
@@ -158,12 +163,12 @@ isn't enough to ship code.
 
 - On Windows, a key file `armadactl trust keygen` writes has no Unix mode to restrict it: it gets
   the folder's permissions. Write keys to a folder only you can read, ideally on removable media.
-- The Android agent still uses only the server's signature.
 - Agents older than this release ignore manifests.
 - Trust on first use trusts whatever the server offers the first time; pin `release_root` in the
   config you install with to avoid that.
 - If you lose enough root keys to reach the threshold, you can't rotate. Each device then needs its
-  `trust.json` removed (and `release_root` changed) by hand.
+  `trust.json` removed (and `release_root` changed) by hand; an Android device has to be wiped and
+  set up again.
 - Expiry depends on the device's clock.
 
 See [Operations: release signing keys](operations.md#release-signing-keys) for the key ceremony,

@@ -259,7 +259,8 @@ commands that sign only send signed documents to the server.
 2. Set the root, needing two of the three to sign:
    `armadactl trust init --root-key root1.key --root-key root2.key --root-key root3.key --threshold 2`.
    It prints the root's hash. Put it in the agent config you install with as `release_root`, so new
-   devices don't simply trust the server's first answer.
+   devices don't simply trust the server's first answer. Android setup QR codes made from now on pin
+   it by themselves.
 3. Say which keys may sign releases:
    - Dashboard uploads keep working if you delegate the server's key:
      `armadactl trust delegate --root-key root1.key --root-key root2.key --server`. Limit it to some
@@ -291,7 +292,8 @@ the new root. Devices follow the rotation at their next update. Update `release_
 you install new devices with.
 
 **Too many root keys are lost to rotate:** there is no way back from the server. On each device,
-remove `trust.json` from the state directory and set `release_root` to the new root's hash.
+remove `trust.json` from the state directory and set `release_root` to the new root's hash. Android
+devices have no such way in: wipe them and set them up again with a new QR code.
 
 ## Access
 

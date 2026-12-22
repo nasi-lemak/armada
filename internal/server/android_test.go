@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,6 +22,7 @@ import (
 	"github.com/nasi-lemak/armada/internal/api"
 	"github.com/nasi-lemak/armada/internal/attestation"
 	"github.com/nasi-lemak/armada/internal/attestation/attestationtest"
+	"github.com/nasi-lemak/armada/internal/trust"
 	"github.com/nasi-lemak/armada/pkg/license"
 )
 
@@ -387,5 +389,50 @@ func TestAndroidProvisioningQR(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 404 {
 		t.Fatalf("public download of customer app: %d", resp.StatusCode)
+	}
+}
+
+// The QR code pins the current release root (as armadactl reports it), so a
+// new device never takes another one the server might offer it later.
+func TestAndroidProvisioningPinsReleaseRoot(t *testing.T) {
+	e := setupAndroid(t)
+	uploadAPK(t, e.ts, agentPkg, "1.0.0", "1")
+	pinned := func() string {
+		t.Helper()
+		var pr provisioningResponse
+		if code := call(t, e.ts, admin, "POST", "/api/v1/android/provisioning", provisioningRequest{EnrollmentToken: e.token}, &pr); code != 200 {
+			t.Fatalf("provisioning: %d", code)
+		}
+		var payload struct {
+			Extras map[string]string `json:"android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"`
+		}
+		if err := json.Unmarshal([]byte(pr.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if pr.ReleaseRoot != payload.Extras["release_root"] || payload.Extras["enrollment_token"] != e.token {
+			t.Fatalf("response says root %q, extras %v", pr.ReleaseRoot, payload.Extras)
+		}
+		if _, ok := payload.Extras["release_root"]; ok && pr.ReleaseRoot == "" {
+			t.Fatal("an empty pin in the QR code")
+		}
+		return pr.ReleaseRoot
+	}
+	if got := pinned(); got != "" {
+		t.Fatalf("pinned %q without a root", got)
+	}
+	k1, k2 := trustKey(t), trustKey(t)
+	doc := func(v int, k ed25519.PrivateKey) trust.Root {
+		return trust.Root{Type: trust.TypeRoot, Version: v, Keys: []trust.Key{trust.KeyFor(k.Public().(ed25519.PublicKey))}, Threshold: 1}
+	}
+	for _, root := range []*trust.Envelope{
+		signed(t, trust.TypeRoot, doc(1, k1), k1),
+		signed(t, trust.TypeRoot, doc(2, k2), k1, k2),
+	} {
+		if code := call(t, e.ts, admin, "PUT", "/api/v1/trust/root", root, nil); code != 200 {
+			t.Fatalf("put root: %d", code)
+		}
+		if got := pinned(); got != root.Hash() {
+			t.Fatalf("pinned %q, want the current root %s", got, root.Hash())
+		}
 	}
 }

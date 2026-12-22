@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Agent state. Stored in device-protected storage so the agent can check in
@@ -36,7 +37,12 @@ class Prefs(context: Context) {
             sp.edit().putString("device_key", v).commit()
         }
 
-    /** Base64 Ed25519 key that signs releases; trusted from enrollment onwards. */
+    /** The release root's hash from the setup QR code ("" if it had none): the only root to start from. */
+    var releaseRoot: String
+        get() = sp.getString("release_root", "") ?: ""
+        set(v) = sp.edit().putString("release_root", v).apply()
+
+    /** The server's own release key (base64 Ed25519), learned at enrollment. Used only while the device has no release root. */
     var releaseSigningKey: String?
         get() = sp.getString("release_signing_key", null)
         set(v) = sp.edit().putString("release_signing_key", v).apply()
@@ -111,6 +117,9 @@ class Prefs(context: Context) {
         sp.edit().putString("outbox", "[]").commit()
         return List(a.length()) { a.getJSONObject(it) }
     }
+
+    /** Where the release trust is kept: with this state, but in files of its own. */
+    val trustDir = File(context.createDeviceProtectedStorageContext().noBackupFilesDir, "trust")
 
     val isEnrolled: Boolean get() = !deviceKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
 

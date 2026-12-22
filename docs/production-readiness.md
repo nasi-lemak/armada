@@ -2,7 +2,7 @@
 
 An honest verdict per area, updated as backlog items land. "Pilot-ready" means usable on a small
 supervised fleet with the stated precautions; "production-ready" means safe to rely on for a large
-unattended fleet. Last updated 2026-12-11.
+unattended fleet. Last updated 2026-12-22.
 
 ## Verdicts
 
@@ -19,7 +19,7 @@ unattended fleet. Last updated 2026-12-11.
 | Alert delivery | **Pilot-ready** | Durable outbox (P0-4): survives restarts, per-channel ordering without head-of-line blocking across channels, backoff, dead letters with manual retry, metrics and a setup-check warning. At least once: receivers should drop repeats by `X-Armada-Delivery`. Event webhooks use the same design (P2-11). Still keep a second path (Prometheus on `/metrics`) for paging about the server itself. |
 | Dashboard sign-in | **Pilot-ready** | HttpOnly cookie sessions with CSRF (P2-3); sensitive operations need a confirmation from the last 10 minutes (P2-4). Use passkeys, an authenticator or SSO with MFA for admins. |
 | Multi-customer isolation | **Pilot-ready** | Enforced server-side per request and tested route by route (authorization matrix, P2-6); the customer label changes only by an admin's audited transfer. Scope client accounts by the customer label (`-customer-label`) rather than other labels. Not yet externally penetration-tested. |
-| Release signing | **Pilot-ready** | Offline root keys, delegated release keys, signed manifests and anti-rollback (P2-1), tested end to end with real agents. Needs an owner key ceremony ([runbook](operations.md#release-signing-keys)); until then, or with the server's key delegated, protect the server host like a signing system. Android agent still uses the server key only. |
+| Release signing | **Pilot-ready** | Offline root keys, delegated release keys, signed manifests and anti-rollback (P2-1), tested end to end with real agents. Needs an owner key ceremony ([runbook](operations.md#release-signing-keys)); until then, or with the server's key delegated, protect the server host like a signing system. The Android agent checks the same (unit-tested against the Go code, not run on a device). |
 | Audit trail | **Pilot-ready** | Hash-chained log with hourly signed checkpoints (P2-8); copies off the server via a checkpoint folder, `armadactl audit checkpoints --save`, syslog/SIEM forwarding or event webhooks; `armadactl audit verify` checks the log away from the server. Only tamper-evident if a copy is kept where the server's administrators can't change it. |
 | Device identity | **Pilot-ready (detection)** | Copied agent state is detected from heartbeat numbering and hardware changes (P2-7), alert by default, block with `-device-clone-action block`. Keys are still bearer secrets in a file; hardware-bound keys and mTLS are P2-7b. |
 | Input handling | **Pilot-ready** | Every write route bounded and tested with endless and gzip-bomb bodies; unknown IDs never 5xx; no HTTP client in the project follows a redirect off TLS; the root agent refuses links where it writes managed files (P2-9). Rate limits apply to sign-in only. |

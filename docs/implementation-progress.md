@@ -9,6 +9,33 @@ Phases 1 (P0), 2 (P2 security; P2-7b and P2-10b deferred) and 3 (production veri
 
 ## Log
 
+### 2026-12-22 — Android checks signed releases (P2-1 on Android)
+
+- **Gap closed.** The Android agent trusted the server's key alone, so whoever took over the server
+  could install any APK signed with a registered certificate. It now follows the same rules as the
+  Go agent: a release root, delegated keys, signed manifests and a security-version floor.
+  - `ReleaseTrust.kt` is `internal/trust` in Kotlin; `ReleaseGate.kt` decides on an offer before
+    anything is downloaded and stores the trust. Neither uses Android classes.
+  - The device takes the root at its first check-in, not only at the first update.
+  - Two copies on disk, because nobody can repair a file on a locked-down device. If both are
+    damaged it installs nothing.
+  - The manifest is also checked against the offered versionCode, which the APK check already
+    compares with the APK itself.
+- **Pinned by the setup QR code.** The server puts its current root's hash in the code
+  (`TestAndroidProvisioningPinsReleaseRoot`, including after a rotation); `armadactl android qr`
+  prints it. A QR code made by a server that is already compromised is no protection.
+- **Kept in step with Go.** `internal/trust/vectors_test.go` plays 70 steps through the Go
+  code and records each outcome in `trust_vectors.json`; `ReleaseTrustTest` replays them. The Go
+  test fails if the file is out of date.
+- **Verified:** the full Go suite; the Kotlin classes and their tests on a desktop JVM (there is no
+  Android SDK here). 35 mutations of the Kotlin checks: 30 caught at once. Two showed missing
+  tests, now added (a document whose own type is wrong; a pinned root the server doesn't offer).
+  Three change nothing: the floor of 0 already refuses a negative security version, and two checks
+  that a key counts once each cover for the other.
+- **Not verified:** nothing has run on an Android device or emulator.
+- **Docs corrected:** T17 (power loss) still described the state before P0-2; the audit's verdicts
+  listed all of Linux on ARM as experimental, though arm64 passes on a VM.
+
 ### 2026-12-11 — Every Go test on Windows, macOS and arm64 (Platforms run 48830089408)
 
 - **First native run.** The Platforms workflow gained Linux arm64 and a step running the whole Go

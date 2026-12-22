@@ -97,6 +97,7 @@ func (c *cli) android(verb string, args []string) error {
 		Payload     string   `json:"payload"`
 		QRPNG       string   `json:"qr_png"`
 		DownloadURL string   `json:"download_url"`
+		ReleaseRoot string   `json:"release_root,omitempty"`
 		Warnings    []string `json:"warnings"`
 	}
 	body := map[string]string{"enrollment_token": *token, "wifi_ssid": *ssid, "wifi_password": *pass, "wifi_security": *sec}
@@ -114,6 +115,9 @@ func (c *cli) android(verb string, args []string) error {
 		return err
 	}
 	fmt.Fprintf(c.out, "Wrote %s. On a new or factory-reset Android device, tap the welcome screen six times and scan it.\n", *out)
+	if r.ReleaseRoot != "" {
+		fmt.Fprintln(c.out, "It pins the release root", r.ReleaseRoot)
+	}
 	for _, w := range r.Warnings {
 		fmt.Fprintln(c.out, "warning:", w)
 	}

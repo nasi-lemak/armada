@@ -43,6 +43,25 @@ class Agent private constructor(private val context: Context) {
     fun waitForWake(holdSec: Int): Boolean =
         api().get("/api/v1/agent/wait?hold=$holdSec", readTimeoutMs = (holdSec + 25) * 1000).optBoolean("wake")
 
+    /** Decides whether an offered release may be installed. */
+    val releaseGate = ReleaseGate(
+        store = TrustStore(prefs.trustDir),
+        pin = { prefs.releaseRoot },
+        fetch = {
+            try {
+                api().get("/api/v1/agent/trust")
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                null // a server from before release trust
+            }
+        },
+        serverKey = { prefs.releaseSigningKey },
+        archs = Build.SUPPORTED_ABIS.map { goArch(it) }.toSet(),
+        log = { Log.i(TAG, it) },
+    )
+    /** Set once this process has asked the server for its release root and keys. */
+    @Volatile private var trustRefreshed = false
+
     val isDeviceOwner: Boolean get() = dpm.isDeviceOwnerApp(context.packageName)
 
     // ---- enrollment ----
@@ -127,6 +146,7 @@ class Agent private constructor(private val context: Context) {
         }
         applyPolicy()
         if (isDeviceOwner) r.optJSONObject("config")?.let { config.apply(it) }
+        refreshTrust()
         r.optJSONObject("update")?.let { Updater(context, this).apply(it) }
         r.optJSONArray("actions")?.let { a -> receiveActions(List(a.length()) { a.getJSONObject(it) }) }
         // Key rotation: save the new key, then check in with it, which
@@ -136,6 +156,25 @@ class Agent private constructor(private val context: Context) {
             prefs.deviceKey = newKey
             Log.i(TAG, "device key replaced")
             if (followUp) checkIn(followUp = false)
+        }
+    }
+
+    /**
+     * Takes the server's release root as soon as there is one, not only when
+     * an update comes: from then on the server alone can't install anything.
+     */
+    private fun refreshTrust() {
+        if (trustRefreshed) return
+        try {
+            releaseGate.refresh()
+            trustRefreshed = true
+        } catch (e: TrustException) {
+            // It answered, with something this device refuses. Every update
+            // asks again; asking at every check-in wouldn't help.
+            trustRefreshed = true
+            Log.w(TAG, "release trust refused: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "release trust not refreshed; will retry", e)
         }
     }
 

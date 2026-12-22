@@ -72,6 +72,11 @@ token copied off a device fails the DPoP check.
 
    Or use **Enrollment → Show Android setup QR** in the dashboard. Labels on the token, such as
    `customer=acme`, end up in every license, so your backend knows which customer a device belongs to.
+
+   If you use [release trust](security.md#release-trust), set the root before you make QR codes: each
+   code pins the root, and the device then installs only releases signed under it, whatever the server
+   says. From then on every APK needs a signed manifest. The server adds one if you delegated its key;
+   otherwise sign as you upload (`--signing-key`).
 5. **Ship your app.** Upload each APK with its `versionName` as the version and its `versionCode`, then
    deploy it like any other release:
 

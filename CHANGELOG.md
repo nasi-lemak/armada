@@ -133,6 +133,12 @@ verified and how.
 - Release scripts keep Unix line endings in a Windows checkout (`.gitattributes`).
 
 ### Behaviour changes to note when upgrading
+- **Android agents now check signed release manifests**, as the Go agents do. If the server has a
+  release root, a device takes it at its next check-in after the agent updates, and from then on
+  refuses an APK without a manifest signed by a delegated key. Before you deploy the new Android
+  agent, check `armadactl trust`: delegate the server's key for your Android packages, or upload
+  them with `--signing-key`. Fleets without a release root see no change. New setup QR codes pin
+  the root.
 - Windows devices report the new checks above, so a drive without BitLocker, Defender turned off
   or a certificate in `LocalMachine\My` expiring within 30 days now makes the device's health
   `warning` (or `critical`), and health alert rules fire on it. Fleets that don't use BitLocker
