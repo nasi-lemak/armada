@@ -5,6 +5,7 @@
 #   scripts/android-emulator.sh build          build the APKs into bin/android-test
 #   scripts/android-emulator.sh start [API]    create and boot an emulator (default API 35)
 #   scripts/android-emulator.sh test           run the test on the running emulator
+#   scripts/android-emulator.sh log            save the device log to bin/android-test/logcat.txt
 #
 # Needs the Android SDK (ANDROID_HOME), a JDK and Go; "start" downloads the
 # emulator and a system image. The test makes the agent the emulator's device
@@ -15,6 +16,8 @@ out=$PWD/bin/android-test
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 [ -n "$sdk" ] || { echo "set ANDROID_HOME to the Android SDK" >&2; exit 2; }
 export PATH=$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH
+# avdmanager and the emulator look in different places by default.
+export ANDROID_AVD_HOME=$out/avd
 
 build() {
 	mkdir -p "$out"
@@ -43,9 +46,9 @@ build() {
 start() {
 	local api=${1:-35} image
 	image="system-images;android-$api;default;x86_64"
+	mkdir -p "$ANDROID_AVD_HOME"
 	sdkmanager --install emulator platform-tools "$image" >/dev/null
 	echo no | avdmanager create avd --force --name armada-test --package "$image" >/dev/null
-	mkdir -p "$out"
 	nohup emulator -avd armada-test -no-window -no-audio -no-boot-anim -no-snapshot \
 		-gpu swiftshader_indirect -memory 3072 >"$out/emulator.log" 2>&1 &
 	local pid=$! i
@@ -70,5 +73,6 @@ case ${1:-} in
 build) build ;;
 start) start "${2:-35}" ;;
 test) ARMADA_ANDROID_TEST=$out go test -count=1 -v -timeout 30m -run 'TestAndroid$' ./internal/platformtest ;;
-*) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+log) timeout 60 adb logcat -d -v time >"$out/logcat.txt" ;;
+*) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
