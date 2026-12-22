@@ -131,6 +131,22 @@ Each record: the decision, why, and what was rejected.
   - Cost: a second binary and service on Linux, macOS (launchd) and Windows, a versioned request
     protocol both sides must accept across upgrades (agent and helper update separately), and a
     migration for existing installs. Tracked as backlog P2-10b.
+- **Revised plan (2026-12-22, not built): the supervisor is the helper.** The supervisor (P0-5) came
+  after this design. It already runs as root, starts the agent, and is replaced only by installing
+  again, so on Linux and macOS:
+  - it starts the agent as the `armada` user and passes it one end of a socket pair. There is no
+    second binary or service, no socket file and no peer check. The typed requests above stay;
+  - a protocol version is exchanged when the agent starts. A self-updated agent must work with the
+    older supervisor it finds, so a request the supervisor doesn't know turns that feature off and
+    `armada-agent doctor` says to install again;
+  - **the supervisor must not trust files the agent can write.** Its own records (`slots.json`) move
+    to a folder only root can write, and it never writes as root through the agent's folders, where
+    a symbolic link could redirect it;
+  - **it checks releases itself.** A hash given by the agent proves nothing. Before it runs an install
+    hook as root it checks the signed manifest against the release trust in its own folder.
+    Otherwise a taken-over agent could still have any file installed as root;
+  - it is opt-in and starts with Linux. Windows keeps the original design (a service account and a
+    named pipe), because a Windows service can't start a child as another user this simply.
 
 ## Known structural debt
 
