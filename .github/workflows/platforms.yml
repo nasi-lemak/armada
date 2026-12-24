@@ -43,6 +43,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         profile: [full]
+        # Named here so that the entries below with a user are jobs of their
+        # own: otherwise they are merged into the ones above.
+        agent_user: [""]
         include:
           # Linux on ARM (Raspberry Pi class devices, gateways).
           - os: ubuntu-24.04-arm
