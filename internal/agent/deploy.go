@@ -129,7 +129,8 @@ func (d *DeployConfig) currentVersion() string {
 // deployInstall unpacks the artifact as release version and switches to
 // it, then restarts the service. The step that failed is in the error;
 // switched says whether current was changed (before that, nothing was).
-func (a *Agent) deployInstall(ctx context.Context, d *DeployConfig, version, artifact string, env []string) (switched bool, err error) {
+func (o *localOps) deployInstall(ctx context.Context, r hookRequest) (switched bool, err error) {
+	d, version, env := o.cfg.Packages[r.Package].Deploy, r.Version, r.env()
 	if !deployVersionOK(version) {
 		return false, fmt.Errorf("unpack: version %q can't be a folder name (letters, digits, . - _ + only)", version)
 	}
@@ -139,9 +140,9 @@ func (a *Agent) deployInstall(ctx context.Context, d *DeployConfig, version, art
 	if d.currentVersion() == version {
 		// Reinstalling what runs: unpacking over it would change the live
 		// folder. Restart and check it instead.
-		return true, a.deployRestartStep(ctx, d, version, env)
+		return true, o.deployRestartStep(ctx, d, version, env)
 	}
-	if err := d.unpack(artifact, version); err != nil {
+	if err := d.unpack(r.Artifact, version); err != nil {
 		return false, fmt.Errorf("unpack: %w", err)
 	}
 	if err := fault("deploy-switch"); err != nil {
@@ -150,21 +151,23 @@ func (a *Agent) deployInstall(ctx context.Context, d *DeployConfig, version, art
 	if err := d.switchTo(version); err != nil {
 		return false, fmt.Errorf("switch: %w", err)
 	}
-	return true, a.deployRestartStep(ctx, d, version, env)
+	return true, o.deployRestartStep(ctx, d, version, env)
 }
 
-func (a *Agent) deployRestartStep(ctx context.Context, d *DeployConfig, version string, env []string) error {
+func (o *localOps) deployRestartStep(ctx context.Context, d *DeployConfig, version string, env []string) error {
 	// ARMADA_VERSION stays the update's version (as for hooks); these name
 	// the release being started, which on a rollback is the previous one.
 	env = append(slices.Clip(env), "ARMADA_RELEASE_VERSION="+version, "ARMADA_RELEASE_DIR="+filepath.Join(d.releases(), version))
-	if err := a.deployRestart(ctx, d, env); err != nil {
+	if err := o.deployRestart(ctx, d, env); err != nil {
 		return fmt.Errorf("restart: %w", err)
 	}
 	return nil
 }
 
-// deployRollback switches back to version (kept in releases/) and restarts.
-func (a *Agent) deployRollback(ctx context.Context, d *DeployConfig, version string, env []string) error {
+// deployRollback switches back to the previous version (kept in releases/)
+// and restarts.
+func (o *localOps) deployRollback(ctx context.Context, r hookRequest) error {
+	d, version, env := o.cfg.Packages[r.Package].Deploy, r.PreviousVersion, r.env()
 	if !deployVersionOK(version) {
 		return fmt.Errorf("no release folder for %q", version)
 	}
@@ -174,7 +177,7 @@ func (a *Agent) deployRollback(ctx context.Context, d *DeployConfig, version str
 	if err := d.switchTo(version); err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}
-	return a.deployRestartStep(ctx, d, version, env)
+	return o.deployRestartStep(ctx, d, version, env)
 }
 
 // checkCurrent refuses a current that is a real folder or file: switching
@@ -204,7 +207,7 @@ func (d *DeployConfig) switchTo(version string) error {
 	return syncDir(d.Dir)
 }
 
-func (a *Agent) deployRestart(ctx context.Context, d *DeployConfig, env []string) error {
+func (o *localOps) deployRestart(ctx context.Context, d *DeployConfig, env []string) error {
 	argv := d.RestartCommand
 	if len(argv) == 0 && d.Service != "" {
 		argv = serviceCommand("restart", d.Service)
@@ -212,7 +215,7 @@ func (a *Agent) deployRestart(ctx context.Context, d *DeployConfig, env []string
 	if len(argv) == 0 {
 		return nil
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.CommandTimeout.Duration)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.cfg.CommandTimeout.Duration)
 	defer cancel()
 	out, code, err := runCommand(cctx, argv, env)
 	if err != nil || code != 0 {
@@ -276,10 +279,14 @@ func (a *Agent) deployHealth(ctx context.Context, d *DeployConfig) string {
 // (to a login page, say) isn't healthy.
 var healthClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// deployCleanup removes release folders beyond Keep, never the current one
+func (o *localOps) deployCleanup(_ context.Context, r hookRequest) {
+	o.cfg.Packages[r.Package].Deploy.cleanup(r.PreviousVersion)
+}
+
+// cleanup removes release folders beyond Keep, never the current one
 // or keepAlso (the one to roll back to), oldest first, and leftovers of
 // interrupted unpacks.
-func (d *DeployConfig) deployCleanup(keepAlso string) {
+func (d *DeployConfig) cleanup(keepAlso string) {
 	entries, err := os.ReadDir(d.releases())
 	if err != nil {
 		return

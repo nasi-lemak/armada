@@ -77,7 +77,7 @@ func (a *Agent) applyConfig(ctx context.Context, sync *api.ConfigSync) {
 		var err error
 		switch it.Kind {
 		case api.ConfigFiles:
-			next.Files, err = a.applyFiles(ctx, it, prev.Files)
+			next.Files, err = a.root().applyFiles(ctx, it, prev.Files)
 			if err != nil {
 				next.Files, next.FileHashes = prev.Files, prev.FileHashes // the previous files were restored
 			} else {
@@ -122,16 +122,23 @@ func (a *Agent) removeConfig(ctx context.Context, key string, ac AppliedConfig) 
 	if kind != api.ConfigFiles {
 		return nil // settings overrides simply stop applying
 	}
-	mc, ok := a.cfg.ManagedConfig[target]
+	return a.root().removeFiles(ctx, key, target, ac.Files)
+}
+
+func (o *localOps) removeFiles(ctx context.Context, key, target string, files []string) error {
+	mc, ok := o.cfg.ManagedConfig[target]
 	if !ok {
 		return nil
 	}
-	for _, name := range ac.Files {
+	for _, name := range files {
+		if !plainFileName(name) {
+			return fmt.Errorf("invalid file name %q", name)
+		}
 		if err := os.Remove(filepath.Join(mc.Dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	return a.reloadConfig(ctx, mc, key)
+	return o.reloadConfig(ctx, mc, key)
 }
 
 type fileBackup struct {
@@ -143,15 +150,10 @@ type fileBackup struct {
 // applyFiles writes a files item, removes files the profile no longer has,
 // and runs the reload command. On any failure the previous files are put
 // back (and reloaded), so a bad configuration doesn't stick.
-func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []string) ([]string, error) {
-	mc, ok := a.cfg.ManagedConfig[it.Target]
+func (o *localOps) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []string) ([]string, error) {
+	mc, ok := o.cfg.ManagedConfig[it.Target]
 	if !ok {
-		names := make([]string, 0, len(a.cfg.ManagedConfig))
-		for n := range a.cfg.ManagedConfig {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		return nil, fmt.Errorf("no managed_config entry named %q on this device (configured: %s)", it.Target, strings.Join(names, ", "))
+		return nil, fmt.Errorf("no managed_config entry named %q on this device (configured: %s)", it.Target, strings.Join(sortedKeysOf(o.cfg.ManagedConfig), ", "))
 	}
 	if err := os.MkdirAll(mc.Dir, 0o755); err != nil {
 		return nil, err
@@ -181,7 +183,7 @@ func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []s
 	var names []string
 	want := map[string]bool{}
 	for _, f := range it.Files {
-		if strings.ContainsAny(f.Name, `/\`) || f.Name == "." || f.Name == ".." || f.Name == "" {
+		if !plainFileName(f.Name) {
 			restore()
 			return nil, fmt.Errorf("invalid file name %q", f.Name)
 		}
@@ -201,7 +203,7 @@ func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []s
 		want[f.Name] = true
 	}
 	for _, old := range prevFiles {
-		if want[old] {
+		if want[old] || !plainFileName(old) {
 			continue
 		}
 		if err := backup(old); err != nil {
@@ -213,9 +215,9 @@ func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []s
 			return nil, err
 		}
 	}
-	if err := a.reloadConfig(ctx, mc, it.Key); err != nil {
+	if err := o.reloadConfig(ctx, mc, it.Key); err != nil {
 		restore()
-		if rerr := a.reloadConfig(ctx, mc, it.Key); rerr != nil {
+		if rerr := o.reloadConfig(ctx, mc, it.Key); rerr != nil {
 			return nil, fmt.Errorf("%v; previous files restored, but reloading them also failed: %v", err, rerr)
 		}
 		return nil, fmt.Errorf("%v; previous files restored", err)
@@ -224,7 +226,7 @@ func (a *Agent) applyFiles(ctx context.Context, it api.ConfigItem, prevFiles []s
 	return names, nil
 }
 
-func (a *Agent) reloadConfig(ctx context.Context, mc ManagedConfigTarget, key string) error {
+func (o *localOps) reloadConfig(ctx context.Context, mc ManagedConfigTarget, key string) error {
 	if len(mc.ReloadCommand) == 0 {
 		return nil
 	}
@@ -293,19 +295,22 @@ func (a *Agent) checkDrift() {
 			continue
 		}
 		kind, target, _ := strings.Cut(key, ":")
-		mc, ok := a.cfg.ManagedConfig[target]
-		if kind != api.ConfigFiles || !ok {
+		if _, ok := a.cfg.ManagedConfig[target]; kind != api.ConfigFiles || !ok {
+			continue
+		}
+		have, err := a.root().hashFiles(context.Background(), target, sortedKeysOf(ac.FileHashes))
+		if err != nil {
+			a.log.Warn("could not check managed configuration for changes", "key", key, "err", err)
 			continue
 		}
 		var changed []string
 		for name, want := range ac.FileHashes {
-			b, err := os.ReadFile(filepath.Join(mc.Dir, name))
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
+			switch h := have[name]; {
+			case h.Missing:
 				changed = append(changed, name+" (deleted)")
-			case err != nil:
-				changed = append(changed, name+" (unreadable: "+err.Error()+")")
-			case sha256Hex(b) != want:
+			case h.Error != "":
+				changed = append(changed, name+" (unreadable: "+h.Error+")")
+			case h.SHA256 != want:
 				changed = append(changed, name)
 			}
 		}
@@ -337,17 +342,45 @@ func unverified(c AppliedConfig) bool {
 // filesMatch reports whether the files on disk are exactly the item's,
 // with their hashes; nothing is written or reloaded.
 func (a *Agent) filesMatch(it api.ConfigItem) (map[string]string, bool) {
-	mc, ok := a.cfg.ManagedConfig[it.Target]
-	if !ok || it.Kind != api.ConfigFiles {
+	if _, ok := a.cfg.ManagedConfig[it.Target]; !ok || it.Kind != api.ConfigFiles {
 		return nil, false
 	}
-	hashes := map[string]string{}
+	hashes, names := map[string]string{}, []string{}
 	for _, f := range it.Files {
-		b, err := os.ReadFile(filepath.Join(mc.Dir, f.Name))
-		if err != nil || string(b) != f.Content {
+		hashes[f.Name] = sha256Hex([]byte(f.Content))
+		names = append(names, f.Name)
+	}
+	have, err := a.root().hashFiles(context.Background(), it.Target, names)
+	if err != nil {
+		return nil, false
+	}
+	for name, want := range hashes {
+		if have[name].SHA256 != want {
 			return nil, false
 		}
-		hashes[f.Name] = sha256Hex(b)
 	}
 	return hashes, true
+}
+
+func (o *localOps) hashFiles(_ context.Context, target string, names []string) (map[string]managedHash, error) {
+	mc, ok := o.cfg.ManagedConfig[target]
+	if !ok {
+		return nil, fmt.Errorf("no managed_config entry named %q on this device", target)
+	}
+	out := map[string]managedHash{}
+	for _, name := range names {
+		if !plainFileName(name) {
+			return nil, fmt.Errorf("invalid file name %q", name)
+		}
+		b, err := os.ReadFile(filepath.Join(mc.Dir, name))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			out[name] = managedHash{Missing: true}
+		case err != nil:
+			out[name] = managedHash{Error: err.Error()}
+		default:
+			out[name] = managedHash{SHA256: sha256Hex(b)}
+		}
+	}
+	return out, nil
 }

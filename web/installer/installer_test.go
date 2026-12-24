@@ -30,9 +30,10 @@ func TestShellConfig(t *testing.T) {
 	}
 	block := strings.Join(lines[start:end+1], "\n")
 	root := "sha256:" + strings.Repeat("0a", 32)
-	for _, releaseRoot := range []string{"", root} {
+	for _, tc := range [][2]string{{"", ""}, {root, ""}, {"", "armada-agent"}, {root, "armada-agent"}} {
+		releaseRoot, runAs := tc[0], tc[1]
 		dir := t.TempDir()
-		cmd := exec.Command("sh", "-c", "set -eu\nCONF_DIR=$1\nSTATE_DIR=/var/lib/armada\nroot=$2\nlog_files=\n"+block, "sh", dir, releaseRoot)
+		cmd := exec.Command("sh", "-c", "set -eu\nCONF_DIR=$1\nSTATE_DIR=/var/lib/armada\nroot=$2\nrun_as=$3\nlog_files=\n"+block, "sh", dir, releaseRoot, runAs)
 		cmd.Env = append(os.Environ(), "ARMADA_SERVER_URL=https://fleet.example.com", "ARMADA_ENROLLMENT_TOKEN=et_1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -42,8 +43,35 @@ func TestShellConfig(t *testing.T) {
 		if err := json.Unmarshal(b, &cfg); err != nil {
 			t.Fatalf("agent.json with root %q isn't JSON: %v\n%s", releaseRoot, err, b)
 		}
+		if got, _ := cfg["run_as"].(string); got != runAs {
+			t.Fatalf("run_as %q, want %q", got, runAs)
+		}
 		if got, _ := cfg["release_root"].(string); got != releaseRoot || cfg["server_url"] != "https://fleet.example.com" {
 			t.Fatalf("agent.json: %s", b)
+		}
+	}
+}
+
+// The installer refuses a user it couldn't write into the config safely,
+// before it downloads or changes anything.
+func TestShellAgentUser(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("needs sh")
+	}
+	head, _, ok := strings.Cut(string(Shell), "BIN=/usr/local/bin/armada-agent\n")
+	if !ok {
+		t.Fatal("can't find the start of install.sh")
+	}
+	for user, good := range map[string]bool{"": true, "armada-agent": true, "nobody": true,
+		"root": false, "-x": false, `a"b`: false, "a b": false, "a$(id)": false, "1000": false} {
+		cmd := exec.Command("sh", "-c", head+"\necho accepted")
+		cmd.Env = append(os.Environ(), "ARMADA_SERVER_URL=https://fleet.example.com", "ARMADA_ENROLLMENT_TOKEN=et_1", "ARMADA_AGENT_USER="+user)
+		out, err := cmd.CombinedOutput()
+		if (err == nil && strings.Contains(string(out), "accepted")) != good {
+			t.Errorf("user %q: %v %s", user, err, out)
+		}
+		if !good && !strings.Contains(string(out), "ARMADA_AGENT_USER must be") {
+			t.Errorf("user %q: %s", user, out)
 		}
 	}
 }

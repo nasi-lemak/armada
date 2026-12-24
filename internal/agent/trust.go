@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -96,20 +97,33 @@ func (a *Agent) refreshTrust(ctx context.Context) error {
 	var b trust.Bundle
 	if err := a.client.do(ctx, http.MethodGet, "/api/v1/agent/trust", nil, &b); err != nil {
 		var he *HTTPError
-		if errors.As(err, &he) && he.Status == http.StatusNotFound {
-			b = trust.Bundle{}
-		} else {
-			return fmt.Errorf("fetch release trust: %w", err)
+		if !errors.As(err, &he) || he.Status != http.StatusNotFound {
+			return errors.Join(fmt.Errorf("fetch release trust: %w", err), a.root().offerTrust(ctx, &trust.Bundle{}, a.signingKey()))
 		}
+		b = trust.Bundle{}
 	}
-	return a.trust.update(func(st *trust.State) (bool, error) {
+	return errors.Join(a.trust.offer(&b, a.cfg.ReleaseRoot, a.Now(), a.log), a.root().offerTrust(ctx, &b, a.signingKey()))
+}
+
+// signingKey is the server's release-signing key: from the config, or
+// taken at enrollment.
+func (a *Agent) signingKey() string {
+	if a.cfg.SigningPublicKey != "" {
+		return a.cfg.SigningPublicKey
+	}
+	return a.state.get().SigningPublicKey
+}
+
+// offer moves the trust state forward with what the server offers.
+func (tf *trustFile) offer(b *trust.Bundle, pin string, now time.Time, log *slog.Logger) error {
+	return tf.update(func(st *trust.State) (bool, error) {
 		had := st.Root
-		changed, err := st.Update(&b, a.cfg.ReleaseRoot, a.Now())
-		if errors.Is(err, trust.ErrNoRoot) && a.cfg.ReleaseRoot == "" {
+		changed, err := st.Update(b, pin, now)
+		if errors.Is(err, trust.ErrNoRoot) && pin == "" {
 			err = nil // nothing to take yet
 		}
 		if had == nil && st.Root != nil {
-			a.log.Info("release root taken: releases must now be signed by its delegated keys", "root", st.Root.Hash(), "pinned", a.cfg.ReleaseRoot != "")
+			log.Info("release root taken: releases must now be signed by its delegated keys", "root", st.Root.Hash(), "pinned", pin != "")
 		}
 		return changed, err
 	})
@@ -124,19 +138,26 @@ func (a *Agent) verifyRelease(ctx context.Context, u api.UpdateInstruction) erro
 	if err != nil {
 		return fmt.Errorf("release trust unusable, refusing to install: %w", err)
 	}
-	if st.Active() || a.cfg.ReleaseRoot != "" || len(u.Manifest) > 0 {
+	if st.Active() || a.cfg.ReleaseRoot != "" || len(u.Manifest) > 0 || a.cfg.helper != nil {
 		if err := a.refreshTrust(ctx); err != nil {
 			a.log.Warn("release trust not refreshed", "err", err)
 		}
-		if st, err = a.trust.get(); err != nil {
-			return fmt.Errorf("release trust unusable, refusing to install: %w", err)
-		}
+	}
+	return a.trust.check(u, a.cfg.ReleaseRoot, a.signingKey(), a.Now())
+}
+
+// check verifies an update against the trust state, or against the
+// server's signing key while there is no release root.
+func (tf *trustFile) check(u api.UpdateInstruction, pin, signingKey string, now time.Time) error {
+	st, err := tf.get()
+	if err != nil {
+		return fmt.Errorf("release trust unusable, refusing to install: %w", err)
 	}
 	if !st.Active() {
-		if a.cfg.ReleaseRoot != "" {
-			return fmt.Errorf("release_root %s is pinned but the server doesn't offer it; refusing to install", a.cfg.ReleaseRoot)
+		if pin != "" {
+			return fmt.Errorf("release_root %s is pinned but the server doesn't offer it; refusing to install", pin)
 		}
-		return a.verifyLegacy(u)
+		return verifyLegacy(u, signingKey)
 	}
 	if len(u.Manifest) == 0 {
 		return errors.New("release has no signed manifest and this device requires one (sign it with a delegated key); refusing to install")
@@ -145,8 +166,8 @@ func (a *Agent) verifyRelease(ctx context.Context, u api.UpdateInstruction) erro
 	if err := json.Unmarshal(u.Manifest, &e); err != nil {
 		return fmt.Errorf("release manifest: %w; refusing to install", err)
 	}
-	return a.trust.update(func(st *trust.State) (bool, error) {
-		m, err := st.Verify(&e, a.Now())
+	return tf.update(func(st *trust.State) (bool, error) {
+		m, err := st.Verify(&e, now)
 		if err != nil {
 			return false, fmt.Errorf("release manifest: %w; refusing to install", err)
 		}
@@ -164,7 +185,7 @@ func (a *Agent) verifyRelease(ctx context.Context, u api.UpdateInstruction) erro
 
 // doctorTrust reports the device's release trust.
 func doctorTrust(cfg *Config, now time.Time, add func(status, title, detail, fix string)) {
-	tf := loadTrustFile(cfg.StateDir)
+	tf := loadTrustFile(cfg.rootDir())
 	st, err := tf.get()
 	switch {
 	case err != nil:

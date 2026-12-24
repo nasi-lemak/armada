@@ -4,12 +4,15 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -92,6 +95,8 @@ type PackageConfig struct {
 	Deploy *DeployConfig `json:"deploy,omitempty"`
 }
 
+var userNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
 // Config is the agent configuration file (JSON).
 type Config struct {
 	ServerURL       string `json:"server_url"`
@@ -99,6 +104,10 @@ type Config struct {
 	// Name is the device name shown in the dashboard (default: hostname).
 	Name     string `json:"name,omitempty"`
 	StateDir string `json:"state_dir"`
+	// RunAs is the user the agent runs as (Linux). The supervisor stays
+	// root and does the jobs that need it, checked against this config.
+	// Empty: the agent runs as the user that started it, usually root.
+	RunAs string `json:"run_as,omitempty"`
 	// SigningPublicKey pins the server's release-signing key (base64 ed25519).
 	// If empty, the key received at enrollment is trusted from then on.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
@@ -181,6 +190,21 @@ type Config struct {
 	// AllowRemoteSettings lets config profiles override maintenance_window
 	// and auto_update (default true).
 	AllowRemoteSettings *bool `json:"allow_remote_settings,omitempty"`
+
+	// Set in an agent that runs as RunAs: who does its root jobs, and the
+	// contents of ca_cert (which RunAs may not be able to read).
+	helper *helperClient
+	caPEM  []byte
+}
+
+// rootDir is where the supervisor's records, package artifacts and the
+// release trust that counts are kept: the state directory, or a folder of
+// the supervisor's own when the agent runs as another user.
+func (c *Config) rootDir() string {
+	if c.RunAs != "" {
+		return helperDir(c.StateDir)
+	}
+	return c.StateDir
 }
 
 // ManagedConfigTarget is a directory the server manages files in.
@@ -201,12 +225,31 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, err
 		}
 		if err == nil {
-			dec := json.NewDecoder(strings.NewReader(string(b)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(cfg); err != nil {
+			if cfg, err = ParseConfig(b); err != nil {
 				return nil, fmt.Errorf("parse %s: %w", path, err)
 			}
 		}
+	}
+	return cfg, nil
+}
+
+// ParseConfig reads a config file's contents (empty: an empty config). The
+// state directory gets its default here, not only in Validate: the
+// supervisor uses it before the agent validates the config, and self-updates
+// are never tried if the two look in different places.
+func ParseConfig(b []byte) (*Config, error) {
+	cfg := &Config{}
+	if len(b) == 0 {
+		cfg.StateDir = DefaultStateDir()
+		return cfg, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return nil, err
+	}
+	if cfg.StateDir == "" {
+		cfg.StateDir = DefaultStateDir()
 	}
 	return cfg, nil
 }
@@ -222,6 +265,17 @@ func (c *Config) Validate() error {
 	}
 	if c.StateDir == "" {
 		c.StateDir = DefaultStateDir()
+	}
+	if c.RunAs != "" {
+		if runtime.GOOS != "linux" {
+			return errors.New("run_as works on Linux only")
+		}
+		if !userNameRe.MatchString(c.RunAs) || c.RunAs == "root" {
+			return fmt.Errorf("run_as must name an ordinary user, not %q", c.RunAs)
+		}
+		if !filepath.IsAbs(c.StateDir) || filepath.Clean(c.StateDir) == "/" {
+			return errors.New("run_as needs state_dir to be an absolute path other than /")
+		}
 	}
 	if ac := c.ArtifactCache; ac != nil {
 		if ac.Listen == "" {

@@ -4,7 +4,8 @@ name: Platforms
 # installers customers use (install.ps1 + Windows service, install.sh +
 # launchd, install.sh + systemd), then checks it enrolls, restarts from the
 # dashboard and updates itself (internal/platformtest). On Linux it does it
-# again with the hardened systemd profile and checks the sandbox holds.
+# again with the hardened systemd profile and checks the sandbox holds, and
+# with an agent that runs as an ordinary user (alone and with the sandbox).
 #
 # It runs only when started by hand (Actions -> Platforms -> Run workflow),
 # e.g. before a release: macOS and Windows minutes cost more. Also, a
@@ -34,7 +35,7 @@ permissions:
 
 jobs:
   install:
-    name: Install on ${{ matrix.os }}${{ matrix.profile == 'hardened' && ' (hardened profile)' || '' }}
+    name: Install on ${{ matrix.os }}${{ matrix.profile == 'hardened' && ' (hardened profile)' || '' }}${{ matrix.agent_user && ' (agent not root)' || '' }}
     if: inputs.only != 'android'
     runs-on: ${{ matrix.os }}
     strategy:
@@ -50,6 +51,13 @@ jobs:
           # plus checks that the sandbox holds.
           - os: ubuntu-latest
             profile: hardened
+          # An agent that runs as an ordinary user, and goes back to root.
+          - os: ubuntu-latest
+            profile: full
+            agent_user: armada-agent
+          - os: ubuntu-latest
+            profile: hardened
+            agent_user: armada-agent
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,9 +70,10 @@ jobs:
           ARMADA_PLATFORM_TEST: install
           ARMADA_PLATFORM_LEGACY_REF: ${{ inputs.legacy_ref }}
           ARMADA_PLATFORM_PROFILE: ${{ matrix.profile }}
+          ARMADA_PLATFORM_AGENT_USER: ${{ matrix.agent_user }}
         run: go test -count=1 -v -timeout 20m -run TestPlatform ./internal/platformtest
       - name: All Go tests on this machine
-        if: always() && matrix.profile == 'full'
+        if: always() && matrix.profile == 'full' && !matrix.agent_user
         shell: bash
         run: go test -count=1 -timeout 30m ./...
       - name: Windows checks, an exe installer and tunnels

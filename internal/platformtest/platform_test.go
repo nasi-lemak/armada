@@ -16,6 +16,10 @@
 // with the hardened systemd profile and checks the sandbox holds: the agent
 // can write its state directory but not the rest of the system.
 //
+// ARMADA_PLATFORM_AGENT_USER=<name> (Linux, install mode) installs the agent
+// to run as that user, checks it does, through a self-update and a rollback,
+// and at the end has it run as root again.
+//
 // ARMADA_PLATFORM_LEGACY_REF=<git commit> builds the first agent (1.0.0)
 // from that commit instead, to check that an agent from before the
 // supervisor (P0-5) updates into it without re-enrolling.
@@ -107,6 +111,9 @@ func TestPlatform(t *testing.T) {
 	if e.hardened() {
 		e.checkSandbox(pid)
 	}
+	if e.agentUser() != "" {
+		e.checkAgentUser(pid, "1.0.0")
+	}
 
 	// 2. Restart it from the dashboard.
 	var act struct{ ID string }
@@ -155,6 +162,9 @@ func TestPlatform(t *testing.T) {
 		}
 	}
 	t.Log("updated to 1.0.1")
+	if e.agentUser() != "" {
+		e.checkAgentUser(e.servicePID(), "1.0.1")
+	}
 
 	// 4. A release that crashes on start: the supervisor goes back to 1.0.1
 	// and the device reports the rollback.
@@ -182,6 +192,10 @@ func TestPlatform(t *testing.T) {
 		pk, _ := d["packages"].(map[string]any)
 		return pk["armada-agent"] == "1.0.1" && e.seenSince(rolledBack)
 	})
+	if e.agentUser() != "" {
+		e.checkAgentUser(e.servicePID(), "1.0.1")
+		e.backToRoot()
+	}
 	if e.mode == "install" {
 		e.uninstall()
 	}
@@ -435,8 +449,8 @@ func (e *env) install(bin, token string) func() {
 			t.Fatal("install.ps1 didn't check the pinned checksum")
 		}
 	default:
-		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s ARMADA_AGENT_PROFILE=%s sh",
-			e.url, e.url, token, sum, map[bool]string{true: "hardened", false: "full"}[e.hardened()])
+		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s ARMADA_AGENT_PROFILE=%s ARMADA_AGENT_USER=%s sh",
+			e.url, e.url, token, sum, map[bool]string{true: "hardened", false: "full"}[e.hardened()], e.agentUser())
 		out := sudo(t, "sh", "-c", sh)
 		t.Log(out)
 		if !strings.Contains(out, "against the pinned SHA-256") {
@@ -453,6 +467,79 @@ func (e *env) hardened() bool {
 		e.t.Fatalf("ARMADA_PLATFORM_PROFILE=%s: use hardened or full", p)
 	}
 	return p == "hardened" && e.mode == "install" && runtime.GOOS == "linux"
+}
+
+// agentUser is the user the agent is installed to run as ("" for root).
+func (e *env) agentUser() string {
+	if e.mode != "install" || runtime.GOOS != "linux" {
+		return ""
+	}
+	return os.Getenv("ARMADA_PLATFORM_AGENT_USER")
+}
+
+// agentProcess is the supervisor's child, which may have changed since.
+func (e *env) agentProcess(supervisor string) (pid, user, exe string) {
+	pid = strings.TrimSpace(run(e.t, "ps", "--ppid", supervisor, "-o", "pid="))
+	if pid == "" || strings.Contains(pid, "\n") {
+		e.t.Fatalf("the supervisor (%s) has child processes %q, want one", supervisor, pid)
+	}
+	user = strings.TrimSpace(run(e.t, "stat", "-c", "%U", "/proc/"+pid))
+	exe = strings.TrimSpace(sudo(e.t, "readlink", "/proc/"+pid+"/exe"))
+	return pid, user, exe
+}
+
+// checkAgentUser checks the agent runs as its own user and can't reach
+// what the supervisor keeps from it.
+func (e *env) checkAgentUser(supervisor, version string) {
+	t := e.t
+	pid, user, exe := e.agentProcess(supervisor)
+	if user != e.agentUser() {
+		t.Fatalf("the agent (process %s) runs as %s, want %s", pid, user, e.agentUser())
+	}
+	if u := strings.TrimSpace(run(t, "stat", "-c", "%U", "/proc/"+supervisor)); u != "root" {
+		t.Errorf("the supervisor runs as %s", u)
+	}
+	const helper = "/var/lib/armada-helper"
+	if got := strings.Contains(exe, helper+"/agent/slots/"); got != (version != "1.0.0") {
+		t.Errorf("agent %s runs from %s", version, exe)
+	}
+	as := func(script string) error {
+		return exec.Command("sudo", "-n", "-u", e.agentUser(), "sh", "-c", script).Run()
+	}
+	if err := as("touch /var/lib/armada/.probe && rm /var/lib/armada/.probe"); err != nil {
+		t.Errorf("the agent's user can't write its state directory: %v", err)
+	}
+	for _, s := range []string{"touch " + helper + "/.probe", "mv " + helper + " " + helper + "2", "cat " + helper + "/helper.json",
+		"cat " + helper + "/agent/slots.json", "cat /etc/armada/agent.json", "echo >> " + exe, "echo >> " + installedBinary()} {
+		if as(s) == nil {
+			t.Errorf("the agent's user could do: %s", s)
+		}
+	}
+	out, _ := exec.Command("sudo", "-n", installedBinary(), "doctor").CombinedOutput()
+	if !strings.Contains(string(out), "The agent runs as "+user) {
+		t.Errorf("armada-agent doctor doesn't report the agent's user:\n%s", out)
+	}
+	t.Logf("agent %s runs as %s from %s", version, user, exe)
+}
+
+// backToRoot takes run_as out of the config, as an operator would.
+func (e *env) backToRoot() {
+	t := e.t
+	sudo(t, "sed", "-i", `/"run_as"/d`, "/etc/armada/agent.json")
+	at := time.Now()
+	sudo(t, "systemctl", "restart", "armada-agent")
+	e.waitFor("the agent to check in as root, still 1.0.1", func() bool {
+		d := e.getDevice()
+		pk, _ := d["packages"].(map[string]any)
+		return pk["armada-agent"] == "1.0.1" && d["status"] == "online" && e.seenSince(at.Add(time.Second))
+	})
+	if _, user, exe := e.agentProcess(e.servicePID()); user != "root" || !strings.HasPrefix(exe, "/var/lib/armada/agent/slots/") {
+		t.Errorf("without run_as the agent runs as %s from %s", user, exe)
+	}
+	if exec.Command("sudo", "-n", "test", "-e", "/var/lib/armada-helper/helper.json").Run() == nil {
+		t.Error("the supervisor's record is still there")
+	}
+	t.Log("back to an agent that runs as root")
 }
 
 // checkSandbox checks the running agent is in the hardened sandbox and it

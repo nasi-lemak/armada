@@ -22,6 +22,10 @@
 #                          that can write only its state directory (and
 #                          folders you add); package managers need "full",
 #                          the default. See docs/agent.md#service-profiles.
+#   ARMADA_AGENT_USER=armada-agent  Linux: run the agent as this user (created
+#                          if there is none) instead of root. Its supervisor
+#                          stays root and does the jobs that need it. See
+#                          docs/agent.md#an-agent-that-isnt-root.
 set -eu
 
 fail() { echo "armada install: $*" >&2; exit 1; }
@@ -37,6 +41,10 @@ profile=${ARMADA_AGENT_PROFILE:-full}
 case "$profile" in
   full|hardened) ;;
   *) fail "ARMADA_AGENT_PROFILE must be full or hardened, not $profile" ;;
+esac
+run_as=${ARMADA_AGENT_USER:-}
+case "$run_as" in
+  root|[!a-z_]*|*[!a-z0-9_-]*) fail "ARMADA_AGENT_USER must be an ordinary user's name (lower-case letters, digits, - and _)" ;;
 esac
 BIN=/usr/local/bin/armada-agent
 CONF_DIR=/etc/armada
@@ -76,7 +84,9 @@ command -v curl >/dev/null || fail "curl is required"
 os=$(uname -s | tr 'A-Z' 'a-z')
 case "$os" in
   linux) [ -n "$download_only" ] || command -v systemctl >/dev/null || fail "systemd is required (or install the agent manually)" ;;
-  darwin) [ "$profile" = full ] || fail "ARMADA_AGENT_PROFILE=hardened needs systemd (Linux)" ;;
+  darwin)
+    [ "$profile" = full ] || fail "ARMADA_AGENT_PROFILE=hardened needs systemd (Linux)"
+    [ -z "$run_as" ] || fail "ARMADA_AGENT_USER works on Linux only" ;;
   *) fail "unsupported system $os (install the agent manually)" ;;
 esac
 case "$(uname -m)" in
@@ -136,6 +146,12 @@ mkdir -p "$(dirname "$BIN")" # not there on a new Mac
 install -m 0755 "$tmp/armada-agent" "$BIN"
 mkdir -p "$CONF_DIR" "$STATE_DIR"
 chmod 0700 "$CONF_DIR" "$STATE_DIR"
+if [ -n "$run_as" ]; then
+  id "$run_as" >/dev/null 2>&1 ||
+    useradd --system --user-group --no-create-home --home-dir "$STATE_DIR" --shell /usr/sbin/nologin "$run_as" ||
+    fail "could not create the user $run_as"
+  mkdir -p "$STATE_DIR-helper" # the supervisor's; it must exist for the hardened profile
+fi
 
 log_files=
 [ "$os" = darwin ] && log_files=',
@@ -145,11 +161,14 @@ if [ ! -f "$CONF_DIR/agent.json" ]; then
   root_line=
   [ -z "$root" ] || root_line="
   \"release_root\": \"$root\","
+  run_as_line=
+  [ -z "$run_as" ] || run_as_line="
+  \"run_as\": \"$run_as\","
   cat > "$CONF_DIR/agent.json" <<JSON
 {
   "server_url": "$ARMADA_SERVER_URL",
   "enrollment_token": "$ARMADA_ENROLLMENT_TOKEN",
-  "state_dir": "$STATE_DIR",$root_line
+  "state_dir": "$STATE_DIR",$run_as_line$root_line
   "auto_update": true,
   "allow_reboot": true,
   "allow_exec": false$log_files
@@ -160,6 +179,9 @@ else
   echo "Keeping existing $CONF_DIR/agent.json"
   if [ -n "$root" ] && ! grep -q '"release_root"' "$CONF_DIR/agent.json"; then
     echo "armada install: warning: $CONF_DIR/agent.json doesn't pin the release root; add \"release_root\": \"$root\" to it" >&2
+  fi
+  if [ -n "$run_as" ] && ! grep -q '"run_as"' "$CONF_DIR/agent.json"; then
+    echo "armada install: warning: the agent still runs as root; add \"run_as\": \"$run_as\" to $CONF_DIR/agent.json, then: systemctl restart armada-agent" >&2
   fi
 fi
 
@@ -207,8 +229,8 @@ After=network-online.target
 ExecStart=/usr/local/bin/armada-agent -config /etc/armada/agent.json
 Restart=always
 RestartSec=10
-# The agent replaces its own binary on self-update and runs package hooks,
-# so it needs root. Narrow this down if your install hooks allow it.
+# Root is needed to run package install hooks and reload commands. With
+# run_as in the config, only the supervisor stays root.
 User=root
 
 [Install]
@@ -238,7 +260,7 @@ if [ "$profile" = hardened ]; then
 #   ReadWritePaths=/etc/kiosk /etc/mosquitto/certs
 [Service]
 ProtectSystem=strict
-ReadWritePaths=/var/lib/armada
+ReadWritePaths=/var/lib/armada -/var/lib/armada-helper
 ProtectHome=read-only
 PrivateTmp=yes
 NoNewPrivileges=yes
@@ -258,8 +280,9 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 # AF_NETLINK for network interface details; BLE goes through BlueZ over D-Bus (AF_UNIX).
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-# Reading root's files and logs, chown of certificates, ping, SMART (raw disk I/O).
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_NET_RAW CAP_SYS_RAWIO
+# Reading root's files and logs, chown of certificates, ping, SMART (raw disk I/O),
+# and starting the agent as another user (run_as).
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_NET_RAW CAP_SYS_RAWIO CAP_SETUID CAP_SETGID
 UMask=0077
 DROPIN
   echo "Using the hardened service profile: the agent can write only to $STATE_DIR and folders added"

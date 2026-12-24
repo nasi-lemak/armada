@@ -300,6 +300,15 @@ if [ "$1" = configure ]; then
 	mkdir -p /etc/armada /var/lib/armada
 	chmod 0700 /etc/armada /var/lib/armada
 	conf=/etc/armada/agent.json
+	run_as=${ARMADA_AGENT_USER:-}
+	case "$run_as" in
+	root | [!a-z_]* | *[!a-z0-9_-]*)
+		echo "armada-agent: ARMADA_AGENT_USER must be an ordinary user's name; the agent will run as root" >&2
+		run_as= ;;
+	esac
+	if [ -n "$run_as" ] && ! id "$run_as" >/dev/null 2>&1; then
+		useradd --system --user-group --no-create-home --home-dir /var/lib/armada --shell /usr/sbin/nologin "$run_as"
+	fi
 	if [ ! -f "$conf" ] && [ -n "${ARMADA_SERVER_URL:-}" ] && [ -n "${ARMADA_ENROLLMENT_TOKEN:-}" ]; then
 		root=${ARMADA_RELEASE_ROOT:-}
 		hex=${root#sha256:}
@@ -312,11 +321,14 @@ if [ "$1" = configure ]; then
 				root_line=
 				[ -z "$root" ] || root_line="
   \"release_root\": \"$root\","
+				run_as_line=
+				[ -z "$run_as" ] || run_as_line="
+  \"run_as\": \"$run_as\","
 				(umask 077 && cat >"$conf" <<JSON
 {
   "server_url": "${ARMADA_SERVER_URL%/}",
   "enrollment_token": "$ARMADA_ENROLLMENT_TOKEN",
-  "state_dir": "/var/lib/armada",$root_line
+  "state_dir": "/var/lib/armada",$run_as_line$root_line
   "auto_update": true,
   "allow_reboot": true,
   "allow_exec": false
@@ -344,7 +356,7 @@ exit 0
 const agentPostrm = `#!/bin/sh
 set -e
 if [ "$1" = purge ]; then
-	rm -rf /etc/armada /var/lib/armada
+	rm -rf /etc/armada /var/lib/armada /var/lib/armada-helper
 fi
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload >/dev/null || true

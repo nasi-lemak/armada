@@ -37,7 +37,9 @@ import (
 // HealthTimeout, the supervisor stops it and goes back to the slot that was
 // active, recording why. The agent that comes back reports the rollback.
 //
-// Only the supervisor writes slots.json; the agent writes activate.json
+// With run_as (helper.go) all of this is in the supervisor's own folder, and
+// the agent asks it to write there. Otherwise
+// only the supervisor writes slots.json; the agent writes activate.json
 // (then exits) and confirm.json (once per boot).
 
 // ExitRestart is the exit code with which the agent asks its supervisor to
@@ -152,7 +154,13 @@ type Supervisor struct {
 	// Launcher is this binary: the base slot, and the name slot binaries get.
 	Launcher string
 	Args     []string // the agent's command-line arguments
-	Env      []string // the agent's environment (default os.Environ)
+	// RunAs, if set, is the user the agent runs as (Linux). The supervisor
+	// then does the agent's root jobs (helper.go) and keeps its records in
+	// a folder of its own. LoadConfig reads the config, and the config
+	// file's contents; it is called each time the agent starts.
+	RunAs      string
+	LoadConfig func() (*Config, []byte, error)
+	Env        []string // the agent's environment (default os.Environ)
 	// Output receives the agent's standard output and error, a whole line
 	// per Write. It must be safe to use alongside Log's writer: wrap a
 	// shared writer with LockedWriter.
@@ -172,7 +180,8 @@ type Supervisor struct {
 	// from MinBackoff up to MaxBackoff; reset after it ran 5 minutes).
 	MinBackoff, MaxBackoff time.Duration
 
-	mu sync.Mutex // see LockedWriter
+	mu    sync.Mutex // see LockedWriter
+	split *split     // with RunAs
 }
 
 func (s *Supervisor) defaults() {
@@ -292,6 +301,19 @@ func (s *Supervisor) takeActivation(st *SlotState) {
 // Run supervises the agent until ctx is cancelled.
 func (s *Supervisor) Run(ctx context.Context) error {
 	s.defaults()
+	if s.RunAs != "" {
+		cfg, _, err := s.LoadConfig()
+		if err != nil {
+			return err
+		}
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+		if s.split, err = startSplit(ctx, cfg, s.Launcher, s.LoadConfig, s.Log); err != nil {
+			return err // never the agent as root instead
+		}
+		s.StateDir = s.split.h.dir
+	}
 	if err := os.MkdirAll(supervisorDir(s.StateDir), 0o700); err != nil {
 		return err
 	}
@@ -311,6 +333,18 @@ func (s *Supervisor) Run(ctx context.Context) error {
 
 	backoff := time.Duration(0)
 	for ctx.Err() == nil {
+		if s.split != nil {
+			// Before a candidate's boot is counted: a mistake in the config
+			// isn't the new agent's fault.
+			if err := s.split.reload(); err != nil {
+				backoff = min(max(backoff*2, s.MinBackoff), s.MaxBackoff)
+				s.Log.Error("can't start the agent with this config; will try again", "err", err, "retry_in", backoff)
+				if !sleepCtx(ctx, backoff) {
+					return nil
+				}
+				continue
+			}
+		}
 		s.takeActivation(st)
 		slot := st.Active
 		candidate := st.Pending != nil
@@ -408,7 +442,15 @@ func (s *Supervisor) runChild(ctx context.Context, exe, slot string, st *SlotSta
 		return -1, err
 	}
 	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
+	started := func(bool) {}
+	if s.split != nil {
+		if started, err = s.split.attach(cmd, &supervision{bootID: bootID, slot: slot, launcher: s.Launcher}); err != nil {
+			return -1, err
+		}
+	}
+	err = cmd.Start()
+	started(err == nil)
+	if err != nil {
 		return -1, err
 	}
 	copied := make(chan struct{})

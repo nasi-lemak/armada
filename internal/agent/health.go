@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -86,7 +87,11 @@ type healthRunner struct {
 	running    map[string]bool
 	jobTimeout time.Duration
 	log        *slog.Logger
+	command    commandRunner
 }
+
+// commandRunner runs a monitor's command.
+type commandRunner func(ctx context.Context, argv []string) (out string, code int, err error)
 
 // healthJobTimeout bounds how long a round of checks waits for one check.
 // Each check has its own, shorter, timeouts; this catches one that hangs
@@ -97,12 +102,29 @@ const healthJobTimeout = 2 * time.Minute
 func newHealthRunner(cfg HealthConfig) *healthRunner {
 	cfg.defaults()
 	h := &healthRunner{cfg: cfg, now: time.Now, results: map[string][]api.CheckResult{}, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1),
-		running: map[string]bool{}, jobTimeout: healthJobTimeout, log: slog.Default(),
+		running: map[string]bool{}, jobTimeout: healthJobTimeout, log: slog.Default(), command: (*localOps)(nil).exec,
 		heal: selfHealState{attempts: map[string][]time.Time{}, skipped: map[string]time.Time{}, settle: 5 * time.Second, apply: applyFix}}
 	if !cfg.Disabled {
 		h.builtins = platformChecks()
 	}
 	return h
+}
+
+// useRoot has r run what needs root: server-defined commands, fixes, and
+// the built-in checks in rootChecks.
+func (h *healthRunner) useRoot(r rootOps) {
+	h.command = r.exec
+	h.heal.apply = func(ctx context.Context, act api.SelfHealingAct) (string, error) {
+		if act.Type == api.FixRestartService {
+			return r.restartService(ctx, act.Service)
+		}
+		return runFix(ctx, act.Command, r.exec)
+	}
+	for i, b := range h.builtins {
+		if slices.Contains(rootChecks, b.name) {
+			h.builtins[i].run = func(ctx context.Context, _ *HealthConfig) []api.CheckResult { return r.healthCheck(ctx, b.name) }
+		}
+	}
 }
 
 // setMonitors replaces the server-defined checks.
@@ -155,7 +177,7 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 				return []api.CheckResult{{Name: "monitor " + m.Name, Kind: "command", Status: api.HealthUnknown,
 					Message: "command checks are disabled on this device (they need allow_exec: true in the agent config)"}}
 			}
-			return []api.CheckResult{runMonitor(ctx, m)}
+			return []api.CheckResult{runMonitor(ctx, m, h.command)}
 		}})
 	}
 	now := h.now()
@@ -288,7 +310,7 @@ func (h *healthRunner) snapshot() []api.CheckResult {
 
 // ---- server-defined monitors ----
 
-func runMonitor(ctx context.Context, m api.MonitorCheck) api.CheckResult {
+func runMonitor(ctx context.Context, m api.MonitorCheck, command commandRunner) api.CheckResult {
 	c := m.Check
 	timeout := time.Duration(c.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -307,7 +329,7 @@ func runMonitor(ctx context.Context, m api.MonitorCheck) api.CheckResult {
 	case "tcp":
 		checkTCP(ctx, c, &r)
 	case "command":
-		checkCommand(ctx, c, &r)
+		checkCommand(ctx, c, &r, command)
 	default:
 		r.Status, r.Message = api.HealthUnknown, "unsupported check type "+c.Type
 	}
@@ -395,8 +417,8 @@ func checkTCP(ctx context.Context, c api.CheckSpec, r *api.CheckResult) {
 	r.Status, r.Message = api.HealthOK, fmt.Sprintf("%s reachable in %.0f ms", c.Target, ms)
 }
 
-func checkCommand(ctx context.Context, c api.CheckSpec, r *api.CheckResult) {
-	out, code, err := runCommand(ctx, c.Command, nil)
+func checkCommand(ctx context.Context, c api.CheckSpec, r *api.CheckResult, command commandRunner) {
+	out, code, err := command(ctx, c.Command)
 	msg := firstLine(out)
 	if i := strings.IndexByte(msg, '|'); i >= 0 { // drop Nagios perfdata
 		msg = strings.TrimSpace(msg[:i])

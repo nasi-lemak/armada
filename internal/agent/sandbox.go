@@ -120,6 +120,9 @@ func doctorSandbox(cfg *Config, p sandboxProps) []DoctorCheck {
 	}
 	const title = "Service sandbox"
 	need := map[string]string{cfg.StateDir: "the state directory"}
+	if cfg.RunAs != "" {
+		need[cfg.rootDir()] = "the supervisor's folder"
+	}
 	for _, name := range sortedKeysOf(cfg.ManagedConfig) {
 		need[cfg.ManagedConfig[name].Dir] = "managed_config " + name
 	}

@@ -79,7 +79,10 @@ func Doctor(ctx context.Context, cfg *Config, configPath string) []DoctorCheck {
 	// State directory: holds the device key.
 	st, stateOK := doctorStateDir(cfg.StateDir, add)
 
-	doctorSelfUpdate(cfg.StateDir, time.Now(), add)
+	if cfg.RunAs != "" {
+		doctorSplit(cfg, add)
+	}
+	doctorSelfUpdate(cfg.rootDir(), time.Now(), add)
 	doctorTrust(cfg, time.Now(), add)
 
 	// Enrollment.

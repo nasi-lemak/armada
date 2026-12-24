@@ -95,27 +95,69 @@ func run() (err error) {
 		}()
 	}
 
-	cfg, err := agent.LoadConfig(*configPath)
+	// The config with flags and environment applied, and the file it is from.
+	load := func() (*agent.Config, []byte, error) {
+		raw, err := os.ReadFile(*configPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+		cfg, err := agent.ParseConfig(raw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse %s: %w", *configPath, err)
+		}
+		return cfg, raw, nil
+	}
+	if supervised {
+		// Running as an ordinary user, the agent can't read the config: the
+		// supervisor hands it over.
+		helper, err := agent.ConnectHelper()
+		if err != nil {
+			return err
+		}
+		if helper != nil {
+			load = func() (*agent.Config, []byte, error) {
+				cfg, err := helper.Config()
+				return cfg, nil, err
+			}
+		}
+	}
+	loadFile := load
+	load = func() (*agent.Config, []byte, error) {
+		cfg, raw, err := loadFile()
+		if err != nil {
+			return nil, nil, err
+		}
+		if *serverURL != "" {
+			cfg.ServerURL = *serverURL
+		}
+		if *token != "" {
+			cfg.EnrollmentToken = *token
+		}
+		if *stateDir != "" {
+			cfg.StateDir = *stateDir
+		}
+		if *name != "" {
+			cfg.Name = *name
+		}
+		return cfg, raw, nil
+	}
+	cfg, _, err := load()
 	if err != nil {
 		return err
-	}
-	if *serverURL != "" {
-		cfg.ServerURL = *serverURL
-	}
-	if *token != "" {
-		cfg.EnrollmentToken = *token
-	}
-	if *stateDir != "" {
-		cfg.StateDir = *stateDir
-	}
-	if *name != "" {
-		cfg.Name = *name
 	}
 	if *doctor {
 		return runDoctor(cfg, *configPath)
 	}
+	if *once && cfg.RunAs == "" && agent.IsSplit(cfg.StateDir) {
+		return errors.New("run_as was removed from the config, but the agent's service hasn't started since; restart it first")
+	}
+	if !supervised && cfg.RunAs == "" {
+		if err := agent.EndSplit(cfg.StateDir, log); err != nil {
+			return fmt.Errorf("go back to an agent that runs as root: %w", err)
+		}
+	}
 	if !supervised && !*once && !*noSupervise {
-		return supervise(cfg, out, *jsonLogs, service)
+		return supervise(cfg, load, out, *jsonLogs, service)
 	}
 	a, err := agent.New(cfg, log)
 	if err != nil {
@@ -159,7 +201,7 @@ func run() (err error) {
 
 // supervise runs the agent as a child process from its current slot and
 // keeps self-updates safe (internal/agent/supervisor.go).
-func supervise(cfg *agent.Config, out io.Writer, jsonLogs bool, service bool) error {
+func supervise(cfg *agent.Config, load func() (*agent.Config, []byte, error), out io.Writer, jsonLogs bool, service bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -168,7 +210,7 @@ func supervise(cfg *agent.Config, out io.Writer, jsonLogs bool, service bool) er
 		exe = real
 	}
 	s := &agent.Supervisor{StateDir: cfg.StateDir, Launcher: exe, Args: os.Args[1:],
-		HealthTimeout: cfg.SelfUpdateHealthTimeout.Duration}
+		HealthTimeout: cfg.SelfUpdateHealthTimeout.Duration, RunAs: cfg.RunAs, LoadConfig: load}
 	s.Output = s.LockedWriter(out)
 	var h slog.Handler = slog.NewTextHandler(s.Output, nil)
 	if jsonLogs {

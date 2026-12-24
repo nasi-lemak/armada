@@ -25,7 +25,9 @@ func TestMonitorChecks(t *testing.T) {
 	}))
 	defer web.Close()
 	ctx := context.Background()
-	run := func(c api.CheckSpec) api.CheckResult { return runMonitor(ctx, api.MonitorCheck{Name: "t", Check: c}) }
+	run := func(c api.CheckSpec) api.CheckResult {
+		return runMonitor(ctx, api.MonitorCheck{Name: "t", Check: c}, (*localOps)(nil).exec)
+	}
 
 	if r := run(api.CheckSpec{Type: "http", Target: web.URL, Contains: `"db":"up"`}); r.Status != api.HealthOK {
 		t.Fatalf("http ok: %+v", r)

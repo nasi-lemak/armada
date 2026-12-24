@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -65,20 +64,25 @@ func (m ManagedCert) validate(name string) error {
 }
 
 // certReports describes every managed certificate.
-func (a *Agent) certReports() []api.CertReport {
+func (a *Agent) certReports(ctx context.Context) []api.CertReport {
 	if len(a.cfg.ManagedCerts) == 0 {
 		return []api.CertReport{} // none: the server forgets any it knew
 	}
-	names := make([]string, 0, len(a.cfg.ManagedCerts))
-	for n := range a.cfg.ManagedCerts {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	out := make([]api.CertReport, 0, len(names))
-	for _, n := range names {
-		out = append(out, inspectCert(n, a.cfg.ManagedCerts[n]))
+	out, err := a.root().certReports(ctx)
+	if err != nil {
+		for _, n := range sortedKeysOf(a.cfg.ManagedCerts) {
+			out = append(out, api.CertReport{Target: n, Error: err.Error()})
+		}
 	}
 	return out
+}
+
+func (o *localOps) certReports(context.Context) ([]api.CertReport, error) {
+	out := make([]api.CertReport, 0, len(o.cfg.ManagedCerts))
+	for _, n := range sortedKeysOf(o.cfg.ManagedCerts) {
+		out = append(out, inspectCert(n, o.cfg.ManagedCerts[n]))
+	}
+	return out, nil
 }
 
 func inspectCert(name string, m ManagedCert) api.CertReport {
@@ -106,14 +110,14 @@ func inspectCert(name string, m ManagedCert) api.CertReport {
 	return r
 }
 
-func (a *Agent) pendingKeyPath(target, renewal string) string {
-	return filepath.Join(a.cfg.StateDir, "certs", target+"."+renewal+".key")
+func (o *localOps) pendingKeyPath(target, renewal string) string {
+	return filepath.Join(o.dir, "certs", target+"."+renewal+".key")
 }
 
 // certCSR makes a new key and CSR for a managed certificate. The key waits
-// in the agent's state directory until the signed certificate arrives.
-func (a *Agent) certCSR(spec api.CertCSRSpec) (string, error) {
-	if _, ok := a.cfg.ManagedCerts[spec.Target]; !ok {
+// in the state directory (or the supervisor's folder) until the signed certificate arrives.
+func (o *localOps) certCSR(_ context.Context, spec api.CertCSRSpec) (string, error) {
+	if _, ok := o.cfg.ManagedCerts[spec.Target]; !ok {
 		return "", fmt.Errorf("no managed_certs entry named %q on this device", spec.Target)
 	}
 	if !safeName(spec.Target) || !safeName(spec.RenewalID) {
@@ -131,7 +135,7 @@ func (a *Agent) certCSR(spec api.CertCSRSpec) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(a.cfg.StateDir, "certs")
+	dir := filepath.Join(o.dir, "certs")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -140,7 +144,7 @@ func (a *Agent) certCSR(spec api.CertCSRSpec) (string, error) {
 	for _, p := range old {
 		os.Remove(p)
 	}
-	if err := writeFileSafe(a.pendingKeyPath(spec.Target, spec.RenewalID), pemKey, 0o600, -1, -1); err != nil {
+	if err := writeFileSafe(o.pendingKeyPath(spec.Target, spec.RenewalID), pemKey, 0o600, -1, -1); err != nil {
 		return "", err
 	}
 	return string(csr), nil
@@ -148,15 +152,15 @@ func (a *Agent) certCSR(spec api.CertCSRSpec) (string, error) {
 
 // certInstall installs a signed certificate with its pending key, reloads
 // the service and checks it, putting the previous files back on failure.
-func (a *Agent) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api.CertInfo, error) {
-	m, ok := a.cfg.ManagedCerts[spec.Target]
+func (o *localOps) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api.CertInfo, error) {
+	m, ok := o.cfg.ManagedCerts[spec.Target]
 	if !ok {
 		return nil, fmt.Errorf("no managed_certs entry named %q on this device", spec.Target)
 	}
 	if !safeName(spec.Target) || !safeName(spec.RenewalID) {
 		return nil, errors.New("invalid target or renewal id")
 	}
-	keyPath := a.pendingKeyPath(spec.Target, spec.RenewalID)
+	keyPath := o.pendingKeyPath(spec.Target, spec.RenewalID)
 	keyPEM, err := os.ReadFile(keyPath)
 	if err != nil {
 		return nil, errors.New("the key for this request isn't on the device any more (a newer CSR replaced it?); request a new CSR")
@@ -241,14 +245,14 @@ func (a *Agent) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api
 		}
 	}
 	check := func() error {
-		if err := a.reloadCert(ctx, spec.Target, m); err != nil {
+		if err := o.reloadCert(ctx, spec.Target, m); err != nil {
 			return err
 		}
 		return verifyServing(ctx, m.VerifyAddress, leaf)
 	}
 	if err := check(); err != nil {
 		restore()
-		if rerr := a.reloadCert(ctx, spec.Target, m); rerr != nil {
+		if rerr := o.reloadCert(ctx, spec.Target, m); rerr != nil {
 			return nil, fmt.Errorf("%v; previous certificate restored, but reloading it also failed: %v", err, rerr)
 		}
 		return nil, fmt.Errorf("%v; previous certificate restored", err)
@@ -259,7 +263,7 @@ func (a *Agent) certInstall(ctx context.Context, spec api.CertInstallSpec) (*api
 	return &info, nil
 }
 
-func (a *Agent) reloadCert(ctx context.Context, target string, m ManagedCert) error {
+func (o *localOps) reloadCert(ctx context.Context, target string, m ManagedCert) error {
 	if len(m.ReloadCommand) == 0 {
 		return nil
 	}
@@ -358,7 +362,7 @@ func (a *Agent) runCertAction(ctx context.Context, act api.Action) (status, out 
 		if err := json.Unmarshal([]byte(act.Args[0]), &spec); err != nil {
 			return api.ActionFailed, "malformed CSR request"
 		}
-		csr, err := a.certCSR(spec)
+		csr, err := a.root().certCSR(ctx, spec)
 		if err != nil {
 			return api.ActionFailed, err.Error()
 		}
@@ -368,7 +372,7 @@ func (a *Agent) runCertAction(ctx context.Context, act api.Action) (status, out 
 		if err := json.Unmarshal([]byte(act.Args[0]), &spec); err != nil {
 			return api.ActionFailed, "malformed install request"
 		}
-		info, err := a.certInstall(ctx, spec)
+		info, err := a.root().certInstall(ctx, spec)
 		if err != nil {
 			return api.ActionFailed, err.Error()
 		}

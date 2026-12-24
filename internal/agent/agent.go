@@ -83,6 +83,9 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	if cfg.RunAs != "" && cfg.helper == nil {
+		return nil, errors.New("run_as needs the supervisor, started as root (not -once or -no-supervisor)")
+	}
 	st, err := loadState(cfg.StateDir, log)
 	if err != nil {
 		return nil, fmt.Errorf("load state: %w", err)
@@ -104,14 +107,9 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 	if cfg.Peripherals != nil {
 		a.gw = newGateway(a, cfg.Peripherals)
 	}
-	a.Reboot = func(ctx context.Context) error {
-		cctx, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		out, code, err := runCommand(cctx, a.cfg.RebootCommand, nil)
-		if err != nil || code != 0 {
-			return errors.New(describeRun(out, code, err))
-		}
-		return nil
+	a.Reboot = func(ctx context.Context) error { return a.root().reboot(ctx) }
+	if h := cfg.helper; h != nil {
+		a.health.useRoot(h)
 	}
 	a.client, err = newClient(cfg, func() string { return a.state.get().DeviceKey })
 	if err != nil {
@@ -325,7 +323,7 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 		Status:       status,
 		Health:       a.health.snapshot(),
 		Config:       a.configReport(),
-		Certs:        a.certReports(),
+		Certs:        a.certReports(ctx),
 	}
 	if a.gw != nil {
 		req.Peripherals = a.gw.reports()
@@ -404,18 +402,8 @@ func (a *Agent) packageVersions(ctx context.Context) map[string]string {
 	st := a.state.get()
 	out := map[string]string{api.AgentPackage: Version}
 	for name, p := range a.cfg.Packages {
-		if len(p.VersionCommand) > 0 {
-			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			outp, code, err := runCommand(cctx, p.VersionCommand, nil)
-			cancel()
-			if err == nil && code == 0 {
-				if v := firstLine(outp); v != "" {
-					out[name] = v
-					continue
-				}
-			}
-		} else if p.Deploy != nil {
-			if v := p.Deploy.currentVersion(); v != "" {
+		if len(p.VersionCommand) > 0 || p.Deploy != nil {
+			if v := a.root().packageVersion(ctx, name); v != "" {
 				out[name] = v
 				continue
 			}
@@ -659,11 +647,7 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 // verifyLegacy checks a release against the server's signing key (pinned
 // in the configuration or taken at enrollment): devices without a release
 // root.
-func (a *Agent) verifyLegacy(u api.UpdateInstruction) error {
-	pubB64 := a.cfg.SigningPublicKey
-	if pubB64 == "" {
-		pubB64 = a.state.get().SigningPublicKey
-	}
+func verifyLegacy(u api.UpdateInstruction, pubB64 string) error {
 	pub, err := base64.StdEncoding.DecodeString(pubB64)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return errors.New("no valid release-signing key; refusing to install")
@@ -693,12 +677,8 @@ func fileSHA256(path string) (string, int64, error) {
 // back on failure. It returns the final update status and a message.
 func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, downloaded string) (string, string) {
 	pc := a.cfg.Packages[u.Package]
-	pkgDir := filepath.Join(a.cfg.StateDir, "packages", safeFileName(u.Package))
-	if err := os.MkdirAll(pkgDir, 0o700); err != nil {
-		return api.UpdateFailed, err.Error()
-	}
-	artifact := filepath.Join(pkgDir, safeFileName(u.Version)+pc.artifactExt())
-	if err := os.Rename(downloaded, artifact); err != nil {
+	artifact, err := a.root().stage(ctx, u, downloaded)
+	if err != nil {
 		return api.UpdateFailed, err.Error()
 	}
 	if err := fault("stage"); err != nil {
@@ -714,14 +694,7 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if v := a.packageVersions(ctx)[u.Package]; v != "" && v != prev.Version && v != u.Version {
 		prevVersion, prevArtifact = v, ""
 	}
-	env := []string{
-		"ARMADA_PACKAGE=" + u.Package,
-		"ARMADA_VERSION=" + u.Version,
-		"ARMADA_ARTIFACT=" + artifact,
-		"ARMADA_PREVIOUS_VERSION=" + prevVersion,
-		"ARMADA_PREVIOUS_ARTIFACT=" + prevArtifact,
-	}
-	timeout := a.cfg.CommandTimeout.Duration
+	req := hookRequest{Package: u.Package, Version: u.Version, PreviousVersion: prevVersion, Artifact: artifact, PreviousArtifact: prevArtifact}
 
 	switched := true // whether the device may run something new
 	fail := func(why string) (string, string) {
@@ -739,15 +712,16 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		}
 		// The rollback runs even if the install was interrupted (agent
 		// stopping, context cancelled): it gets its own time limit.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.CommandTimeout.Duration)
 		defer cancel()
 		if pc.Deploy != nil {
-			if err := a.deployRollback(cctx, pc.Deploy, prevVersion, env); err != nil {
+			if err := a.root().deployRollback(cctx, req); err != nil {
 				return api.UpdateFailed, why + "; rollback also failed: " + err.Error()
 			}
 			return api.UpdateRolledBack, why + "; rolled back to " + prevVersion
 		}
-		out, code, err := runCommand(cctx, pc.RollbackCommand, env)
+		req.Hook = hookRollback
+		out, code, err := a.root().hook(cctx, req)
 		if err != nil || code != 0 {
 			return api.UpdateFailed, why + "; rollback also failed: " + describeRun(out, code, err)
 		}
@@ -758,19 +732,16 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		return fail("install failed: " + err.Error())
 	}
 	if pc.Deploy != nil {
-		var err error
-		if switched, err = a.deployInstall(ctx, pc.Deploy, u.Version, artifact, env); err != nil {
+		if switched, err = a.root().deployInstall(ctx, req); err != nil {
 			return fail("install failed at " + err.Error())
 		}
 	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
 	var out string
 	var code int
-	var err error
 	if pc.Deploy == nil {
-		out, code, err = runCommand(cctx, pc.installArgv(artifact), env)
+		req.Hook = hookInstall
+		out, code, err = a.root().hook(ctx, req)
 	}
-	cancel()
 	var restartNote string
 	if err == nil && code != 0 {
 		ok, restart := pc.installOutcome(code)
@@ -808,12 +779,12 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		}
 		return "", "" // reported after the reboot
 	}
-	if ok, last := a.runHealth(ctx, pc, env); !ok {
+	if ok, last := a.runHealth(ctx, pc, req); !ok {
 		return fail(fmt.Sprintf("health check failed after %d attempts: %s", pc.HealthRetries, last))
 	}
 	// Success is reported only once it is recorded: the record is what the
 	// next update's rollback relies on.
-	var stale string
+	var stale, staleVersion string
 	record := func(s *State) {
 		old := s.Installed[u.Package]
 		s.Installed[u.Package] = InstalledPackage{
@@ -821,9 +792,9 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 			PreviousVersion: prevVersion, PreviousArtifact: prevArtifact,
 		}
 		// Keep the current and previous artifacts for rollback scripts; drop older ones.
-		stale = ""
+		stale, staleVersion = "", ""
 		if old.PreviousArtifact != "" && old.PreviousArtifact != artifact && old.PreviousArtifact != old.Artifact {
-			stale = old.PreviousArtifact
+			stale, staleVersion = old.PreviousArtifact, old.PreviousVersion
 		}
 	}
 	for attempt := range 3 {
@@ -843,18 +814,18 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 			"the next update may not be able to roll back to it: free disk space in the state directory and retry", u.Version, err)
 	}
 	if stale != "" {
-		os.Remove(stale) // only once the new record no longer needs it
-		os.Remove(stale + ".log")
+		// Only once the new record no longer needs it.
+		a.root().dropArtifact(ctx, u.Package, staleVersion, stale)
 	}
 	if pc.Deploy != nil {
-		pc.Deploy.deployCleanup(prevVersion)
+		a.root().deployCleanup(ctx, req)
 		return api.UpdateSucceeded, "installed " + u.Version + " in " + filepath.Join(pc.Deploy.releases(), u.Version)
 	}
 	return api.UpdateSucceeded, "installed " + u.Version + restartNote
 }
 
 // runHealth runs a package's health command with retries.
-func (a *Agent) runHealth(ctx context.Context, pc PackageConfig, env []string) (bool, string) {
+func (a *Agent) runHealth(ctx context.Context, pc PackageConfig, req hookRequest) (bool, string) {
 	if len(pc.HealthCommand) == 0 && pc.Deploy == nil {
 		return true, ""
 	}
@@ -875,9 +846,8 @@ func (a *Agent) runHealth(ctx context.Context, pc PackageConfig, env []string) (
 				return true, ""
 			}
 		}
-		cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
-		out, code, err := runCommand(cctx, pc.HealthCommand, env)
-		cancel()
+		req.Hook = hookHealth
+		out, code, err := a.root().hook(ctx, req)
 		if err == nil && code == 0 {
 			return true, ""
 		}
@@ -922,14 +892,12 @@ func (a *Agent) finishRebootUpdate(ctx context.Context) {
 		report(api.UpdateRolledBack, fmt.Sprintf("device booted %s instead of %s (the bootloader fell back to the previous image)", orUnknown(cur), p.Version), false)
 		return
 	}
-	env := []string{"ARMADA_PACKAGE=" + p.Package, "ARMADA_VERSION=" + p.Version, "ARMADA_ARTIFACT=" + p.Artifact,
-		"ARMADA_PREVIOUS_VERSION=" + p.PreviousVersion, "ARMADA_PREVIOUS_ARTIFACT=" + p.PreviousArtifact}
-	if healthy, last := a.runHealth(ctx, pc, env); !healthy {
+	req := hookRequest{Package: p.Package, Version: p.Version, PreviousVersion: p.PreviousVersion, Artifact: p.Artifact, PreviousArtifact: p.PreviousArtifact}
+	if healthy, last := a.runHealth(ctx, pc, req); !healthy {
 		msg := fmt.Sprintf("health check failed after reboot: %s", last)
 		if len(pc.RollbackCommand) > 0 {
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.CommandTimeout.Duration)
-			out, code, err := runCommand(cctx, pc.RollbackCommand, env)
-			cancel()
+			req.Hook = hookRollback
+			out, code, err := a.root().hook(context.WithoutCancel(ctx), req)
 			if err != nil || code != 0 {
 				report(api.UpdateFailed, msg+"; rollback failed: "+describeRun(out, code, err), false)
 				return
@@ -941,9 +909,8 @@ func (a *Agent) finishRebootUpdate(ctx context.Context) {
 		return
 	}
 	if len(pc.ConfirmCommand) > 0 {
-		cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
-		out, code, err := runCommand(cctx, pc.ConfirmCommand, env)
-		cancel()
+		req.Hook = hookConfirm
+		out, code, err := a.root().hook(ctx, req)
 		if err != nil || code != 0 {
 			report(api.UpdateFailed, "could not confirm the new image (it may be reverted on the next boot): "+describeRun(out, code, err), false)
 			return
@@ -1033,9 +1000,8 @@ func (a *Agent) selfUpdate(ctx context.Context, u api.UpdateInstruction, downloa
 // request, and the request before the restart, so whatever happens next the
 // agent that runs afterwards knows what was attempted.
 func (a *Agent) selfUpdateSlot(ctx context.Context, u api.UpdateInstruction, downloaded string) error {
-	slot := a.sup.targetSlot(a.cfg.StateDir)
-	exe := slotExe(a.cfg.StateDir, slot, a.sup.exeName())
-	if err := copyExeDurable(downloaded, exe); err != nil {
+	slot, exe, err := a.root().stageAgent(ctx, u, downloaded)
+	if err != nil {
 		return fmt.Errorf("stage new binary: %w", err)
 	}
 	os.Remove(downloaded)
@@ -1062,7 +1028,7 @@ func (a *Agent) selfUpdateSlot(ctx context.Context, u api.UpdateInstruction, dow
 		a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
 		return err
 	}
-	if err := writeJSONDurable(activationPath(a.cfg.StateDir), activation{Slot: slot, Version: u.Version, FromVersion: Version,
+	if err := a.root().activate(ctx, activation{Slot: slot, Version: u.Version, FromVersion: Version,
 		DeploymentID: u.DeploymentID, ReleaseID: u.ReleaseID, RequestedAt: now}); err != nil {
 		a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
 		return fmt.Errorf("request activation: %w", err)
@@ -1084,7 +1050,7 @@ func (a *Agent) checkSelfUpdateOnStart() error {
 			return nil // the candidate: confirmed after the first heartbeat
 		}
 		msg := fmt.Sprintf("agent is running %s after attempting update to %s", Version, p.Version)
-		if st, err := ReadSlotState(a.cfg.StateDir); err == nil && st != nil && st.Last != nil &&
+		if st, err := a.root().slotState(context.Background()); err == nil && st != nil && st.Last != nil &&
 			st.Last.Version == p.Version && st.Last.Status == "rolled_back" {
 			msg = st.Last.Message
 		}
@@ -1134,7 +1100,7 @@ func (a *Agent) confirmSelfUpdate() {
 			// Tell the supervisor this boot works, before reporting success:
 			// if this write fails, the supervisor rolls back after the
 			// health timeout and the report must not say "succeeded".
-			if err := a.sup.confirm(a.cfg.StateDir, Version); err != nil {
+			if err := a.root().confirmBoot(context.Background(), Version); err != nil {
 				a.log.Error("could not confirm this agent to its supervisor; will retry", "err", err)
 				return
 			}
@@ -1202,10 +1168,8 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 			return
 		}
 		result(api.ActionSucceeded, 0, "rebooting")
-		cctx, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		if out, code, err := runCommand(cctx, a.cfg.RebootCommand, nil); err != nil || code != 0 {
-			a.log.Error("reboot command failed", "out", describeRun(out, code, err))
+		if err := a.root().reboot(ctx); err != nil {
+			a.log.Error("reboot command failed", "err", err)
 		}
 	case api.ActionRestartAgent:
 		result(api.ActionSucceeded, 0, "restarting agent")
@@ -1219,7 +1183,7 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 		}
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		out, err := a.collectLogs(cctx, act.Args)
+		out, err := a.root().collectLogs(cctx, act.Args)
 		if err != nil {
 			result(api.ActionFailed, 1, err.Error())
 			return
@@ -1232,7 +1196,7 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 		}
 		cctx, cancel := context.WithTimeout(ctx, a.cfg.CommandTimeout.Duration)
 		defer cancel()
-		out, code, err := runCommand(cctx, act.Args, nil)
+		out, code, err := a.root().exec(cctx, act.Args)
 		if err != nil {
 			result(api.ActionFailed, code, describeRun(out, code, err))
 			return
@@ -1249,7 +1213,7 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 		}
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		img, how, err := captureScreen(cctx, a.cfg.ScreenshotCommand)
+		img, how, err := a.root().screenshot(cctx)
 		if err != nil {
 			result(api.ActionFailed, 1, "could not capture the screen: "+err.Error())
 			return

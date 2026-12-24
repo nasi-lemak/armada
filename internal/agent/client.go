@@ -58,9 +58,12 @@ func newClient(cfg *Config, key func() string) (*client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.CACert != "" {
-		pem, err := os.ReadFile(cfg.CACert)
-		if err != nil {
-			return nil, fmt.Errorf("read ca_cert: %w", err)
+		pem := cfg.caPEM
+		if pem == nil {
+			var err error
+			if pem, err = os.ReadFile(cfg.CACert); err != nil {
+				return nil, fmt.Errorf("read ca_cert: %w", err)
+			}
 		}
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {

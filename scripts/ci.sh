@@ -85,6 +85,20 @@ job_go() {
 	CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./... || rc=1
 	endgroup
 
+	# Tests that start the agent as another user need root (as root, the
+	# step above ran them).
+	if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then
+		group "Tests of an agent that isn't root (sudo)"
+		if sudo -n true 2>/dev/null; then
+			test_split || rc=1
+		elif [ "${CI_STRICT:-}" = 1 ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+			fail "these tests need sudo without a password"; rc=1
+		else
+			echo "SKIPPED: they need root (or sudo without a password)"
+		fi
+		endgroup
+	fi
+
 	group "Cross-compile agents"
 	make --no-print-directory agents GO=go || rc=1
 	endgroup
@@ -96,6 +110,25 @@ job_go() {
 		GOOS=${p%/*} GOARCH=${p#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/... || { fail "build for $p"; rc=1; }
 	done
 	endgroup
+	return $rc
+}
+
+# Everything is built here, so root leaves nothing in the build cache.
+test_split() {
+	local d v rc
+	d=$(mktemp -d) && chmod 755 "$d" || return 1
+	for v in 1.0.0 2.0.0; do
+		CGO_ENABLED=0 go build -ldflags "-X github.com/nasi-lemak/armada/internal/agent.Version=$v" -o "$d/armada-agent-$v" ./cmd/armada-agent || return 1
+	done
+	CGO_ENABLED=1 go test -race -c -o "$d/agent.test" ./internal/agent || return 1
+	(cd internal/agent && sudo -n env ARMADA_TEST_AGENTS="$d" "$d/agent.test" -test.v -test.count=1 -test.timeout 5m -test.run Split) >"$d/out" 2>&1
+	rc=$?
+	grep -E '^\s*--- |^(ok|FAIL|PASS|panic)' "$d/out"
+	if [ $rc != 0 ]; then cat "$d/out"; fi
+	if ! grep -q -- '--- PASS: TestSplitEndToEnd' "$d/out" || grep -q -- '--- SKIP' "$d/out"; then
+		fail "tests of an agent that isn't root didn't all run"; rc=1
+	fi
+	rm -rf "$d"
 	return $rc
 }
 
