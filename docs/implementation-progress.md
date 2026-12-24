@@ -9,6 +9,30 @@ Phases 1 (P0), 2 (P2 security; P2-7b deferred) and 3 (production verification, e
 
 ## Log
 
+### 2026-12-24 — P2-10b An agent that isn't root (Linux, opt-in; done)
+
+- **What changed:** `run_as` in the config (`ARMADA_AGENT_USER` when installing). The supervisor
+  stays root, starts the agent as that user and does its root jobs over a socket pair. It reads the
+  config itself, checks every release against its own trust on its own copy, and keeps artifacts,
+  slots and trust in `/var/lib/armada-helper`. Devices move over and back without enrolling again.
+  Doctor checks the setup. See [ADR-7](architecture.md) and [agent.md](agent.md#an-agent-that-isnt-root).
+- **Bugs found on the way:**
+  - with no `state_dir` in the config, the supervisor and the agent used different folders, so a
+    self-update was never tried. The installers always write one (`TestParseConfigStateDir`);
+  - going back to root, interrupted, with `run_as` then restored, could lose the device's identity or
+    bring back an old state later (`TestSplitAfterInterruptedEnd`, failed before the fix);
+  - in the hardened profile the agent couldn't start: with `User=` (even `root`) and a system call
+    filter, systemd drops `CAP_SETUID`. Only the real-systemd run showed it (51673131168). The unit no
+    longer sets `User=`; it sets root's `HOME` and so on itself.
+- **Verified:** `internal/agent/split_linux_test.go` with the real binary, a real server and a real
+  unprivileged user, and a hostile agent speaking the protocol; CI runs it as root with the race
+  detector. 13 checks were removed one at a time on scratch copies, and a test failed each time.
+  Platforms run 51674133006: install, restart, self-update, rollback of a crashing release and
+  return to root, with the full and the hardened profile; the agent's process has no capabilities.
+- **Not verified:** physical devices; peripherals (serial, USB, Bluetooth) as the agent's user; real
+  products' package hooks; review by someone else.
+- **Not done:** macOS and Windows; `run_as` isn't the default.
+
 ### 2026-12-22 — The Android agent runs on real Android (emulators)
 
 - **New:** `TestAndroid` (`internal/platformtest`, `scripts/android-emulator.sh`), run by the Platforms

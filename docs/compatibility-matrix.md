@@ -17,7 +17,7 @@ Nothing is listed above the level it reached. Last updated 2026-12-22.
 
 | Platform | Build | Unit | Integration | VM (install, service, self-update) | Physical | Notes |
 |---|---|---|---|---|---|---|
-| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest (full and hardened profiles) | — | Reference platform. Hardened systemd profile (P2-10) VM-tested: install, self-update, rollback, sandbox containment (run 48672965286). Supervisor + broken-release rollback and migration from a pre-supervisor agent verified with real binaries (platform test, direct mode) in development. |
+| Linux amd64 (systemd) | ✅ | ✅ | ✅ | ✅ ubuntu-latest (full and hardened profiles, each also with an agent that isn't root) | — | Reference platform. Hardened systemd profile (P2-10) VM-tested: install, self-update, rollback, sandbox containment (run 48672965286). `run_as` (P2-10b) VM-tested with both profiles: install, self-update, rollback, back to root (run 51674133006, Ubuntu 26.04, systemd 259). Supervisor + broken-release rollback and migration from a pre-supervisor agent verified with real binaries (platform test, direct mode) in development. |
 | Linux arm64 | ✅ | ✅ native (every Go test) | ✅ | ✅ ubuntu-24.04-arm | — | Install, restart, self-update and supervisor rollback, and the whole Go suite on GitHub's arm64 runner (Platforms run 48842152245). Not run on a Raspberry Pi or other ARM board. |
 | Linux armv7 (Raspberry Pi 32-bit) | ✅ | — | — | — | — | |
 | Linux 386, riscv64 | ✅ | — | — | — | — | |
