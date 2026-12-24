@@ -24,6 +24,9 @@ Phases 1 (P0), 2 (P2 security; P2-7b deferred) and 3 (production verification, e
   - in the hardened profile the agent couldn't start: with `User=` (even `root`) and a system call
     filter, systemd drops `CAP_SETUID`. Only the real-systemd run showed it (51673131168). The unit no
     longer sets `User=`; it sets root's `HOME` and so on itself.
+- **A test that depended on the hour:** `TestForecastLeakAndWear` expected a warning for a forecast
+  that lands on the 30-day "critical" threshold when it starts at 22:00 or 23:00 UTC. Its example is
+  now 38 to 39 days out at every hour, with a tighter tolerance. The product was right.
 - **Verified:** `internal/agent/split_linux_test.go` with the real binary, a real server and a real
   unprivileged user, and a hostile agent speaking the protocol; CI runs it as root with the race
   detector. 13 checks were removed one at a time on scratch copies, and a test failed each time.

@@ -148,13 +148,13 @@ func TestForecastLeakAndWear(t *testing.T) {
 	for ; e.clock.Before(start.Add(30 * 24 * time.Hour)); e.clock = e.clock.Add(3 * time.Hour) {
 		d := e.clock.Sub(start).Hours() / 24
 		// Restarted on day 25, leaking 3% a day since; before that it leaked
-		// faster. Wear rises 1% every 4 days from 85%.
+		// faster. Wear rises 1% every 4 days from 83%.
 		mem := 90 - 6*d
 		if d >= 25 {
 			mem = 80 - 3*(d-25)
 		}
 		mem = math.Max(mem, 5) + math.Sin(float64(i))
-		wear := 85 + math.Floor(d/4)
+		wear := 83 + math.Floor(d/4)
 		e.heartbeat(t, []api.CheckResult{
 			{Name: "memory", Kind: "memory", Unit: "% available", Value: &mem, Status: api.HealthOK},
 			{Name: "storage /dev/nvme0n1", Kind: "storage", Unit: "% life used", Value: &wear, Status: api.HealthOK},
@@ -176,10 +176,11 @@ func TestForecastLeakAndWear(t *testing.T) {
 	if f, ok := by["memory"]; ok {
 		t.Errorf("memory forecast should be beyond the horizon after the restart: %+v", f)
 	}
-	// Wear: 92% used, 0.25%/day: worn out in about 32 days, a warning.
+	// Wear: 90% used, 0.25%/day: worn out in 38 to 39 days, depending on the
+	// hour this runs. That is a warning; 30 days or less would be critical.
 	w, ok := by["storage"]
 	if !ok || w.What != "storage worn out" || w.Unit != "% life used" || w.Severity != api.HealthWarning ||
-		math.Abs(w.RatePerDay-0.25) > 0.05 || math.Abs(w.Days-32) > 8 || w.BasisDays < 25 {
+		math.Abs(w.RatePerDay-0.25) > 0.05 || math.Abs(w.Days-38.5) > 2 || w.BasisDays < 25 {
 		t.Fatalf("wear forecast: %+v (all: %+v)", w, fc.Forecasts)
 	}
 
@@ -188,7 +189,7 @@ func TestForecastLeakAndWear(t *testing.T) {
 	for end := e.clock.Add(10 * 24 * time.Hour); e.clock.Before(end); e.clock = e.clock.Add(3 * time.Hour) {
 		d := e.clock.Sub(start).Hours() / 24
 		mem := 80 - 3*(d-25) + math.Sin(float64(i))
-		wear := 85 + math.Floor(d/4)
+		wear := 83 + math.Floor(d/4)
 		e.heartbeat(t, []api.CheckResult{
 			{Name: "memory", Kind: "memory", Unit: "% available", Value: &mem, Status: api.HealthOK},
 			{Name: "storage /dev/nvme0n1", Kind: "storage", Unit: "% life used", Value: &wear, Status: api.HealthOK},
