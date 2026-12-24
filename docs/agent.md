@@ -314,8 +314,9 @@ sudo systemctl restart armada-agent
 ```
 
 The device keeps its identity, artifacts and history. With the hardened profile, install the agent
-again first (or copy the current drop-in and create `/var/lib/armada-helper`): older drop-ins don't
-allow it.
+again first, with `ARMADA_AGENT_PROFILE=hardened`: older units and drop-ins don't allow it, and
+`armada-agent doctor` says so. If you write your own unit, don't set `User=` (not even `root`):
+together with a system call filter it stops the supervisor from changing user.
 
 **Turn it off:** remove `run_as` and restart the service. The supervisor puts its files back. What
 the agent could have changed as its own user is dropped or checked first, and an action that hadn't

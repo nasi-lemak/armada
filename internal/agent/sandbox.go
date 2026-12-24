@@ -21,7 +21,7 @@ import (
 // prints them.
 type sandboxProps map[string]string
 
-const sandboxProperties = "ProtectSystem,ProtectHome,ReadWritePaths,PrivateTmp,NoNewPrivileges"
+const sandboxProperties = "ProtectSystem,ProtectHome,ReadWritePaths,PrivateTmp,NoNewPrivileges,User,CapabilityBoundingSet"
 
 // serviceSandbox reads the agent service's settings (nil if there is no
 // such service or no systemd).
@@ -111,6 +111,17 @@ func (p sandboxProps) hardened() bool {
 	return p != nil && p["ProtectSystem"] != "" && p["ProtectSystem"] != "no" && p["ProtectSystem"] != "false"
 }
 
+// canChangeUser reports whether the service can start a process as another
+// user. With NoNewPrivileges a capability that is gone stays gone, and with
+// User= (even root) and a system call filter systemd drops CAP_SETUID.
+func (p sandboxProps) canChangeUser() bool {
+	if !p.yes("NoNewPrivileges") {
+		return true
+	}
+	caps := strings.Fields(strings.ToLower(p["CapabilityBoundingSet"]))
+	return p["User"] == "" && slices.Contains(caps, "cap_setuid") && slices.Contains(caps, "cap_setgid")
+}
+
 // doctorSandbox checks that everything the config asks the agent to write
 // is writable inside the service's sandbox, and warns about features the
 // sandbox gets in the way of.
@@ -158,6 +169,11 @@ func doctorSandbox(cfg *Config, p sandboxProps) []DoctorCheck {
 	} else if p.hardened() {
 		out = append(out, DoctorCheck{DoctorOK, title, "Sandboxed (ProtectSystem=" + p["ProtectSystem"] + "); everything the config manages is writable: " +
 			strings.Join(p.writablePaths(), " ") + ".", ""})
+	}
+	if cfg.RunAs != "" && !p.canChangeUser() {
+		out = append(out, DoctorCheck{DoctorFail, "Agent user in the sandbox",
+			"The service's sandbox doesn't let the supervisor start the agent as " + cfg.RunAs + " (its unit sets User=, or its CapabilityBoundingSet lacks CAP_SETUID and CAP_SETGID).",
+			"Install the agent again with ARMADA_AGENT_PROFILE=hardened: it updates the unit and the drop-in."})
 	}
 	if p.hardened() && len(cfg.Packages) > 0 {
 		out = append(out, DoctorCheck{DoctorInfo, "Package installs in the sandbox",

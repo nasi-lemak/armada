@@ -450,6 +450,9 @@ func (s *Supervisor) runChild(ctx context.Context, exe, slot string, st *SlotSta
 	}
 	err = cmd.Start()
 	started(err == nil)
+	if s.split != nil && errors.Is(err, os.ErrPermission) {
+		return -1, fmt.Errorf("start the agent as %s: %w (if the service has a sandbox, install the agent again to update its unit; sudo armada-agent doctor checks it)", s.RunAs, err)
+	}
 	if err != nil {
 		return -1, err
 	}

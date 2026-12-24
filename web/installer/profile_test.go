@@ -26,6 +26,14 @@ func TestHardenedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// See the units: User= stops the sandboxed agent from using run_as.
+	_, rest, _ = strings.Cut(string(Shell), "<<'UNIT'\n")
+	installed, _, _ := strings.Cut(rest, "UNIT\n")
+	for name, u := range map[string]string{"deploy": string(unit), "install.sh": installed} {
+		if !strings.Contains(u, "ExecStart=") || !strings.Contains(u, "\nEnvironment=HOME=/root ") || regexp.MustCompile(`(?m)^User=`).MatchString(u) {
+			t.Errorf("the unit in %s must set HOME and not User:\n%s", name, u)
+		}
+	}
 	if _, err := exec.LookPath("systemd-analyze"); err != nil {
 		t.Skip("no systemd-analyze to check the units with")
 	}

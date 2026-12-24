@@ -231,7 +231,10 @@ Restart=always
 RestartSec=10
 # Root is needed to run package install hooks and reload commands. With
 # run_as in the config, only the supervisor stays root.
-User=root
+# It runs as root, without saying User=root: with that and a system call
+# filter (the hardened profile) systemd takes away CAP_SETUID, and the agent
+# couldn't be started as another user (run_as). Commands still get root's HOME.
+Environment=HOME=/root USER=root LOGNAME=root SHELL=/bin/sh
 
 [Install]
 WantedBy=multi-user.target

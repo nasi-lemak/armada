@@ -109,3 +109,27 @@ func TestExplainReadOnly(t *testing.T) {
 		t.Errorf("other errors unchanged: %v", err)
 	}
 }
+
+func TestDoctorSandboxAgentUser(t *testing.T) {
+	const caps = "cap_chown cap_setgid cap_setuid cap_kill"
+	for _, tc := range []struct {
+		name, nnp, user, caps string
+		ok                    bool
+	}{
+		{"current unit", "yes", "", caps, true},
+		{"unit with User=root", "yes", "root", caps, false},
+		{"older drop-in", "yes", "", "cap_chown cap_kill", false},
+		{"no sandbox", "no", "root", caps, true},
+	} {
+		p := parseSandboxProps("ProtectSystem=strict\nReadWritePaths=/var/lib/armada /var/lib/armada-helper\nNoNewPrivileges=" + tc.nnp + "\nUser=" + tc.user + "\nCapabilityBoundingSet=" + tc.caps)
+		for _, runAs := range []string{"", "armada-agent"} {
+			failed := false
+			for _, c := range doctorSandbox(&Config{StateDir: "/var/lib/armada", RunAs: runAs}, p) {
+				failed = failed || c.Status == DoctorFail
+			}
+			if want := !tc.ok && runAs != ""; failed != want {
+				t.Errorf("%s, run_as %q: failed=%v, want %v", tc.name, runAs, failed, want)
+			}
+		}
+	}
+}

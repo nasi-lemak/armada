@@ -499,6 +499,9 @@ func (e *env) checkAgentUser(supervisor, version string) {
 	if u := strings.TrimSpace(run(t, "stat", "-c", "%U", "/proc/"+supervisor)); u != "root" {
 		t.Errorf("the supervisor runs as %s", u)
 	}
+	if st := sudo(t, "cat", "/proc/"+pid+"/status"); !regexp.MustCompile(`CapPrm:\s+0+\n`).MatchString(st) || !regexp.MustCompile(`CapAmb:\s+0+\n`).MatchString(st) {
+		t.Errorf("the agent's process has capabilities:\n%s", st)
+	}
 	const helper = "/var/lib/armada-helper"
 	if got := strings.Contains(exe, helper+"/agent/slots/"); got != (version != "1.0.0") {
 		t.Errorf("agent %s runs from %s", version, exe)
@@ -516,7 +519,7 @@ func (e *env) checkAgentUser(supervisor, version string) {
 		}
 	}
 	out, _ := exec.Command("sudo", "-n", installedBinary(), "doctor").CombinedOutput()
-	if !strings.Contains(string(out), "The agent runs as "+user) {
+	if !strings.Contains(string(out), "The agent runs as "+user) || strings.Contains(string(out), "doesn't let the supervisor") {
 		t.Errorf("armada-agent doctor doesn't report the agent's user:\n%s", out)
 	}
 	t.Logf("agent %s runs as %s from %s", version, user, exe)
