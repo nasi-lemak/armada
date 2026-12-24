@@ -23,7 +23,8 @@ verified and how.
   redelivered and runs once.
 - Alert notifications and event webhooks go through a durable outbox with backoff and dead letters.
 - Agent self-updates run under a supervisor with A/B slots that rolls back a release that crashes,
-  hangs or can't reach the server.
+  hangs or can't reach the server. (Fixed: with no `state_dir` in the config, the new version was
+  never tried. The installers always write one.)
 
 ### Security
 - Release trust: offline root keys with a threshold, delegated release keys, signed manifests and
@@ -41,6 +42,8 @@ verified and how.
   where it writes managed files (fixes a local privilege escalation through a planted link).
 - A hardened systemd profile for the agent (`ARMADA_AGENT_PROFILE=hardened`); `armada-agent doctor`
   reports what its sandbox blocks.
+- On Linux the agent can run as an ordinary user (`run_as`, or `ARMADA_AGENT_USER` when installing).
+  Its supervisor stays root, does the jobs that need it, and verifies every release itself.
 - `-profile production` refuses to start with unsafe settings.
 - Releases carry an SPDX SBOM and signed build provenance for every file and the Docker image.
 - `go-jose` updated to 4.1.6 (GO-2026-6810, GO-2026-6812, GO-2026-6813, reachable through single

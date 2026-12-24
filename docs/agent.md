@@ -38,6 +38,7 @@
 | `ca_cert` | system roots | PEM bundle for a private CA |
 | `auto_update` | `true` | When `false`, the agent only reports that updates are available |
 | `maintenance_window` | any time | Local-time windows such as `02:00-05:00,13:00-14:00`; windows may cross midnight |
+| `run_as` | *(empty: root)* | Linux: the user the agent runs as, while its supervisor stays root. See [An agent that isn't root](#an-agent-that-isnt-root) |
 | `allow_reboot` / `allow_exec` | `true` / `false` | Which remote actions this device accepts |
 | `allow_screenshots` | `false` | Accept remote screenshots (the server needs `-screenshots` too) |
 | `screenshot_command` | auto | A command that writes a PNG of the screen to stdout, for setups the agent can't capture by itself |
@@ -259,7 +260,7 @@ usually need root. Two profiles:
 |---|---|---|
 | Install | `install.sh`, the `.deb` | `ARMADA_AGENT_PROFILE=hardened` with `install.sh`, or copy [`deploy/armada-agent-hardened.conf`](../deploy/armada-agent-hardened.conf) (in the `.deb`: `/usr/share/doc/armada-agent/hardened.conf`) to `/etc/systemd/system/armada-agent.service.d/` |
 | Writes | anywhere | the state directory and folders you add with `ReadWritePaths` |
-| `systemd-analyze security` | 9.4 (unsafe) | 3.1 (OK) |
+| `systemd-analyze security` | 9.4 (unsafe) | 3.4 (OK) |
 | Enrollment, check-ins, self-update with rollback, restart, reboot, logs, health and network checks, BLE | ✅ | ✅ |
 | `managed_config`, `managed_certs` | ✅ | ✅ for folders in `ReadWritePaths` |
 | Package hooks | ✅ | only if they write inside `ReadWritePaths`; **not** a package manager (apt, dnf, snap) |
@@ -289,11 +290,76 @@ fails with "read-only for the agent … add it to ReadWritePaths" in the device'
 
 The hardened profile is tested on a real systemd machine in the Platforms workflow (install,
 enroll, restart, self-update, rollback of a crashing release, and that the agent can't write
-`/usr/local/bin`, `/etc` or `/root`). macOS and Windows have only the full profile. Splitting the
-agent into an unprivileged process and a root helper is designed but not built
-([ADR-7](architecture.md#adr-7-agent-privileges-a-sandbox-profile-now-a-privileged-helper-later-2026-12)).
+`/usr/local/bin`, `/etc` or `/root`). macOS and Windows have only the full profile.
+
+## An agent that isn't root
+
+On Linux the agent can run as an ordinary user. Its [supervisor](#self-update-safety) stays root
+and does the jobs that need it. A bug in the part that talks to the network then gives an attacker
+that user, not root. It is off by default, and works with both service profiles.
+
+**Turn it on for a new device:** set `ARMADA_AGENT_USER=armada-agent` for `install.sh` or the
+`.deb`. The user is created if there is none.
+
+**For a device that is already enrolled:**
+
+```bash
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin armada-agent
+```
+
+add `"run_as": "armada-agent"` to `/etc/armada/agent.json`, then
+
+```bash
+sudo systemctl restart armada-agent
+```
+
+The device keeps its identity, artifacts and history. With the hardened profile, install the agent
+again first (or copy the current drop-in and create `/var/lib/armada-helper`): older drop-ins don't
+allow it.
+
+**Turn it off:** remove `run_as` and restart the service. The supervisor puts its files back. What
+the agent could have changed as its own user is dropped or checked first, and an action that hadn't
+finished is reported as `unknown` rather than run as root.
+
+### Who does what
+
+| The agent, as its own user | The supervisor, as root |
+|---|---|
+| Talks to the server, downloads, decides when to update | Verifies the signature and contents of every release again, on its own copy, before it is installed |
+| Network, memory, temperature and other health checks; tunnels; BLE; peripherals and their drivers' commands | Package commands, `deploy`, managed files and certificates and their reload commands, `exec` and self-healing commands, monitors' commands, service restarts, logs, screenshots, reboot, and the storage, disk space, mounts, kernel and power checks |
+| Owns `/var/lib/armada` | Owns `/var/lib/armada-helper` (`state_dir` with `-helper` added): verified artifacts, agent slots, release trust, certificate requests |
+| Gets the config from the supervisor | Reads the config file, which stays readable only by root |
+
+The supervisor doesn't trust the agent. A request names a package, managed folder or log in the
+device's config, never a path, and the supervisor checks the same `allow_*` settings. Only the
+newest release it verified can be installed, and older ones only rolled back to.
+
+What someone who takes over the agent can still do:
+
+- anything the config allows a server to do: run commands if `allow_exec` is on, write any contents
+  into `managed_config` folders and `managed_certs` paths (don't manage a folder like
+  `/etc/cron.d`), restart services, read logs, reboot;
+- roll a package back to the version before, and stop reporting;
+- without a pinned `release_root`, and before the device's first check-in with the server, choose
+  the release root the supervisor will trust. Pin it.
+
+### Good to know
+
+- **Peripherals:** the agent's user needs the groups that own the devices, for example `dialout`
+  for serial ports, `lp` for printers or `bluetooth`:
+  `sudo usermod -aG dialout armada-agent`, then restart the service.
+- **It never falls back to root.** If the user is missing or the folder above `state_dir` can be
+  changed by others, the agent doesn't start and the service log says why.
+- **Site artifact cache:** the agent's user must be able to read `tls_cert` and `tls_key`.
+- **Upgrades:** a self-update replaces the agent, not the supervisor. If a newer agent needs a root
+  job that the installed supervisor doesn't know, that job fails with "install the agent again" and
+  `armada-agent doctor` lists it. Everything else keeps working.
+- **`-once` and `-no-supervisor`** are refused with `run_as`: there would be no supervisor.
+- **`sudo armada-agent doctor`** checks the user, the folders and their owners.
 
 ## Self-update safety
+
+(With [`run_as`](#an-agent-that-isnt-root) the slots are in `/var/lib/armada-helper/agent` instead.)
 
 The binary the service manager starts (`/usr/local/bin/armada-agent`, or
 `C:\Program Files\Armada\armada-agent.exe`) is a small **supervisor**: it runs the agent as a

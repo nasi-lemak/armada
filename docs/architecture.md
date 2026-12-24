@@ -98,55 +98,40 @@ Each record: the decision, why, and what was rejected.
 - **Why:** both are currently lost or stuck on a lost response, a restart or a slow destination.
 - **Rejected:** an external broker (violates ADR-1).
 
-### ADR-7 Agent privileges: a sandbox profile now, a privileged helper later (2026-12)
-- **Decision:** the agent stays one root process. On Linux it can run in a systemd sandbox
-  ([hardened profile](agent.md#service-profiles)) that leaves it its own work but limits what it
-  and the commands it runs can write; `armada-agent doctor` reads the service's sandbox and says
-  which configured folders it blocks. The full profile stays the default because package hooks
-  are arbitrary root commands (often a package manager) that no fixed sandbox can allow.
-- **Why not split now:** most of the agent's privileged work *is* running commands the device's
-  owner configured as root (install, rollback, reload, exec). Splitting the network-facing part
-  from a root helper only helps if the helper's requests are narrower than "run this hook", and
-  for hooks they aren't. The sandbox gives most of the benefit for devices that don't need a
-  package manager, without a second process, IPC protocol and install change on three platforms.
-- **Design for the split (not built):**
-  - `armada-agent` (network, state, decisions) runs as an unprivileged `armada` user with its state
-    directory; `armada-agent-helper` runs as root, started by the service manager, listening on a
-    Unix socket (Windows: a named pipe with an ACL for the agent's service SID) that only the agent's
-    user can open (`SO_PEERCRED` checked).
-  - The helper accepts typed requests only, each checked against the device's own config, which
-    the helper reads itself (the agent can't change it): run the configured hook *N* for package
-    *P* with artifact path *A* (inside the state directory, hash checked by the helper);
-    write file *F* into managed folder *M* (name rules as today, link-safe write); write certificate
-    *C*/key for managed cert *K*; reboot (if `allow_reboot`); run `exec` (if `allow_exec`); read
-    a log in `log_files`; take a screenshot. No request names a path or command that isn't in the
-    device's config.
-  - Self-update replaces only the agent's slot binary, which the agent owns; the helper is updated
-    by installing again (as the supervisor is today), so a compromised agent can't replace it.
-  - What it buys: a remote-code-execution bug in the agent's network, JSON or TLS handling gives
-    an unprivileged user, not root; the agent's device key is no longer readable by other root
-    processes' bugs (it is, as root, today).
-  - What it doesn't: a compromised server can still ask for anything the device's config allows
-    (that is the job); hook commands still run as root.
-  - Cost: a second binary and service on Linux, macOS (launchd) and Windows, a versioned request
-    protocol both sides must accept across upgrades (agent and helper update separately), and a
-    migration for existing installs. Tracked as backlog P2-10b.
-- **Revised plan (2026-12-22, not built): the supervisor is the helper.** The supervisor (P0-5) came
-  after this design. It already runs as root, starts the agent, and is replaced only by installing
-  again, so on Linux and macOS:
-  - it starts the agent as the `armada` user and passes it one end of a socket pair. There is no
-    second binary or service, no socket file and no peer check. The typed requests above stay;
-  - a protocol version is exchanged when the agent starts. A self-updated agent must work with the
-    older supervisor it finds, so a request the supervisor doesn't know turns that feature off and
-    `armada-agent doctor` says to install again;
-  - **the supervisor must not trust files the agent can write.** Its own records (`slots.json`) move
-    to a folder only root can write, and it never writes as root through the agent's folders, where
-    a symbolic link could redirect it;
-  - **it checks releases itself.** A hash given by the agent proves nothing. Before it runs an install
-    hook as root it checks the signed manifest against the release trust in its own folder.
-    Otherwise a taken-over agent could still have any file installed as root;
-  - it is opt-in and starts with Linux. Windows keeps the original design (a service account and a
-    named pipe), because a Windows service can't start a child as another user this simply.
+### ADR-7 Agent privileges: a sandbox profile, and an agent that isn't root (2026-12)
+- **Decision:** on Linux there are two independent, optional ways to limit the agent:
+  - a systemd sandbox ([hardened profile](agent.md#service-profiles)) that limits what the agent and
+    the commands it runs can write;
+  - `run_as` ([an agent that isn't root](agent.md#an-agent-that-isnt-root)): the agent runs as an
+    ordinary user and its supervisor does the root jobs.
+
+  The default stays one root process without a sandbox: package hooks are arbitrary root commands
+  (often a package manager), and changing the user affects access to peripherals.
+- **The supervisor is the helper.** It already runs as root, starts the agent, and is replaced only
+  by installing again. It passes the agent one end of a socket pair, so there is no second binary or
+  service, no socket file and no peer to check. (The first design had a separate helper service.)
+- **One interface, two implementations** (`rootOps` in `internal/agent/rootops.go`): `localOps` does
+  the jobs in the agent's process, as before; `helperClient` asks the supervisor, which checks the
+  request and then uses the same `localOps`. An agent that runs as root is unchanged.
+- **Rules for requests** (`helper_ops.go`):
+  - each is a named, typed request. It names something in the config, which the supervisor reads
+    itself, never a path or (except `exec`, which needs `allow_exec`) a command;
+  - releases are checked against the supervisor's own trust, and the copy it keeps is what is
+    hashed, since the agent can change its download at any time;
+  - only the last verified release can be installed; hooks are told only versions the supervisor
+    has verified or seen running;
+  - nothing in the state directory is trusted, because the agent owns it. The supervisor's records
+    are in a folder next to it, whose parents must all be root's.
+- **Versions:** the agent updates itself and the supervisor doesn't, so they can differ. An unknown
+  request is answered as such, and that job fails with advice to install again. An unknown field is
+  ignored, so a change of meaning needs a new request name.
+- **Migration:** at the first start with `run_as` the state directory is still root's, so artifacts,
+  slots and trust are moved out of it before it changes hands. Removing `run_as` reverses this,
+  keeping only what is in the supervisor's record or can't harm a root agent.
+- **What it buys:** a code-execution bug in the agent's network, JSON or TLS handling gives an
+  ordinary user, not root, and can't replace the agent or install an unsigned release.
+- **What it doesn't:** a taken-over agent, like a compromised server, can still ask for anything the
+  config allows; hook commands still run as root. macOS and Windows are not split.
 
 ## Known structural debt
 

@@ -134,7 +134,8 @@ and hold a root-key ceremony before the first release.
   - stolen enrollment tokens: they expire and have use limits, but aren't bound to a device by
     default;
   - device keys are still bearer secrets, with no hardware-backed keys (P2-7b);
-  - the agent runs as root by default; the privileged-helper split (P2-10b) is designed, not built;
+  - the agent runs as root by default. On Linux it can run as an ordinary user (`run_as`, P2-10b);
+    macOS and Windows have no such split;
   - XSS is limited by a CSP, not ruled out;
   - SSRF: customer webhooks may only reach public HTTPS hosts, but staff-configured webhooks can
     reach internal hosts by design.
@@ -322,7 +323,8 @@ See [production-readiness.md](production-readiness.md) for the full table.
 
 1. **Run a pilot** following [pilot.md](pilot.md), on real devices and networks.
 2. **Close the platform gap:** run the Platforms workflow on every push rather than by hand.
-3. **Build the privileged helper (P2-10b)** so the agent need not run as root.
+3. **Try `run_as` in the pilot** (P2-10b), then decide whether it becomes the default for new Linux
+   devices.
 4. **Bind device keys to hardware** (P2-7b) where a TPM, the Keychain or CNG is available.
 5. **Only if a fleet needs more than one server:** batch writes first, then the multi-replica
    design in [scaling.md](scaling.md).
