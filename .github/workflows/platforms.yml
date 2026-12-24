@@ -27,16 +27,52 @@ on:
       only:
         description: What to run
         type: choice
-        options: [everything, machines, android]
+        options: [everything, machines, android, sandbox-diagnosis]
         default: everything
 
 permissions:
   contents: read
 
 jobs:
+  sandbox-diagnosis: # temporary
+    if: inputs.only == 'sandbox-diagnosis'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start a process as another user under each setting
+        run: |
+          systemctl --version | head -1; uname -r
+          mkdir /tmp/cred && cat > /tmp/cred/main.go <<'GO'
+          package main
+
+          import ("fmt"; "os"; "os/exec"; "syscall")
+
+          func main() {
+          	c := exec.Command("/usr/bin/id")
+          	c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{65534}}}
+          	b, err := c.CombinedOutput()
+          	fmt.Println(string(b), err)
+          	if err != nil { s, _ := os.ReadFile("/proc/self/status"); fmt.Println(string(s)); os.Exit(1) }
+          }
+          GO
+          CGO_ENABLED=0 go build -o /tmp/cred/cred /tmp/cred/main.go
+          sudo install -m 0755 /tmp/cred/cred /usr/local/bin/cred
+          all=()
+          while read -r l; do
+            all+=(-p "$l")
+            if sudo systemd-run -q --wait --pipe -p "$l" /usr/local/bin/cred >/tmp/out 2>&1; then echo "ok      $l"; else echo "BLOCKED $l"; tail -60 /tmp/out | grep -E 'not permitted|Cap|Seccomp|NoNew'; fi
+          done < <(grep -E '^[A-Z][A-Za-z]+=' deploy/armada-agent-hardened.conf | grep -v ReadWritePaths)
+          echo "== all together"
+          sudo systemd-run -q --wait --pipe "${all[@]}" /usr/local/bin/cred || true
+          echo "== all together, traced"
+          sudo systemd-run -q --wait --pipe "${all[@]}" -p SystemCallFilter=ptrace /usr/bin/strace -f -e trace=setgroups,setgid,setuid,execve,chdir /usr/local/bin/cred || true
+          sudo dmesg | grep -iE 'apparmor|audit' | tail -20 || true
   install:
     name: Install on ${{ matrix.os }}${{ matrix.profile == 'hardened' && ' (hardened profile)' || '' }}${{ matrix.agent_user && ' (agent not root)' || '' }}
-    if: inputs.only != 'android'
+    if: inputs.only != 'android' && inputs.only != 'sandbox-diagnosis'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -85,7 +121,7 @@ jobs:
 
   android:
     name: Android emulator (API ${{ matrix.api }})
-    if: inputs.only != 'machines'
+    if: inputs.only != 'machines' && inputs.only != 'sandbox-diagnosis'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
