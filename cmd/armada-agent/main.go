@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,9 +12,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/nasi-lemak/armada/internal/agent"
+	"github.com/nasi-lemak/armada/internal/api"
 )
 
 func main() {
@@ -36,6 +40,7 @@ func run() (err error) {
 		installSvc  = flag.Bool("install-service", false, "Windows: install (or update) the armada-agent service, starting at boot with this -config, and exit")
 		removeSvc   = flag.Bool("uninstall-service", false, "Windows: stop and remove the armada-agent service, and exit")
 		doctor      = flag.Bool("doctor", false, "check this device's setup (config, state directory, enrollment, reaching the server, certificate, clock) and exit; also: armada-agent doctor")
+		noSupervise = flag.Bool("no-supervisor", envBool("ARMADA_NO_SUPERVISOR"), "run the agent in this process, without the supervisor that makes self-updates crash-safe (ARMADA_NO_SUPERVISOR)")
 	)
 	flag.Parse()
 	if flag.NArg() > 0 && flag.Arg(0) == "doctor" {
@@ -44,6 +49,9 @@ func run() (err error) {
 	if *showVersion {
 		fmt.Println("armada-agent", agent.Version)
 		return nil
+	}
+	if flag.NArg() > 0 && flag.Arg(0) == "inventory" {
+		return printInventory(os.Stdout)
 	}
 	if *installSvc || *removeSvc {
 		abs, err := filepath.Abs(*configPath)
@@ -56,6 +64,11 @@ func run() (err error) {
 		return installService(abs, *logFile)
 	}
 	service := isService()
+	supervised := os.Getenv(agent.EnvSupervised) == "1"
+	if supervised {
+		// The supervisor writes our output to its log.
+		*logFile = ""
+	}
 	if service && *logFile == "" {
 		*logFile = defaultServiceLog()
 	}
@@ -82,24 +95,69 @@ func run() (err error) {
 		}()
 	}
 
-	cfg, err := agent.LoadConfig(*configPath)
+	// The config with flags and environment applied, and the file it is from.
+	load := func() (*agent.Config, []byte, error) {
+		raw, err := os.ReadFile(*configPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+		cfg, err := agent.ParseConfig(raw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse %s: %w", *configPath, err)
+		}
+		return cfg, raw, nil
+	}
+	if supervised {
+		// Running as an ordinary user, the agent can't read the config: the
+		// supervisor hands it over.
+		helper, err := agent.ConnectHelper()
+		if err != nil {
+			return err
+		}
+		if helper != nil {
+			load = func() (*agent.Config, []byte, error) {
+				cfg, err := helper.Config()
+				return cfg, nil, err
+			}
+		}
+	}
+	loadFile := load
+	load = func() (*agent.Config, []byte, error) {
+		cfg, raw, err := loadFile()
+		if err != nil {
+			return nil, nil, err
+		}
+		if *serverURL != "" {
+			cfg.ServerURL = *serverURL
+		}
+		if *token != "" {
+			cfg.EnrollmentToken = *token
+		}
+		if *stateDir != "" {
+			cfg.StateDir = *stateDir
+		}
+		if *name != "" {
+			cfg.Name = *name
+		}
+		return cfg, raw, nil
+	}
+	cfg, _, err := load()
 	if err != nil {
 		return err
 	}
-	if *serverURL != "" {
-		cfg.ServerURL = *serverURL
-	}
-	if *token != "" {
-		cfg.EnrollmentToken = *token
-	}
-	if *stateDir != "" {
-		cfg.StateDir = *stateDir
-	}
-	if *name != "" {
-		cfg.Name = *name
-	}
 	if *doctor {
 		return runDoctor(cfg, *configPath)
+	}
+	if *once && cfg.RunAs == "" && agent.IsSplit(cfg.StateDir) {
+		return errors.New("run_as was removed from the config, but the agent's service hasn't started since; restart it first")
+	}
+	if !supervised && cfg.RunAs == "" {
+		if err := agent.EndSplit(cfg.StateDir, log); err != nil {
+			return fmt.Errorf("go back to an agent that runs as root: %w", err)
+		}
+	}
+	if !supervised && !*once && !*noSupervise {
+		return supervise(cfg, load, out, *jsonLogs, service)
 	}
 	a, err := agent.New(cfg, log)
 	if err != nil {
@@ -112,6 +170,14 @@ func run() (err error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if supervised {
+		// The supervisor closes our input to stop us (it may not be able
+		// to signal: Windows).
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 	if *once {
 		if err := a.Enroll(ctx); err != nil {
 			return err
@@ -131,6 +197,40 @@ func run() (err error) {
 		return nil
 	}
 	return a.Run(ctx)
+}
+
+// supervise runs the agent as a child process from its current slot and
+// keeps self-updates safe (internal/agent/supervisor.go).
+func supervise(cfg *agent.Config, load func() (*agent.Config, []byte, error), out io.Writer, jsonLogs bool, service bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	s := &agent.Supervisor{StateDir: cfg.StateDir, Launcher: exe, Args: os.Args[1:],
+		HealthTimeout: cfg.SelfUpdateHealthTimeout.Duration, RunAs: cfg.RunAs, LoadConfig: load}
+	s.Output = s.LockedWriter(out)
+	var h slog.Handler = slog.NewTextHandler(s.Output, nil)
+	if jsonLogs {
+		h = slog.NewJSONHandler(s.Output, nil)
+	}
+	s.Log = slog.New(h).With("component", "supervisor")
+	if service {
+		return runService(s.Run)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return s.Run(ctx)
+}
+
+func envBool(key string) bool {
+	switch strings.ToLower(os.Getenv(key)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // maxLogSize is when -log-file is started over (the old one kept as .1).
@@ -229,4 +329,22 @@ func runDoctor(cfg *agent.Config, configPath string) error {
 		return fmt.Errorf("the setup check found %d to fix", fails)
 	}
 	return nil
+}
+
+// printInventory prints the OS package inventory the agent reports for
+// vulnerability matching (armada-agent inventory), as JSON.
+func printInventory(w io.Writer) error {
+	inv, err := agent.CollectSoftware(context.Background())
+	if err != nil {
+		return err
+	}
+	if inv == nil {
+		return errors.New("no dpkg, apk or rpm package database on this machine")
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
+		Hash string `json:"hash"`
+		*api.SoftwareInventory
+	}{inv.Hash(), inv})
 }

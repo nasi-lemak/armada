@@ -263,7 +263,11 @@ func (s *Server) handleDeviceOutages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	outs, err := s.store.ListOutages(r.Context(), now.Add(-rng), now, d.ID)
+	from := now.Add(-rng)
+	if since := principalFrom(r.Context()).historyFrom(d); since.After(from) {
+		from = since // not the previous customer's
+	}
+	outs, err := s.store.ListOutages(r.Context(), from, now, d.ID)
 	if err != nil {
 		s.internalError(w, err)
 		return

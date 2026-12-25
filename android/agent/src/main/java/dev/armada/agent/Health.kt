@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
 import org.json.JSONArray
@@ -63,7 +64,7 @@ object Health {
         }
         add("temperature device", "temperature", tStatus, tMsg)
 
-        val fs = StatFs(context.filesDir.absolutePath)
+        val fs = StatFs(Environment.getDataDirectory().path)
         if (fs.totalBytes > 0) {
             val used = 100.0 * (fs.totalBytes - fs.availableBytes) / fs.totalBytes
             val st = when {

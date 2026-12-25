@@ -7,7 +7,8 @@ status change is recorded in the activity log.
 ## Built-in hardware checks
 
 These run on Linux. On macOS, Windows and the BSDs, the agent checks SSD/HDD SMART health (through
-`smartctl --scan-open`) and disk space.
+`smartctl --scan-open`) and disk space. Windows has its own checks too; they are listed
+[below](#windows).
 
 
 | Check | What it reads | Flags |
@@ -24,6 +25,51 @@ These run on Linux. On macOS, Windows and the BSDs, the agent checks SSD/HDD SMA
 | Temperature | thermal zones | 80°C / 90°C (configurable) |
 | Power | Raspberry Pi firmware throttling flags | under-voltage now or since boot, throttling |
 | Battery | power-supply class | battery health problems, low charge on battery power |
+
+### Windows
+
+Every 15 minutes the agent runs one read-only PowerShell script (Windows PowerShell 5.1, which every
+supported Windows has):
+
+| Check | What it reads | Flags |
+|---|---|---|
+| `bitlocker C:` (one per fixed drive) | `Get-BitLockerVolume` | warning: not encrypted, protection suspended, being decrypted. Encrypting is ok. Unknown on editions without BitLocker (Home). |
+| `defender` | `Get-MpComputerStatus` | critical: antivirus off. Warning: real-time protection off, definitions over 7 days old, status unavailable. Passive mode (another antivirus is active) is ok. |
+| `eventlog disk` | System log, last 24 hours: errors from `disk`, `Ntfs`, the storage drivers, `volmgr`, `partmgr` | warning; critical at 20 or more |
+| `eventlog shutdown` | Kernel-Power 41 and EventLog 6008 (counted once per shutdown) | warning |
+| `eventlog crash` | bug check 1001 (blue screen) | warning |
+| `eventlog hardware` | WHEA-Logger | warning; critical for a fatal error |
+| `certificates LocalMachine\My` | machine certificates that have a private key; for a renewed certificate, only the newest with that subject | warning within 30 days; critical within 7 days or expired |
+
+Each check reports the event count, days left or encryption percentage as its value, so they appear
+in the history charts. The latest event's source and first line are in the check's details. Other
+System log errors aren't flagged, because most machines log some all the time (a driver that
+doesn't load, a service that times out).
+
+Settings go under `health.windows` in the agent config:
+
+```json
+{
+  "health": {
+    "windows": {
+      "encryption_optional": true,
+      "defender_optional": false,
+      "certificate_warn_days": 45,
+      "ignore_certificates": ["CN=old-test", "3A1F9C0E8B2D4F6A7C9E1B3D5F7A9C0E2B4D6F8A"]
+    }
+  }
+}
+```
+
+- `encryption_optional`: for fleets that don't use BitLocker. Unencrypted drives are reported as
+  ok.
+- `defender_optional`: for machines whose other antivirus turns Defender off entirely. Most leave
+  Defender in passive mode, which is ok anyway.
+- `ignore_certificates`: matches a subject substring or a thumbprint.
+
+These checks are tested against recorded PowerShell output on every build. The Platforms workflow
+runs the real script on a hosted Windows Server VM, both on its own and from the installed service.
+They have not been run on physical Windows machines.
 
 Android agents report battery health, charge and temperature; device thermal status; storage space; and
 memory. Android doesn't let apps read flash wear. Thresholds and exceptions go in the agent config's
@@ -82,6 +128,37 @@ Storage stays small: one sample per check every 5 minutes is kept for 3 days, th
 bytes per hourly summary). Tune it with `-history-resolution`, `-history-raw-retention` and `-history-retention`
 (`-history-resolution 0` disables history).
 
+## Trends
+
+The same history is used to say what is going to fail, before it does. For each device, Armada fits
+a line through recent readings and works out when it reaches a limit at that rate:
+
+| Forecast | From | Limit | Shown when | Critical within |
+|---|---|---|---|---|
+| **disk full** | disk space (the fullest reading of every 6 hours, last 14 days) | 100% | within 30 days | 7 days |
+| **out of memory** | memory in use (the lowest available memory of every 6 hours, last 14 days) | 100% | within 14 days | 3 days |
+| **storage worn out** | SSD, NVMe and eMMC rated life used (daily, last 90 days) | 100% | within a year | 30 days |
+| **too hot** | each temperature sensor (6-hour averages, last 14 days) | 90 °C, the agent's default critical temperature | within 30 days | 7 days |
+
+They are deliberately cautious:
+- the line is the median of the slopes between every pair of readings (Theil–Sen), so a temporary
+  file or a busy hour doesn't move it;
+- a forecast is only made when the rise over the period stands well clear of the scatter around the
+  line (a log rotated every night, a daily temperature cycle are not trends);
+- a fall of at least 5 points of disk space or 10 points of memory (a cleanup, a restart) starts the
+  series again, so a forecast is about what the device does now;
+- at least 2 days of history (3 for memory and temperature, 14 for wear) after any such fall.
+
+Where they show up:
+- the overview's **Predicted to fail** card, soonest first, and the device page;
+- **What needs attention**, for anything predicted within its critical window;
+- the `forecast` [alert condition](alerts.md), within 7 days by default;
+- `armadactl forecasts [--device ID]` and `GET /api/v1/forecasts`.
+
+The fleet-wide list is worked out at most every 30 minutes (the history it reads is summarised
+hourly); a device's own list is worked out when you open it. A forecast says *if nothing changes*: a
+disk that fills because of one large copy, or a seasonal rise in temperature, will be forecast too.
+The `forecast` [runbook](../web/runbooks/forecast.md) says what to check.
 
 ## Self-healing
 

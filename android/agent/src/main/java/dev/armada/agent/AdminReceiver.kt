@@ -19,7 +19,7 @@ class AdminReceiver : DeviceAdminReceiver() {
     }
 
     companion object {
-        /** Stores server_url and enrollment_token from the QR code's admin extras bundle. */
+        /** Stores server_url, enrollment_token and release_root from the QR code's admin extras bundle. */
         fun saveProvisioningExtras(context: Context, intent: Intent) {
             val extras: PersistableBundle = if (Build.VERSION.SDK_INT >= 33) {
                 intent.getParcelableExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, PersistableBundle::class.java)
@@ -30,6 +30,7 @@ class AdminReceiver : DeviceAdminReceiver() {
             val prefs = Prefs(context)
             extras.getString("server_url")?.let { if (it.isNotBlank()) prefs.serverUrl = it }
             extras.getString("enrollment_token")?.let { if (it.isNotBlank() && !prefs.isEnrolled) prefs.enrollmentToken = it }
+            extras.getString("release_root")?.let { if (it.isNotBlank() && !prefs.isEnrolled) prefs.releaseRoot = it }
         }
     }
 }

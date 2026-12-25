@@ -3,6 +3,39 @@
 Label devices with their customer and project (`customer=acme`, `project=kiosk-rollout`).
 Enrollment tokens can add the labels, or use an import or bulk labels.
 
+## Which customer owns a device
+
+The `customer` label says which customer owns a device, and client accounts are usually limited by
+it. Changing it moves the device, and what's recorded about it, from one customer's view to another's,
+so it is protected:
+
+- **Editing labels can't change it.** Setting, removing or replacing the `customer` label by hand, in
+  a bulk operation or an import answers `409` and points to a transfer. Other labels are everyday
+  edits.
+- **A first customer** (for a device enrolled without one) can be given by fleet-wide operators,
+  not by client accounts.
+- **A transfer moves a device between customers.** On the device page, admins with the `access`
+  permission choose **Move to another customer…**, name the new customer (or none) and give a reason;
+  or `armadactl devices transfer <id> --customer globex --reason "sold to Globex"`. It needs a recent
+  sign-in ([Confirm it's you](users.md)). In one step:
+  - the label changes;
+  - actions not yet handed to the device are cancelled (an action the old customer queued doesn't
+    run for the new one);
+  - the activity log records who moved it, from and to which customer, and why (`device.transferred`).
+- **The new customer sees only what happens from then on.** Client accounts don't see the device's
+  earlier actions and their output, screenshots, activity, alerts, timeline, outages and history
+  charts, or support-bundle contents. The same applies when a device without a customer gets one,
+  or a spare takes over a customer's device by an [RMA swap](lifecycle.md): a spare may be a
+  returned unit with another customer's past. Fleet-wide staff still see the whole history.
+- **The old customer loses it.** Their accounts no longer see the device or its history. Export
+  what they need first (the device's support bundle, or [offboarding](#offboarding-a-customer)).
+- **Another label key:** if your client accounts use another key (`client=acme`), start the server
+  with `-customer-label client`. `-customer-label ""` turns the protection off.
+
+What a transfer doesn't do: actions already handed to the device still finish, and their results
+are only shown to fleet-wide staff; customer reports and fleet charts that add devices up don't
+split a device's numbers at the transfer.
+
 ## The picker
 
 The bar under the top menu lists the customers and projects your devices have, with their device
@@ -24,9 +57,48 @@ counts.
 - **Other label keys:** to offer different keys, start the server with `-group-labels client,site`
   (default `customer,project`).
 
+## What needs attention
+
+The first section of the overview answers four questions: what is broken, which customers it touches,
+what waits for approval and what to do next. Each line has a severity written out (critical,
+warning, info), a count, the customers it touches (most affected first) and a **Next:** step with a
+link to the page where you take it. Critical lines come first:
+
+| Line | Severity | When |
+|---|---|---|
+| Identity in question | critical | two copies of a device seem to be checking in, or its hardware changed |
+| Alerts firing | critical / warning | by the alert's severity; says how many are acknowledged |
+| Critical health | critical | a device's health check fails |
+| Devices offline | warning; critical when every device of a customer is offline | an outage at one site reads as one problem, not one per device |
+| Certificates | critical (expired, renewal failed) / warning (expiring within 30 days, waiting for the client) | |
+| Rollout paused / can't advance | warning | with the reason, e.g. the safety check that isn't met |
+| Waiting for approval | warning | says whether you can approve it or must ask someone else |
+| Servicing overdue | warning | [planned servicing](servicing.md) past its date, with the plans and devices |
+| Deployment freeze | info | which devices and why |
+| Alert notifications given up on or stuck | warning | people may not have been told |
+| Backups | warning / critical (admins) | shown in its own banner with **Back up now** |
+
+Under the list, **Affected customers** counts, per customer, active devices, offline devices,
+critical health, firing alerts and devices whose identity is in question.
+
+Client accounts see only their own devices' lines: nothing about other customers, rollouts, freezes or
+notification delivery. Pick a customer or project above to narrow it. `armadactl attention` prints the
+same list and exits non-zero when anything is critical (`--strict`: when anything is listed), so it can
+feed a monitoring check. The API is `GET /api/v1/attention`.
+
+**On a device's page**, the same kind of list sits at the top: what needs doing on that device, most
+urgent first, each with its next step. It gathers what the cards further down show: firing alerts
+(and whether they're acknowledged), critical and warning health checks, how long it has been offline
+(critical after a day; expected in maintenance), failed or rolled-back updates (the latest per
+package, linking to the rollout), configuration that failed or was changed on the device,
+certificates expired or expiring within 30 days, overdue [servicing](servicing.md), a warranty that
+is ending, actions waiting over an hour, maintenance, being out of service, and a pending key
+rotation. When nothing is listed, it says so. The API returns it as
+`attention` in `GET /api/v1/devices/{id}`.
+
 ## Needs attention
 
-The overview shows, for the devices in view:
+Further down, the overview shows, for the devices in view:
 
 - **Software not on the latest version:**
   - per package, how many devices run the newest release for their channel and platform;
@@ -148,11 +220,11 @@ Armada holds about them and then removes it in one step. A customer is its label
    - accounts limited to that customer (deleted), and accounts that also have access to other
      customers (they lose only this one);
    - group mappings, enrollment tokens, alert rules, notification channels, event webhooks,
-     pre-registrations, scheduled actions, maintenance windows, report schedules and certificate
-     policies made for the customer.
+     pre-registrations, scheduled actions, maintenance windows, report schedules, certificate
+     policies and service plans made for the customer.
 2. **Export** (`armadactl offboard export --label customer=acme`) downloads a zip:
    - `devices/`: one file per device with its inventory, updates, alerts, disconnections,
-     certificates and hourly health history (as far back as history is kept);
+     certificates, service records and hourly health history (as far back as history is kept);
    - `activity.csv`: activity about the customer's devices or by its accounts, with each event's
      hash;
    - `accounts.json`, `settings.json` and `manifest.json`.

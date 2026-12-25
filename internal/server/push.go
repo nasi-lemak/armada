@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"sync"
@@ -98,6 +99,14 @@ func (h *pushHub) close() {
 	}
 }
 
+// holdJitter shortens a long-poll's hold by up to a quarter, at random.
+// With a fixed hold, devices that connected together (after a server
+// restart or a network outage) would all reconnect in the same second,
+// every hold, forever; this spreads them out within a few rounds.
+func holdJitter(hold time.Duration) time.Duration {
+	return hold - time.Duration(rand.Int64N(int64(hold)/4+1))
+}
+
 // handleAgentWait holds the request until the device is woken or the hold
 // time passes. Answers {"wake": true} when the agent should check in now.
 func (s *Server) handleAgentWait(w http.ResponseWriter, r *http.Request, dev *api.Device) {
@@ -109,6 +118,7 @@ func (s *Server) handleAgentWait(w http.ResponseWriter, r *http.Request, dev *ap
 		writeError(w, http.StatusNotFound, "push is disabled on this server")
 		return
 	}
+	hold = holdJitter(hold)
 	wt, ready := s.push.subscribe(dev.ID)
 	if ready {
 		writeJSON(w, http.StatusOK, api.WaitResponse{Wake: true})

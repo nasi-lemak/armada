@@ -39,6 +39,8 @@ type metrics struct {
 	tickErrors atomic.Uint64
 	lastTick   atomic.Int64  // unix nanoseconds when the last tick ended
 	tickNanos  atomic.Uint64 // how long it took
+
+	checkpoints atomic.Uint64 // activity log checkpoints signed
 }
 
 type requestKey struct {
@@ -243,8 +245,49 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	e.gauge("armada_push_connections", "Agents holding a long-poll connection open, so actions reach them at once.", float64(s.push.connections()))
 
 	// Queues.
-	e.gauge("armada_notification_queue_length", "Alert notifications waiting to be sent.", float64(len(s.notifyQueue)))
-	e.gauge("armada_webhook_queue_length", "Event webhook deliveries waiting to be sent.", float64(len(s.hooks.queue)))
+	if st, err := s.store.NotificationOutboxStats(ctx); err == nil {
+		e.gauge("armada_notification_queue_length", "Alert notifications waiting to be sent (or retried).", float64(st.Pending))
+		oldest := 0.0
+		if !st.OldestPending.IsZero() {
+			oldest = time.Since(st.OldestPending).Seconds()
+		}
+		e.gauge("armada_notification_oldest_pending_seconds", "Age of the oldest alert notification not yet delivered.", oldest)
+		e.gauge("armada_notification_dead_letters", "Alert notifications given up on, kept for 30 days for retry.", float64(st.Dead))
+	}
+	e.family("armada_notification_attempts_total", "counter", "Alert notification send attempts since the server started, by result.")
+	e.sample("armada_notification_attempts_total", float64(s.outbox.delivered.Load()), "result", "delivered")
+	e.sample("armada_notification_attempts_total", float64(s.outbox.retried.Load()), "result", "retry")
+	e.sample("armada_notification_attempts_total", float64(s.outbox.dead.Load()), "result", "dead")
+	if st, err := s.store.HookOutboxStats(ctx); err == nil {
+		e.gauge("armada_webhook_queue_length", "Event webhook deliveries waiting to be sent (or retried).", float64(st.Pending))
+		oldest := 0.0
+		if !st.OldestPending.IsZero() {
+			oldest = time.Since(st.OldestPending).Seconds()
+		}
+		e.gauge("armada_webhook_oldest_pending_seconds", "Age of the oldest event webhook delivery not yet made.", oldest)
+		e.gauge("armada_webhook_dead_letters", "Event webhook deliveries given up on, kept for 30 days for retry.", float64(st.Dead))
+	}
+	e.family("armada_webhook_attempts_total", "counter", "Event webhook send attempts since the server started, by result.")
+	e.sample("armada_webhook_attempts_total", float64(s.hooks.q.delivered.Load()), "result", "delivered")
+	e.sample("armada_webhook_attempts_total", float64(s.hooks.q.retried.Load()), "result", "retry")
+	e.sample("armada_webhook_attempts_total", float64(s.hooks.q.dead.Load()), "result", "dead")
+
+	// Rollout freezes and devices updating (what concurrency limits count).
+	if fz, err := s.activeFreezes(ctx, s.now()); err == nil {
+		fleet := 0.0
+		if fz.fleet() != nil {
+			fleet = 1
+		}
+		e.gauge("armada_rollout_freezes_active", "Rollout freezes in force (fleet-wide and scoped).", float64(len(fz)))
+		e.gauge("armada_rollout_fleet_frozen", "1 while every rollout is frozen.", fleet)
+	}
+	if inflight, err := s.store.InFlightUpdates(ctx, s.now().Add(-offerHold)); err == nil {
+		devs := map[string]bool{}
+		for _, u := range inflight {
+			devs[u.DeviceID] = true
+		}
+		e.gauge("armada_updates_in_flight", "Devices offered an update and not finished, as counted by the concurrency limits.", float64(len(devs)))
+	}
 
 	// Engine.
 	e.counter("armada_engine_ticks_total", "Rollout and alert engine passes.", float64(s.metrics.ticks.Load()))
@@ -290,6 +333,23 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		e.gauge("armada_activity_log_intact", "1 if the activity log's hash chain was intact at the last check (daily).", intact)
 		e.gauge("armada_activity_log_checked_time_seconds", "When the activity log's hash chain was last checked (Unix time).", float64(c.CheckedAt.Unix()))
+	}
+	e.counter("armada_activity_log_checkpoints_total", "Activity log checkpoints signed since the server started.", float64(s.metrics.checkpoints.Load()))
+	if s.cfg.CheckpointDir != "" {
+		ok := 1.0
+		if s.checkpointExportError() != nil {
+			ok = 0
+		}
+		e.gauge("armada_activity_log_checkpoint_export_ok", "1 if the last export of checkpoints to -audit-checkpoint-dir worked.", ok)
+	}
+	if on, lastErr := s.forwardStatus(); on {
+		ok := 1.0
+		if lastErr != "" {
+			ok = 0
+		}
+		e.gauge("armada_syslog_forward_ok", "1 if the last attempt to forward events to syslog worked.", ok)
+		e.counter("armada_syslog_forwarded_total", "Events forwarded to syslog since the server started.", float64(s.forward.sent.Load()))
+		e.counter("armada_syslog_forward_errors_total", "Failed attempts to forward events to syslog.", float64(s.forward.errors.Load()))
 	}
 
 	// Sites reporting to this server.

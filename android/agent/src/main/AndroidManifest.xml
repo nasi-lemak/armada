@@ -10,7 +10,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 11+ hides other apps from an app by default. The agent has to
+         see the ones it installs: which version is there, and that an update
+         worked. (Google Play restricts this; the agent isn't on Play.) -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- directBootAware: the agent runs after a restart before anyone unlocks
+         the device. Everything it needs is in device-protected storage. -->
     <!-- The agent is installed as Device Owner, so it must not be backed up or
          restored onto another device (its identity is tied to this hardware). -->
     <application
@@ -23,6 +31,7 @@
 
         <receiver
             android:name=".AdminReceiver"
+            android:directBootAware="true"
             android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
@@ -58,6 +67,7 @@
 
         <service
             android:name=".AgentService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -67,8 +77,10 @@
 
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
@@ -76,6 +88,7 @@
 
         <receiver
             android:name=".InstallResultReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <!-- Apps on this device ask the agent for a license here. The caller is

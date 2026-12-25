@@ -50,16 +50,16 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 		return &bulkOp{summary: summary,
 			check: func(d *api.Device) string {
 				c := *d
-				if _, err := applyPatch(p, &c, patch); err != nil {
+				if _, err := s.applyPatch(p, &c, patch); err != nil {
 					return err.Error()
 				}
 				return ""
 			},
 			apply: func(ctx context.Context, d *api.Device, _ string) (string, error) {
-				if _, err := applyPatch(p, d, patch); err != nil {
+				if _, err := s.applyPatch(p, d, patch); err != nil {
 					return "", err
 				}
-				return "", s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels)
+				return "", s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels, d.CustomerSince)
 			}}
 	}
 
@@ -71,6 +71,9 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 			}
 			if !fleetOperator {
 				return nil, http.StatusForbidden, errors.New("exec needs the operator role on the whole fleet")
+			}
+			if !p.allows(api.PermExec, api.RoleOperator, true) {
+				return nil, http.StatusForbidden, errPermission(api.PermExec)
 			}
 		}
 		summary := describeAction(&api.Action{Type: req.Operation, Args: req.Args})
@@ -102,6 +105,9 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 			check: func(d *api.Device) string {
 				if d.ParentID != "" {
 					return "peripherals check in through their gateway"
+				}
+				if !p.allowsOn(api.PermActions, api.RoleSupport, d) {
+					return errPermission(api.PermActions).Error()
 				}
 				return ""
 			},
@@ -162,6 +168,12 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	var req api.BulkRequest
 	if !readJSON(w, r, &req) {
 		return
+	}
+	// A real run must give the count its dry run matched (runBulk checks it).
+	if !req.DryRun && req.Expect != nil {
+		if what, ok := s.sensitiveBulk(req.Operation, *req.Expect); ok && !s.requireStepUp(w, r, what) {
+			return
+		}
 	}
 	b, code, err := s.runBulk(r.Context(), principalFrom(r.Context()), &req, true)
 	switch {

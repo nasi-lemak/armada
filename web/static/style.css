@@ -16,6 +16,7 @@
   --bad-text: #b91c1c;
   /* Primary buttons: white text needs a dark enough fill. */
   --accent-fill: #2563eb;
+  --bad-fill: #dc2626;
   --idle: #98a2b3;
   --shadow: 0 1px 2px rgba(16, 24, 40, .06);
   --radius: 10px;
@@ -38,6 +39,7 @@
     --warn-text: #f59e0b;
     --bad-text: #f87171;
     --accent-fill: #2563eb;
+    --bad-fill: #b91c1c;
     --idle: #6b7280;
     --shadow: none;
     color-scheme: dark;
@@ -101,6 +103,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px; }
 }
 .card.flush { padding: 0; overflow: hidden; }
 .card.flush > h2 { padding: 16px 16px 0; }
+.card.flush > .pad { padding: 8px 16px; margin: 0; }
+.card.flush > .pad:last-child { padding-bottom: 16px; }
 .stack > * + * { margin-top: 16px; }
 
 a.card { color: inherit; }
@@ -174,6 +178,8 @@ td.pick, th:first-child:has(input[type=checkbox]) { width: 1%; }
 tr.selected td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
 .form-grid .wide { grid-column: 1 / -1; }
+.svc-every { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6px; }
+.svc-checks { max-width: 820px; display: grid; grid-template-columns: minmax(110px, 1.2fr) 110px minmax(90px, 1.5fr); gap: 8px 10px; align-items: center; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 550; color: var(--muted); }
 label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; color: var(--text); }
 input, select, textarea {
@@ -275,7 +281,7 @@ body[data-fleet-role="support"] .fleet-only.need-operator { display: none !impor
   position: fixed; bottom: 20px; right: 20px; max-width: 420px; z-index: 20;
   background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 8px; font-weight: 500;
 }
-.toast.bad { background: var(--bad); color: #fff; }
+.toast.bad { background: var(--bad-fill); color: #fff; }
 
 /* ---- spacing utilities ---- */
 .mt { margin-top: 16px; }
@@ -483,6 +489,8 @@ table.data-table td, table.data-table th { padding: 4px 12px; font-size: 12px; }
 .scope-pick { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-weight: 500; }
 .scope-pick select { width: auto; padding: 3px 8px; font-size: 13px; }
 .scope-note { color: var(--muted); }
+/* The tinted bar lowers muted text below 4.5:1; darken it there. */
+.scopebar.active, .scopebar.active .scope-pick, .scopebar.active .scope-note, .scopebar.active .btn.ghost { color: color-mix(in srgb, var(--muted) 75%, var(--text)); }
 @media (max-width: 700px) { .scopebar { padding: 6px 16px; } }
 @media print { .scopebar { display: none !important; } }
 
@@ -529,3 +537,34 @@ img.shot { display: block; max-width: 100%; max-height: 420px; margin-top: 8px; 
 .runbook h2:first-child { margin-top: 0; }
 .runbook li { margin: 4px 0; }
 .runbook code { font-family: var(--mono); font-size: 13px; background: var(--panel-2); padding: 1px 4px; border-radius: 4px; }
+
+/* Rollout evidence gates */
+ul.gates { list-style: none; padding: 0; margin: .5rem 0; }
+ul.gates li { margin: .2rem 0; }
+ul.gates .ok { color: var(--ok-text); font-weight: 600; }
+ul.gates .bad { color: var(--bad-text); font-weight: 600; }
+.warn { color: var(--warn-text); }
+
+/* Step-up ("confirm it's you") dialog. */
+dialog.stepup { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text); padding: 20px; width: min(420px, 92vw); box-shadow: 0 10px 30px rgba(16, 24, 40, .2); }
+dialog.stepup::backdrop { background: rgba(16, 24, 40, .45); }
+dialog.stepup label { display: block; }
+dialog.stepup input { width: 100%; }
+
+/* Overview: what needs attention */
+.attn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.attn-item { border-left: 3px solid var(--border); padding: 6px 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 2px; }
+.attn-item.attn-critical { border-left-color: var(--bad); }
+.attn-item.attn-warning { border-left-color: var(--warn); }
+.attn-item.attn-info { border-left-color: var(--accent); }
+.attn-title a, .attn-title strong { font-weight: 600; }
+.attn-next { font-size: 12.5px; }
+.attn-clear { margin: 0; }
+
+/* Why devices failed (deployment detail) */
+.failures-card:empty { display: none; }
+.failure-groups { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.failure-group { border-left: 3px solid var(--bad); padding: 6px 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 4px; }
+.failure-reason { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+.incident { border-left: 3px solid var(--bad); padding: 6px 10px; margin-top: 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.plain { list-style: none; padding: 0; margin: 4px 0 0; }

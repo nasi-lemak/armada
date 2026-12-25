@@ -1,0 +1,14 @@
+{
+  "packages": {
+    "myapp": {
+      "deploy": {
+        "dir": "/opt/myapp",
+        "service": "myapp",
+        "health_url": "http://127.0.0.1:8000/healthz",
+        "keep": 3
+      },
+      "health_retries": 5,
+      "health_interval": "5s"
+    }
+  }
+}

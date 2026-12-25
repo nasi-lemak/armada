@@ -4,7 +4,7 @@
 // ---------- quick search (Ctrl+K or /) ----------
 
 function openSearch() {
-  if (!token || !me || document.querySelector('.palette-backdrop')) return;
+  if (!signedInNow() || !me || document.querySelector('.palette-backdrop')) return;
   const input = h('input', { type: 'search', placeholder: 'Search devices by name, serial, asset tag, IP… or go to a page', 'aria-label': 'Search' });
   const list = h('ul', { class: 'palette-results', role: 'listbox' });
   const backdrop = h('div', { class: 'palette-backdrop', onclick: e => { if (e.target === backdrop) close(); } },

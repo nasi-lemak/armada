@@ -3,21 +3,15 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -44,20 +38,50 @@ Commands:
   devices timeline <id> [--kinds alert,update,...] [--limit N]   history: activity, alerts, updates, maintenance
   devices set <id> [--name N] [--channel C] [--label K=V]... [--unlabel K]...
                  [--asset-tag T] [--location L] [--contact C] [--notes N]
+                 [--purchased-on DATE] [--warranty-until DATE]
   devices logs <id> [--unit U | --file NAME] [--lines 200] [--since 1h] [--grep TEXT] [--timeout 2m]
   devices bundle <id> [-o FILE]                 a support bundle (zip): the device record, events, alerts, updates,
                                              configuration, outages, health history and recent action output
                                              fetch recent journal or log-file lines (waits for the answer)
   devices wake <id>                          ask the device to check in now
   devices rotate-key <id>                    give the device a new key at its next check-in (the old one then stops working)
+  tunnel <id> --to HOST:PORT --reason R [--listen ADDR] [--for 1h]
+                                             remote support: reach a TCP port on the device (SSH, RDP,
+                                             a web UI) through the server; serves it on a local port
+                                             until Ctrl-C. Needs -tunnels on the server and the
+                                             target in the agent's tunnel_targets (docs/tunnels.md)
+  tunnel list [--device ID]                  open and recently closed tunnels
+  tunnel close <tunnel-id>
+  vulns [--device ID] [--severity high] [--fixable] [--limit 50]
+                                             known vulnerabilities in Linux devices' OS packages,
+                                             worst and most widespread first (docs/vulnerabilities.md)
+  vulns import FILE...                       import OSV data offline: a zip per distribution from
+                                             osv.dev (Debian/all.zip, Ubuntu/all.zip, ...) or JSON
+  vulns update                               check osv.dev for new data now (servers with -vuln-updates)
+  vulns status                               the data held: records per release, updates, recent imports
+  vulns packages <id>                        the OS packages a device reported
   devices action <id> lock                   Android: lock the screen
   devices action <id> wipe confirm=<id>      Android: factory reset (lost or stolen devices)
   devices delete <id>                        remove the device and its history (retire keeps them)
   devices lifecycle <id> active|spare|repair [--note N]
                                              spare: in stock, gets updates, no alerts; repair: out of service
   devices retire <id> --yes [--note N]       decommission for good: key destroyed, licenses revoked, history kept
-  devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N]
+  devices replace <id> --with <new-id> [--old-state repair|spare|retired] [--note N] [--restore]
+  devices snapshot <id> [--note N]           save what the device is set up with now
+  devices snapshots <id> [<snapshot-id>]     list snapshots, or show one (--delete <snapshot-id>)
+  devices restore <id> --snapshot <snapshot-id> [--all | --packages --certificates --inventory]
+          [--allow-downgrade] [--dry-run]    bring a device (a replacement) to a snapshot's versions,
+                                             certificates and location
                                              RMA: the replacement takes over name, channel and labels
+  devices clear-identity <id> --reason R [--keep-key]
+                                             admin: clear an "identity in question" alert (a copied device key);
+                                             gives the device a new key unless --keep-key
+  devices reset-hardware-key <id> --reason R
+                                             admin: unbind a device from the hardware key its device key works
+                                             with (its board was replaced or its TPM cleared)
+  devices transfer <id> --customer C|--no-customer --reason R
+                                             admin: move a device to another customer (the customer label
+                                             changes only this way; waiting actions are cancelled)
   devices action <id> reboot|restart-agent
   devices action <id> exec -- <command> [args...]
   tokens list
@@ -65,10 +89,33 @@ Commands:
                                              --spare: devices join as spares (in stock: updates, no alerts)
   tokens revoke <id>
   releases list [--package P]
-  releases upload-agents DIR [--channel C]   upload every armada-agent_<version>_<os>_<arch> build in DIR
+  releases upload-agents DIR [--channel C] [--security-version N] [--signing-key FILE]
+                                             upload every armada-agent_<version>_<os>_<arch> build in DIR
   releases upload --package P --version V [--channel C] [--os O] [--arch A]
-                  [--notes N] [--version-code N] [--auto-deploy] <file>
+                  [--notes N] [--version-code N] [--auto-deploy]
+                  [--security-version N] [--signing-key FILE | --manifest FILE] <file>
+                                             --signing-key signs the manifest here with a delegated release key
   releases delete <id>
+  trust [status]                             release root, delegated release keys, warnings
+  trust keygen --out FILE                    make a key file (root or release key; keep root keys offline)
+  trust init --root-key FILE... [--threshold N]
+                                             set the release root; prints the value to pin on devices
+  trust delegate --root-key FILE... [--server [--server-packages a,b]] [--key NAME=PUB|FILE[:pkg+pkg]]...
+                 [--expires 180d] | --renew  replace (or renew) the keys allowed to sign releases
+  trust rotate-root --root-key OLD... --new-root-key NEW... [--threshold N]
+  trust sign --signing-key FILE --package P --version V [--os O] [--arch A] [--security-version N] <file>
+                                             print a signed manifest (for releases upload --manifest)
+  bundle export (--release ID | --package P)... [--channel C] -o FILE
+                                             signed releases, their manifests and release trust in one file
+                                             (for a server that can't reach this one: an air-gapped site)
+  bundle verify --release-root sha256:... FILE
+                                             check a bundle offline against the root you trust
+  bundle import [--release-root sha256:...] FILE
+                                             check it against this server's root (or the pinned one, for a
+                                             server without a root yet), then bring in its trust and releases
+  installer --release-root sha256:... [--windows] [--version V] [--channel C] [--server-url URL] [-o FILE]
+                                             an install script with the agent's version and checksums pinned,
+                                             checked against the release root (--trust-server: no root)
   deployments list [--status running,paused]
   deployments get <id>
   deployments create --release <id> [--name N] [--channel C] [--label K=V]...
@@ -76,13 +123,25 @@ Commands:
                   [--max-failure-rate 0.2] [--min-samples 3] [--manual]
                   [--allow-downgrade] [--start-at "2026-12-01 02:00"]
                   [--windows 22:00-05:00] [--days mon,tue,wed,thu,fri] [--tz Asia/Singapore]
+                  [--min-successes 1] [--min-stage-devices 1] [--observe 10m]
+                  [--min-completion PCT] [--max-unresolved PCT]
                   [--dry-run]       --dry-run: list the devices it would update, later or skip, and why
   deployments approve <id>                   let a rollout go past its canary (someone other than its creator)
-  deployments pause|resume|advance|retry|complete|abort <id>
+  deployments advance <id> [--override --reason TEXT]
+                                             skip the soak time; the stage must still show verified
+                                             successes unless an admin overrides (logged, with the reason)
+  deployments pause|resume|retry|complete|abort <id>
   events [--device ID] [--deployment ID] [--type T[,T2|prefix.*]] [--actor WHO|system]
          [--search TEXT] [--since DATE] [--until DATE] [--limit N] [--csv]
   events verify                              check the activity log's hash chain now (admin); prints the
                                              newest event's hash: keep a copy of it outside the server
+  audit key                                  the server's audit key (signs activity log checkpoints)
+  audit checkpoint                           sign a checkpoint of the activity log now
+  audit checkpoints [--save FILE] [--key K]  print the signed checkpoints, or append new ones to FILE
+                                             after checking they continue it (run from another machine)
+  audit verify [--checkpoints FILE] [--key K]
+                                             check the whole activity log here, against checkpoints
+                                             saved elsewhere: shows events removed or rewritten
 
 Monitoring and alerts:
   monitors list
@@ -111,10 +170,20 @@ Monitoring and alerts:
                   [--client K=V]...          a client's channel (client operators: their own client)
   channels test <id>
   channels delete <id>
+  notifications list [--status pending|delivered|dead] [--channel ID] [--limit 50]
+                                             alert notifications: queued, retrying, delivered or given up on
+  notifications show <id>                    one notification and its delivery attempts
+  notifications retry <id>                   send a given-up (or retrying) notification again now
+  freezes list                               rollout freezes, and how many devices are updating against the limits
+  freezes create --reason "..." [--label K=V] [--channel C] [--group G] [--device ID] [--for 4h]
+                                             stop rollouts offering new updates (no selector: the whole fleet,
+                                             which also holds stage advances and scheduled starts)
+  freezes lift <id>                          let rollouts carry on
   rules list
   rules create --name N --condition health|device_offline|update_failed|deployment_paused|config|...
                --channel ID [--channel ID]... [--min-severity warning|critical] [--kind storage]...
-               [--offline-minutes 10] [--for-minutes 10 (config)] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
+               [--offline-minutes 10] [--for-minutes 10 (config)]
+               [--within-days N (forecast, service_due)] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
                [--client K=V]...             a client's rule: only their devices, only their channels
                [--escalate MINUTES:CHANNEL[:LABEL]]...  if unacknowledged after MINUTES, also notify CHANNEL
   rules delete <id>
@@ -158,6 +227,22 @@ Customer reports:
                                              emailed through the server's SMTP relay
   report schedules send|delete <id>
 
+Planned servicing (work people do on devices; PLAN is a plan's ID or name):
+  service due [--all | --overdue] [--plan PLAN] [--limit N]
+                                             what is due, soonest first, and warranties ending
+  service plans                              list service plans
+  service plan-create --name N --every 6months [--check ITEM]... [--instructions T] [--first-due DATE]
+          [--remind-days 14] [--tz ZONE] [--label K=V|--group ID|--channel C|--device ID]... [--client K=V]
+  service plan-enable|plan-disable|plan-delete PLAN
+  service done <device-id>... --plan PLAN [--all-ok] [--problem "ITEM: what"]... [--skip ITEM]...
+          [--date DATE] [--by NAME] [--note N]
+                                             record that a plan's service was done
+  service done <device-id>... --title "replaced the power supply" [--date DATE] [--by NAME] [--note N]
+                                             record one-off work
+  service postpone <device-id>... --plan PLAN --until DATE --reason WHY
+  service history <device-id>                what is due and what was done
+  service record-delete <record-id>          remove a record entered by mistake
+
 Maintenance (alerts held and updates paused for the covered devices):
   import FILE.csv [--dry-run] [--client K=V]   update enrolled devices and pre-register serials from a CSV
                                              (columns: serial or device, name, channel, labels, label:KEY,
@@ -166,8 +251,17 @@ Maintenance (alerts held and updates paused for the covered devices):
   schedules list | schedules run|pause|resume|delete ID
   webhooks list | webhooks create --name N --url URL [--types device.*,alert.*] [--secret S]
   webhooks test|enable|disable|rotate-secret|delete ID
+  webhooks deliveries ID [DELIVERY] [--status pending|delivered|dead] [--limit 50]
+                                             a webhook's outbox: waiting, retrying, delivered or given up on
+  webhooks retry ID [DELIVERY]               send one delivery, or all given up on, again now
   openapi                                    print the API's OpenAPI document (JSON)
+  plan -f FILE [--prune] [--detailed-exitcode]   compare a configuration file (alert rules, channels, groups,
+                                             profiles, monitors, ...) with the server; exit 2 on differences
+  apply -f FILE [--prune]                    make the server match the file (--prune: also delete what it leaves out)
+  export [--only alert_rules,channels,...]   write the server's configuration as a file plan and apply accept
   sites list | sites add NAME [NOTE] | sites token|delete ID | sites import ID FILE   (on a central server)
+  caches list | caches remove ID             site caches: agents keeping release files for the devices near them
+  caches add NAME --device ID --url http://ADDRESS:8089 --serve KEY=VALUE [--serve ...]
   site status | site export [-o FILE]        (on a site server: its reports to the central one)
   schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C] [--group ID]
                    [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MINUTES] [--command "..."] [--paused]
@@ -182,6 +276,12 @@ Maintenance (alerts held and updates paused for the covered devices):
   history <device-id> [--range 24h|7d|30d|90d] [--check NAME] [--csv]
   backup [-o FILE]                           download a full server backup (database, keys, artifacts)
   backup status | backup run                 automatic backups: how they're doing, or make one now
+  attention [--strict]                       what needs someone now, most urgent first, with the next step;
+                                             exits non-zero if anything is critical (--strict: if anything is listed)
+  forecasts [--device ID]                    predicted to fail at the current rate: disk full, out of memory,
+                                             storage worn out, too hot; soonest first
+  incidents [--ack KEY [--note TEXT]]        firing alerts grouped by cause (a site outage with its devices,
+                                             one problem on many devices); --ack acknowledges a whole incident
   doctor [--strict] [--quiet]                the setup check (admin): backups, TLS, admin token, alert rules,
                                              2FA, old agents; exits non-zero on problems (--strict: on warnings too)
   offboard plan --label K=V [--retire]       what offboarding a customer removes (admin)
@@ -214,14 +314,16 @@ Users and access:
                        [--disable|--enable] [--reset-password]
                        [--reset-2fa]          turn off their authenticator (lost phone)
                        [--unlink-sso]         forget their single sign-on identity
-                       [--grant ROLE[:K=V,K=V]]...
+                       [--grant ROLE[/PERM+PERM][:K=V,K=V]]...
                                               per-client roles, e.g. --grant operator:customer=acme
                                               --grant viewer (no labels: whole fleet)
+                                              --grant operator/actions+logs (only those permissions)
   users delete <id|email>
   groups [list]                              directory group mappings
-  groups map --group G --role R [--scope K=V]...
+  groups map --group G --role R [--scope K=V]... [--only PERM+PERM]
                                              members get role R, limited to matching devices
-                                             (no --scope: the whole fleet)
+                                             (no --scope: the whole fleet) and, with --only,
+                                             to those permissions (see docs/users.md)
   groups unmap <id|group>
   scim tokens [list]                         SCIM tokens for directory sync
   scim tokens create --name N                prints the SCIM URL and token once
@@ -245,6 +347,14 @@ type cli struct {
 	token  string
 	json   bool
 	out    io.Writer
+	errOut io.Writer // notes and warnings; os.Stderr if nil
+}
+
+func (c *cli) stderr() io.Writer {
+	if c.errOut != nil {
+		return c.errOut
+	}
+	return os.Stderr
 }
 
 func main() {
@@ -258,7 +368,9 @@ func main() {
 		os.Exit(2)
 	}
 	c.server = strings.TrimRight(c.server, "/")
-	if err := c.run(fs.Args()); err != nil {
+	if err := c.run(fs.Args()); errors.Is(err, errChanges) {
+		os.Exit(2) // plan --detailed-exitcode: the plan has changes
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -288,6 +400,23 @@ func (c *cli) run(args []string) error {
 		return c.events(append([]string{verb}, rest...))
 	case "doctor":
 		return c.doctor(append([]string{verb}, rest...))
+	case "attention":
+		return c.attention(append([]string{verb}, rest...))
+	case "plan", "apply":
+		return c.declare(noun, declArgs(verb, rest))
+	case "export":
+		return c.export(declArgs(verb, rest))
+	case "forecasts", "forecast":
+		if verb == "" {
+			return c.forecasts(rest)
+		}
+		return c.forecasts(append([]string{verb}, rest...))
+	case "incidents", "incident":
+		return c.incidents(append([]string{verb}, rest...))
+	case "installer":
+		return c.installer(append([]string{verb}, rest...))
+	case "audit":
+		return c.audit(verb, rest)
 	case "offboard":
 		return c.offboard(verb, rest)
 	case "devices", "device":
@@ -308,17 +437,29 @@ func (c *cli) run(args []string) error {
 		return c.channels(verb, rest)
 	case "rules", "rule":
 		return c.rules(verb, rest)
+	case "notifications", "notification", "deliveries":
+		return c.notifications(verb, rest)
+	case "freezes", "freeze":
+		return c.freezes(verb, rest)
 	case "alerts", "alert":
 		if verb == "ack" || verb == "unack" {
 			return c.ackAlert(verb, rest)
 		}
 		return c.alerts(append([]string{verb}, rest...))
+	case "service", "servicing":
+		return c.service(verb, rest)
 	case "maintenance", "maint":
 		return c.maintenance(verb, rest)
 	case "schedules", "schedule", "scheduled":
 		return c.schedules(verb, rest)
+	case "caches", "cache":
+		return c.caches(verb, rest)
 	case "sites":
 		return c.sites(verb, rest)
+	case "trust":
+		return c.trust(verb, rest)
+	case "bundle", "bundles":
+		return c.bundle(verb, rest)
 	case "site":
 		return c.site(verb, rest)
 	case "webhooks", "webhook", "hooks":
@@ -385,6 +526,10 @@ func (c *cli) run(args []string) error {
 		return c.meCmd(verb, rest)
 	case "deployments", "deployment", "deploy":
 		return c.deployments(verb, rest)
+	case "tunnel", "tunnels":
+		return c.tunnels(verb, rest)
+	case "vulns", "vulnerabilities":
+		return c.vulns(verb, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(os.Stderr, usage)
 		return nil
@@ -474,7 +619,7 @@ func (c *cli) send(req *http.Request, out any) error {
 		return errors.New("no admin token: set ARMADA_ADMIN_TOKEN or pass --token")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -594,905 +739,6 @@ func (c *cli) status() error {
 	return nil
 }
 
-func (c *cli) devices(verb string, args []string) error {
-	switch verb {
-	case "timeline":
-		fs := flag.NewFlagSet("devices timeline", flag.ContinueOnError)
-		kinds := fs.String("kinds", "", "")
-		limit := fs.Int("limit", 50, "")
-		rest, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if len(rest) != 1 {
-			return errors.New("usage: devices timeline <id> [--kinds alert,update,action,lifecycle,cert,health,config,maintenance,other] [--limit N]")
-		}
-		q := url.Values{"limit": {strconv.Itoa(*limit)}}
-		if *kinds != "" {
-			q.Set("kinds", *kinds)
-		}
-		var tl api.Timeline
-		if err := c.do("GET", "/api/v1/devices/"+url.PathEscape(rest[0])+"/timeline?"+q.Encode(), nil, &tl); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(tl)
-		}
-		for _, e := range tl.Entries {
-			extra := ""
-			switch {
-			case e.Ongoing:
-				extra = " (ongoing)"
-			case e.End != nil && e.End.After(e.Time):
-				extra = " (" + e.End.Sub(e.Time).Round(time.Second).String() + ")"
-			}
-			fmt.Fprintf(c.out, "%s  %-11s %s%s\n", e.Time.Local().Format("2006-01-02 15:04"), e.Kind, e.Title, extra)
-			if e.Detail != "" {
-				fmt.Fprintf(c.out, "%29s%s\n", "", e.Detail)
-			}
-		}
-		if tl.Next != "" {
-			fmt.Fprintf(c.out, "(more: raise --limit)\n")
-		}
-		return nil
-	case "", "list", "ls":
-		fs := flag.NewFlagSet("devices list", flag.ContinueOnError)
-		asCSV := fs.Bool("csv", false, "")
-		channel := fs.String("channel", "", "")
-		status := fs.String("status", "", "")
-		group := fs.String("group", "", "")
-		lifecycle := fs.String("lifecycle", "", "")
-		var labels multiFlag
-		fs.Var(&labels, "label", "")
-		if _, err := parse(fs, args); err != nil {
-			return err
-		}
-		q := url.Values{}
-		if *lifecycle != "" {
-			q.Set("lifecycle", *lifecycle)
-		}
-		if *group != "" {
-			q.Set("group", *group)
-		}
-		if *channel != "" {
-			q.Set("channel", *channel)
-		}
-		if *status != "" {
-			q.Set("status", *status)
-		}
-		for _, l := range labels {
-			q.Add("label", l)
-		}
-		var devs []api.Device
-		if err := c.do("GET", "/api/v1/devices?"+q.Encode(), nil, &devs); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(devs)
-		}
-		if *asCSV {
-			return writeDevicesCSV(c.out, devs)
-		}
-		var rows [][]string
-		for _, d := range devs {
-			platform := d.Info.OS + "/" + d.Info.Arch
-			if d.ParentID != "" {
-				platform = "ble:" + d.Info.Model
-			}
-			health := d.Health
-			if health == "" {
-				health = "ok"
-			}
-			status := d.Status
-			if d.Lifecycle != "" && d.Lifecycle != api.LifecycleActive {
-				status = d.Lifecycle
-			}
-			rows = append(rows, []string{d.ID, d.Name, status, health, d.Channel, platform, fmtPackages(d.Packages), fmtLabels(d.Labels), ago(d.LastSeenAt)})
-		}
-		c.table("ID\tNAME\tSTATUS\tHEALTH\tCHANNEL\tPLATFORM\tPACKAGES\tLABELS\tLAST SEEN", rows)
-		return nil
-	case "get", "show":
-		if err := need(args, 1, "device id"); err != nil {
-			return err
-		}
-		var det struct {
-			Device  api.Device          `json:"device"`
-			Updates []*api.DeviceUpdate `json:"updates"`
-			Actions []*api.Action       `json:"actions"`
-		}
-		if err := c.do("GET", "/api/v1/devices/"+url.PathEscape(args[0]), nil, &det); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(det)
-		}
-		d := det.Device
-		fmt.Fprintf(c.out, "ID:        %s\nName:      %s\nStatus:    %s (last seen %s)\nChannel:   %s\nLabels:    %s\nSerial:    %s\n",
-			d.ID, d.Name, d.Status, ago(d.LastSeenAt), d.Channel, fmtLabels(d.Labels), dash(d.Info.Serial))
-		if inv := d.Inventory; inv != nil {
-			for _, kv := range [][2]string{{"Asset tag", inv.AssetTag}, {"Location", inv.Location}, {"Contact", inv.Contact}, {"Notes", inv.Notes}} {
-				if kv[1] != "" {
-					fmt.Fprintf(c.out, "%-10s %s\n", kv[0]+":", kv[1])
-				}
-			}
-		}
-		fmt.Fprintf(c.out, "Host:      %s (%s/%s, kernel %s)\nIPs:       %s\nPackages:  %s\n",
-			d.Info.Hostname, d.Info.OS, d.Info.Arch, dash(d.Info.Kernel), dash(strings.Join(d.Info.IPs, ", ")), fmtPackages(d.Packages))
-		if d.AgentStatus != "" {
-			fmt.Fprintf(c.out, "Agent:     %s\n", d.AgentStatus)
-		}
-		if li := d.LifecycleInfo; d.Lifecycle != api.LifecycleActive || li != nil {
-			fmt.Fprintf(c.out, "Lifecycle: %s", d.Lifecycle)
-			if li != nil {
-				fmt.Fprintf(c.out, " (%s by %s)", ago(li.ChangedAt), dash(li.ChangedBy))
-				if li.Note != "" {
-					fmt.Fprintf(c.out, ": %s", li.Note)
-				}
-				if li.Replaces != "" {
-					fmt.Fprintf(c.out, "; replaces %s", li.Replaces)
-				}
-				if li.ReplacedBy != "" {
-					fmt.Fprintf(c.out, "; replaced by %s", li.ReplacedBy)
-				}
-			}
-			fmt.Fprintln(c.out)
-		}
-		m := d.Metrics
-		fmt.Fprintf(c.out, "Uptime:    %s   Load: %.2f   Mem free: %s / %s   Disk free: %s / %s\n",
-			time.Duration(m.UptimeSeconds)*time.Second, m.Load1, bytesH(m.MemAvailableBytes), bytesH(m.MemTotalBytes), bytesH(m.DiskFreeBytes), bytesH(m.DiskTotalBytes))
-		if len(det.Updates) > 0 {
-			fmt.Fprintln(c.out, "\nUpdates:")
-			var rows [][]string
-			for _, u := range det.Updates {
-				rows = append(rows, []string{u.Package, dash(u.FromVersion) + " → " + u.Version, u.Status, ago(u.UpdatedAt), u.Message})
-			}
-			c.table("PACKAGE\tVERSION\tSTATUS\tUPDATED\tMESSAGE", rows)
-		}
-		if len(det.Actions) > 0 {
-			fmt.Fprintln(c.out, "\nActions:")
-			var rows [][]string
-			for _, a := range det.Actions {
-				rows = append(rows, []string{a.ID, a.Type + " " + strings.Join(a.Args, " "), a.Status, ago(a.UpdatedAt), firstLine(a.Output)})
-			}
-			c.table("ID\tACTION\tSTATUS\tUPDATED\tOUTPUT", rows)
-		}
-		return nil
-	case "lifecycle", "retire":
-		fs := flag.NewFlagSet("devices "+verb, flag.ContinueOnError)
-		note := fs.String("note", "", "")
-		yes := fs.Bool("yes", false, "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "device id"); err != nil {
-			return err
-		}
-		state := api.LifecycleRetired
-		if verb == "lifecycle" {
-			if err := need(pos, 2, "state (active, spare or repair; use devices retire to retire)"); err != nil {
-				return err
-			}
-			state = pos[1]
-		}
-		if state == api.LifecycleRetired && !*yes {
-			return fmt.Errorf("retiring is final: the device's key is destroyed and its licenses revoked; add --yes to go ahead")
-		}
-		var d api.Device
-		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(pos[0])+"/lifecycle", api.LifecycleRequest{State: state, Note: *note}, &d); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(d)
-		}
-		fmt.Fprintf(c.out, "%s is now %s\n", d.Name, d.Lifecycle)
-		return nil
-	case "replace":
-		fs := flag.NewFlagSet("devices replace", flag.ContinueOnError)
-		with := fs.String("with", "", "")
-		oldState := fs.String("old-state", "", "")
-		note := fs.String("note", "", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "device id"); err != nil {
-			return err
-		}
-		if *with == "" {
-			return fmt.Errorf("say which device replaces it: --with <device-id>")
-		}
-		var d api.Device
-		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(pos[0])+"/replace", api.ReplaceRequest{ReplacementID: *with, OldState: *oldState, Note: *note}, &d); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(d)
-		}
-		fmt.Fprintf(c.out, "%s (%s) now replaces %s\n", d.Name, d.ID, pos[0])
-		return nil
-	case "set", "label":
-		fs := flag.NewFlagSet("devices set", flag.ContinueOnError)
-		name := fs.String("name", "", "")
-		channel := fs.String("channel", "", "")
-		// Inventory fields: set any of them (an empty value clears it).
-		inv := map[string]*string{}
-		for _, f := range []string{"asset-tag", "location", "contact", "notes"} {
-			inv[f] = fs.String(f, "\x00", "")
-		}
-		var labels, unlabels multiFlag
-		fs.Var(&labels, "label", "")
-		fs.Var(&unlabels, "unlabel", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "device id"); err != nil {
-			return err
-		}
-		// "devices label <id> k=v k2-" shorthand.
-		for _, p := range pos[1:] {
-			if k, ok := strings.CutSuffix(p, "-"); ok && !strings.Contains(p, "=") {
-				unlabels = append(unlabels, k)
-			} else {
-				labels = append(labels, p)
-			}
-		}
-		set, err := labelsOf(labels)
-		if err != nil {
-			return err
-		}
-		body := map[string]any{"set_labels": set, "remove_labels": []string(unlabels)}
-		if *name != "" {
-			body["name"] = *name
-		}
-		if *channel != "" {
-			body["channel"] = *channel
-		}
-		var d api.Device
-		changed := false
-		for _, v := range inv {
-			changed = changed || *v != "\x00"
-		}
-		if changed { // inventory is replaced as a whole: start from what's recorded
-			var cur struct{ Device api.Device }
-			if err := c.do("GET", "/api/v1/devices/"+url.PathEscape(pos[0]), nil, &cur); err != nil {
-				return err
-			}
-			next := api.Inventory{}
-			if cur.Device.Inventory != nil {
-				next = *cur.Device.Inventory
-			}
-			for f, dst := range map[string]*string{"asset-tag": &next.AssetTag, "location": &next.Location, "contact": &next.Contact, "notes": &next.Notes} {
-				if v := *inv[f]; v != "\x00" {
-					*dst = v
-				}
-			}
-			body["inventory"] = next
-		}
-		if err := c.do("PATCH", "/api/v1/devices/"+url.PathEscape(pos[0]), body, &d); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(d)
-		}
-		fmt.Fprintf(c.out, "%s updated: name=%s channel=%s labels=%s\n", d.ID, d.Name, d.Channel, fmtLabels(d.Labels))
-		return nil
-	case "delete", "rm":
-		if err := need(args, 1, "device id"); err != nil {
-			return err
-		}
-		if err := c.do("DELETE", "/api/v1/devices/"+url.PathEscape(args[0]), nil, nil); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "deleted", args[0])
-		return nil
-	case "revoke", "reinstate":
-		if err := need(args, 1, "device id"); err != nil {
-			return err
-		}
-		var d api.Device
-		if err := c.do("PATCH", "/api/v1/devices/"+url.PathEscape(args[0]), map[string]any{"license_revoked": verb == "revoke"}, &d); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(d)
-		}
-		if d.LicenseRevoked {
-			fmt.Fprintf(c.out, "%s: licenses revoked; its apps stop working when their current license expires\n", d.ID)
-		} else {
-			fmt.Fprintf(c.out, "%s: licenses reinstated\n", d.ID)
-		}
-		return nil
-	case "action", "run":
-		if err := need(args, 2, "device id and action type"); err != nil {
-			return err
-		}
-		req := api.CreateActionRequest{Type: args[1]}
-		if len(args) > 2 {
-			req.Args = args[2:]
-			if req.Args[0] == "--" {
-				req.Args = req.Args[1:]
-			}
-		}
-		var a api.Action
-		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(args[0])+"/actions", req, &a); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(a)
-		}
-		fmt.Fprintf(c.out, "queued %s (%s); a connected device runs it within seconds, others at their next check-in\n", a.ID, a.Type)
-		return nil
-	case "netcheck":
-		// Queue a network check and wait for its report.
-		if err := need(args, 1, "device id"); err != nil {
-			return err
-		}
-		id := url.PathEscape(args[0])
-		var a api.Action
-		if err := c.do("POST", "/api/v1/devices/"+id+"/actions", api.CreateActionRequest{Type: api.ActionNetCheck}, &a); err != nil {
-			return err
-		}
-		c.do("POST", "/api/v1/devices/"+id+"/wake", nil, nil)
-		fmt.Fprintln(os.Stderr, "waiting for the device to run the network check…")
-		for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-			var acts []api.Action
-			if err := c.do("GET", "/api/v1/devices/"+id+"/actions", nil, &acts); err != nil {
-				return err
-			}
-			for _, x := range acts {
-				if x.ID != a.ID {
-					continue
-				}
-				switch x.Status {
-				case api.ActionSucceeded:
-					fmt.Fprint(c.out, x.Output)
-					return nil
-				case api.ActionFailed, api.ActionRejected:
-					fmt.Fprint(c.out, x.Output)
-					return errors.New("network check: " + x.Status)
-				}
-			}
-		}
-		return fmt.Errorf("no result yet: the device runs %s at its next check-in; see devices get %s", a.ID, args[0])
-	case "logs", "log":
-		return c.deviceLogs(args)
-	case "bundle", "support-bundle":
-		fs := flag.NewFlagSet("devices bundle", flag.ContinueOnError)
-		out := fs.String("o", "", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "device id"); err != nil {
-			return err
-		}
-		name := *out
-		if name == "" {
-			name = "armada-" + pos[0] + "-" + time.Now().Format("20060102-1504") + ".zip"
-		}
-		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		if err := c.download("/api/v1/devices/"+url.PathEscape(pos[0])+"/support-bundle", f); err != nil {
-			f.Close()
-			os.Remove(name)
-			return err
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "saved "+name+" (it may hold log lines from the device: share it like its logs)")
-		return nil
-	case "wake":
-		if err := need(args, 1, "device id"); err != nil {
-			return err
-		}
-		var wr api.WakeResponse
-		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(args[0])+"/wake", nil, &wr); err != nil {
-			return err
-		}
-		if wr.Connected {
-			fmt.Fprintln(c.out, "device is checking in now")
-		} else {
-			fmt.Fprintln(c.out, "device has no live connection; it checks in at its next heartbeat")
-		}
-		return nil
-	case "rotate-key":
-		if err := need(args, 1, "device id"); err != nil {
-			return err
-		}
-		var kr api.KeyRotation
-		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(args[0])+"/rotate-key", nil, &kr); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "the device gets a new key at its next check-in; its old key stops working once it uses the new one")
-		return nil
-	}
-	return fmt.Errorf("unknown devices command %q", verb)
-}
-
-func (c *cli) tokens(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		var ts []api.EnrollmentToken
-		if err := c.do("GET", "/api/v1/tokens", nil, &ts); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(ts)
-		}
-		var rows [][]string
-		for _, t := range ts {
-			uses := strconv.Itoa(t.Uses)
-			if t.MaxUses > 0 {
-				uses += "/" + strconv.Itoa(t.MaxUses)
-			}
-			state := "active"
-			switch {
-			case t.Revoked:
-				state = "revoked"
-			case t.ExpiresAt != nil && time.Now().After(*t.ExpiresAt):
-				state = "expired"
-			case t.MaxUses > 0 && t.Uses >= t.MaxUses:
-				state = "used up"
-			}
-			exp := "never"
-			if t.ExpiresAt != nil {
-				exp = t.ExpiresAt.Local().Format("2006-01-02 15:04")
-			}
-			rows = append(rows, []string{t.ID, state, t.Lifecycle, t.Channel, fmtLabels(t.Labels), uses, exp, dash(t.Description)})
-		}
-		c.table("ID\tSTATE\tENROLLS AS\tCHANNEL\tLABELS\tUSES\tEXPIRES\tDESCRIPTION", rows)
-		return nil
-	case "create", "new":
-		fs := flag.NewFlagSet("tokens create", flag.ContinueOnError)
-		req := api.CreateTokenRequest{}
-		fs.StringVar(&req.Channel, "channel", "stable", "")
-		fs.StringVar(&req.Description, "description", "", "")
-		fs.IntVar(&req.MaxUses, "max-uses", 0, "")
-		ttl := fs.Duration("ttl", 0, "")
-		spare := fs.Bool("spare", false, "")
-		var labels multiFlag
-		fs.Var(&labels, "label", "")
-		if _, err := parse(fs, args); err != nil {
-			return err
-		}
-		var err error
-		if req.Labels, err = labelsOf(labels); err != nil {
-			return err
-		}
-		if *spare {
-			req.Lifecycle = api.LifecycleSpare
-		}
-		req.TTLSeconds = int64(ttl.Seconds())
-		var t api.EnrollmentToken
-		if err := c.do("POST", "/api/v1/tokens", req, &t); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(t)
-		}
-		as := ""
-		if t.Lifecycle == api.LifecycleSpare {
-			as = "; devices join as spares"
-		}
-		fmt.Fprintf(c.out, "Enrollment token %s created (channel %s%s). Save it now; it is not shown again:\n\n  %s\n\n", t.ID, t.Channel, as, t.Token)
-		fmt.Fprintf(c.out, "Enroll a device:\n  armada-agent --server %s --token %s\n", c.server, t.Token)
-		return nil
-	case "revoke", "delete", "rm":
-		if err := need(args, 1, "token id"); err != nil {
-			return err
-		}
-		if err := c.do("DELETE", "/api/v1/tokens/"+url.PathEscape(args[0]), nil, nil); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "revoked", args[0])
-		return nil
-	}
-	return fmt.Errorf("unknown tokens command %q", verb)
-}
-
-func (c *cli) releases(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		fs := flag.NewFlagSet("releases list", flag.ContinueOnError)
-		pkg := fs.String("package", "", "")
-		if _, err := parse(fs, args); err != nil {
-			return err
-		}
-		var rels []api.Release
-		if err := c.do("GET", "/api/v1/releases?package="+url.QueryEscape(*pkg), nil, &rels); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(rels)
-		}
-		var rows [][]string
-		for _, r := range rels {
-			plat := dash(r.OS) + "/" + dash(r.Arch)
-			if r.OS == "" && r.Arch == "" {
-				plat = "any"
-			}
-			rows = append(rows, []string{r.ID, r.Package, r.Version, r.Channel, plat, bytesH(uint64(r.Size)), r.SHA256[:12], ago(r.CreatedAt)})
-		}
-		c.table("ID\tPACKAGE\tVERSION\tCHANNEL\tPLATFORM\tSIZE\tSHA256\tCREATED", rows)
-		return nil
-	case "upload", "create", "push":
-		fs := flag.NewFlagSet("releases upload", flag.ContinueOnError)
-		fields := map[string]*string{}
-		for _, f := range []string{"package", "version", "channel", "os", "arch", "notes", "version-code"} {
-			fields[f] = fs.String(f, "", "")
-		}
-		autoDeploy := fs.Bool("auto-deploy", false, "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "artifact file"); err != nil {
-			return err
-		}
-		if *fields["package"] == "" || *fields["version"] == "" {
-			return errors.New("--package and --version are required")
-		}
-		return c.upload(fields, *autoDeploy, pos[0])
-	case "upload-agents":
-		fs := flag.NewFlagSet("releases upload-agents", flag.ContinueOnError)
-		channel := fs.String("channel", "", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "directory with armada-agent builds (from make agents or tools/release)"); err != nil {
-			return err
-		}
-		builds, err := agentBuilds(pos[0])
-		if err != nil {
-			return err
-		}
-		for _, b := range builds {
-			fields := map[string]*string{"package": ptr(api.AgentPackage), "version": &b.version, "channel": channel, "os": &b.os, "arch": &b.arch,
-				"notes": ptr(""), "version-code": ptr("")}
-			fmt.Fprintf(c.out, "%s %s/%s: ", b.version, b.os, b.arch)
-			if err := c.upload(fields, false, b.path); err != nil {
-				return fmt.Errorf("%s: %w", b.path, err)
-			}
-		}
-		return nil
-	case "delete", "rm":
-		if err := need(args, 1, "release id"); err != nil {
-			return err
-		}
-		if err := c.do("DELETE", "/api/v1/releases/"+url.PathEscape(args[0]), nil, nil); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "deleted", args[0])
-		return nil
-	}
-	return fmt.Errorf("unknown releases command %q", verb)
-}
-
-func (c *cli) upload(fields map[string]*string, autoDeploy bool, path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	pr, pw := io.Pipe()
-	mw := multipart.NewWriter(pw)
-	go func() {
-		err := func() error {
-			keys := []string{"package", "version", "channel", "os", "arch", "notes", "version-code"}
-			for _, k := range keys {
-				if v := *fields[k]; v != "" {
-					if err := mw.WriteField(strings.ReplaceAll(k, "-", "_"), v); err != nil {
-						return err
-					}
-				}
-			}
-			if err := mw.WriteField("auto_deploy", strconv.FormatBool(autoDeploy)); err != nil {
-				return err
-			}
-			part, err := mw.CreateFormFile("file", filepath.Base(path))
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(part, f); err != nil {
-				return err
-			}
-			return mw.Close()
-		}()
-		pw.CloseWithError(err)
-	}()
-	req, err := http.NewRequest("POST", c.server+"/api/v1/releases", pr)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	var res struct {
-		Release    api.Release     `json:"release"`
-		Deployment *api.Deployment `json:"deployment"`
-	}
-	if err := c.send(req, &res); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(res)
-	}
-	fmt.Fprintf(c.out, "release %s: %s %s (%s, sha256 %s)\n", res.Release.ID, res.Release.Package, res.Release.Version, bytesH(uint64(res.Release.Size)), res.Release.SHA256)
-	if res.Deployment != nil {
-		fmt.Fprintf(c.out, "auto-deploy started: %s (stages %v)\n", res.Deployment.ID, res.Deployment.Strategy.Stages)
-	}
-	return nil
-}
-
-// previewDeployment prints what a deployment would do, without creating it.
-func (c *cli) previewDeployment(req api.CreateDeploymentRequest) error {
-	var p api.DeploymentPreview
-	if err := c.do("POST", "/api/v1/deployments/preview", req, &p); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(p)
-	}
-	fmt.Fprintf(c.out, "%s %s: %d devices match; %d would update, %d later, %d skipped; the first stage (%d%%) reaches about %d\n",
-		p.Package, p.Version, p.Matched, p.Update, p.Later, p.Skip, p.FirstStagePercent, p.FirstStage)
-	for _, n := range p.Notes {
-		fmt.Fprintln(c.out, "note: "+n)
-	}
-	if len(p.Devices) > 0 {
-		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "\nDEVICE\tID\tINSTALLED\tOUTCOME\tWHY")
-		for _, d := range p.Devices {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.ID, dash(d.Installed), d.Outcome, d.Reason)
-		}
-		tw.Flush()
-	}
-	fmt.Fprintln(c.out, "\n(dry run: nothing was created)")
-	return nil
-}
-
-func (c *cli) deployments(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		fs := flag.NewFlagSet("deployments list", flag.ContinueOnError)
-		status := fs.String("status", "", "")
-		if _, err := parse(fs, args); err != nil {
-			return err
-		}
-		var deps []api.Deployment
-		if err := c.do("GET", "/api/v1/deployments?status="+url.QueryEscape(*status), nil, &deps); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(deps)
-		}
-		var rows [][]string
-		for _, d := range deps {
-			s := d.Stats
-			rows = append(rows, []string{d.ID, d.Name, d.Package + "@" + d.Version, d.Status, fmt.Sprintf("%d%% (%d/%d)", d.CurrentPercent(), d.StageIndex+1, len(d.Strategy.Stages)),
-				fmt.Sprintf("%d ok, %d failed, %d in progress", s.Succeeded, s.Failed+s.RolledBack, s.Pending+s.InProgress), ago(d.CreatedAt)})
-		}
-		c.table("ID\tNAME\tRELEASE\tSTATUS\tSTAGE\tPROGRESS\tCREATED", rows)
-		return nil
-	case "get", "show":
-		if err := need(args, 1, "deployment id"); err != nil {
-			return err
-		}
-		var det struct {
-			Deployment api.Deployment      `json:"deployment"`
-			Updates    []*api.DeviceUpdate `json:"updates"`
-			Targeted   int                 `json:"targeted"`
-			Eligible   int                 `json:"eligible"`
-		}
-		if err := c.do("GET", "/api/v1/deployments/"+url.PathEscape(args[0]), nil, &det); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(det)
-		}
-		d := det.Deployment
-		fmt.Fprintf(c.out, "ID:        %s\nName:      %s\nRelease:   %s %s (%s)\nStatus:    %s %s\n", d.ID, d.Name, d.Package, d.Version, d.ReleaseID, d.Status, d.StatusReason)
-		fmt.Fprintf(c.out, "Stage:     %d%% (stage %d of %v, started %s)\n", d.CurrentPercent(), d.StageIndex+1, d.Strategy.Stages, ago(d.StageStartedAt))
-		fmt.Fprintf(c.out, "Targets:   %d devices, %d eligible at this stage\n", det.Targeted, det.Eligible)
-		s := d.Stats
-		fmt.Fprintf(c.out, "Progress:  %d succeeded, %d failed, %d rolled back, %d in progress, %d offered (failure rate %.1f%%)\n",
-			s.Succeeded, s.Failed, s.RolledBack, s.InProgress, s.Pending, s.FailureRate*100)
-		if len(det.Updates) > 0 {
-			fmt.Fprintln(c.out)
-			var rows [][]string
-			for _, u := range det.Updates {
-				rows = append(rows, []string{u.DeviceID, dash(u.FromVersion), u.Status, ago(u.UpdatedAt), u.Message})
-			}
-			c.table("DEVICE\tFROM\tSTATUS\tUPDATED\tMESSAGE", rows)
-		}
-		return nil
-	case "create", "new":
-		fs := flag.NewFlagSet("deployments create", flag.ContinueOnError)
-		release := fs.String("release", "", "")
-		name := fs.String("name", "", "")
-		channel := fs.String("channel", "", "")
-		group := fs.String("group", "", "")
-		stages := fs.String("stages", "", "")
-		stageDur := fs.Duration("stage-duration", -1, "")
-		maxFail := fs.Float64("max-failure-rate", -1, "")
-		minSamples := fs.Int("min-samples", -1, "")
-		manual := fs.Bool("manual", false, "")
-		downgrade := fs.Bool("allow-downgrade", false, "")
-		startAt := fs.String("start-at", "", "")
-		windows := fs.String("windows", "", "")
-		days := fs.String("days", "", "")
-		tz := fs.String("tz", "", "")
-		dryRun := fs.Bool("dry-run", false, "")
-		var labels, devices multiFlag
-		fs.Var(&labels, "label", "")
-		fs.Var(&devices, "device", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if *release == "" && len(pos) > 0 {
-			*release = pos[0]
-		}
-		if *release == "" {
-			return errors.New("--release is required")
-		}
-		req := api.CreateDeploymentRequest{Name: *name, ReleaseID: *release, Selector: api.Selector{Channel: *channel, DeviceIDs: devices, Group: *group}}
-		if req.Selector.Labels, err = labelsOf(labels); err != nil {
-			return err
-		}
-		sched := *startAt != "" || *windows != "" || *days != ""
-		if *stages != "" || *stageDur >= 0 || *maxFail >= 0 || *minSamples >= 0 || *manual || *downgrade || sched {
-			st := api.Strategy{Stages: []int{5, 25, 50, 100}, StageDurationSeconds: 900, AutoAdvance: !*manual, MaxFailureRate: 0.2, MinSamples: 3, AllowDowngrade: *downgrade}
-			if *stages != "" {
-				st.Stages = nil
-				for _, p := range strings.Split(*stages, ",") {
-					n, err := strconv.Atoi(strings.TrimSpace(p))
-					if err != nil {
-						return fmt.Errorf("invalid --stages: %w", err)
-					}
-					st.Stages = append(st.Stages, n)
-				}
-			}
-			if *stageDur >= 0 {
-				st.StageDurationSeconds = int64(stageDur.Seconds())
-			}
-			if *maxFail >= 0 {
-				st.MaxFailureRate = *maxFail
-			}
-			if *minSamples >= 0 {
-				st.MinSamples = *minSamples
-			}
-			if *startAt != "" {
-				t, err := parseStartAt(*startAt, *tz)
-				if err != nil {
-					return err
-				}
-				st.StartAt = &t
-			}
-			st.Windows, st.TimeZone = *windows, *tz
-			if *days != "" {
-				st.Days = strings.Split(*days, ",")
-			}
-			req.Strategy = &st
-		}
-		if *dryRun {
-			return c.previewDeployment(req)
-		}
-		var d api.Deployment
-		if err := c.do("POST", "/api/v1/deployments", req, &d); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(d)
-		}
-		if d.Status == api.DeploymentScheduled {
-			fmt.Fprintf(c.out, "deployment %s scheduled for %s: %s %s, stages %v\n", d.ID, d.Strategy.StartAt.Local().Format(time.DateTime), d.Package, d.Version, d.Strategy.Stages)
-		} else {
-			fmt.Fprintf(c.out, "deployment %s started: %s %s, stages %v\n", d.ID, d.Package, d.Version, d.Strategy.Stages)
-		}
-		return nil
-	case "approve", "pause", "resume", "abort", "advance", "retry", "complete":
-		if err := need(args, 1, "deployment id"); err != nil {
-			return err
-		}
-		var d api.Deployment
-		if err := c.do("POST", "/api/v1/deployments/"+url.PathEscape(args[0])+"/"+verb, nil, &d); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(d)
-		}
-		fmt.Fprintf(c.out, "%s: %s at %d%%\n", d.ID, d.Status, d.CurrentPercent())
-		return nil
-	}
-	return fmt.Errorf("unknown deployments command %q", verb)
-}
-
-func (c *cli) events(args []string) error {
-	if len(args) > 0 && args[0] == "" {
-		args = args[1:]
-	}
-	if len(args) > 0 && args[0] == "verify" {
-		var st api.EventChainStatus
-		if err := c.do("POST", "/api/v1/events/integrity", nil, &st); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(st)
-		}
-		if !st.Intact {
-			fmt.Fprintf(c.out, "BROKEN: %s\n", st.Problem)
-			return errors.New("the activity log's hash chain is broken")
-		}
-		fmt.Fprintf(c.out, "intact: %d events checked (the chain starts after event %d)\nnewest: event %d %s\n", st.Checked, st.StartsAfterID, st.HeadID, st.HeadHash)
-		if st.Unchained > 0 {
-			fmt.Fprintf(c.out, "%d older events were recorded before the chain existed\n", st.Unchained)
-		}
-		return nil
-	}
-	fs := flag.NewFlagSet("events", flag.ContinueOnError)
-	device := fs.String("device", "", "")
-	deployment := fs.String("deployment", "", "")
-	typ := fs.String("type", "", "")
-	actor := fs.String("actor", "", "")
-	search := fs.String("search", "", "")
-	since := fs.String("since", "", "")
-	until := fs.String("until", "", "")
-	limit := fs.Int("limit", 50, "")
-	asCSV := fs.Bool("csv", false, "")
-	if _, err := parse(fs, args); err != nil {
-		return err
-	}
-	q := url.Values{}
-	for k, v := range map[string]string{"device_id": *device, "deployment_id": *deployment, "type": *typ, "actor": *actor,
-		"q": *search, "since": *since, "until": *until} {
-		if v != "" {
-			q.Set(k, v)
-		}
-	}
-	// Dates are local days; send exact times so the server needn't know our zone.
-	for _, d := range []struct {
-		key, v string
-		end    bool
-	}{{"since", *since, false}, {"until", *until, true}} {
-		if t, err := time.ParseInLocation("2006-01-02", d.v, time.Local); err == nil {
-			if d.end {
-				t = t.AddDate(0, 0, 1)
-			}
-			q.Set(d.key, t.Format(time.RFC3339))
-		}
-	}
-	if *asCSV {
-		q.Set("format", "csv")
-		limitSet := false
-		fs.Visit(func(f *flag.Flag) { limitSet = limitSet || f.Name == "limit" })
-		if limitSet { // only an explicit --limit caps the export
-			q.Set("limit", strconv.Itoa(*limit))
-		}
-		return c.download("/api/v1/events?"+q.Encode(), c.out)
-	}
-	q.Set("limit", strconv.Itoa(*limit))
-	var evs []api.Event
-	if err := c.do("GET", "/api/v1/events?"+q.Encode(), nil, &evs); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(evs)
-	}
-	for i := len(evs) - 1; i >= 0; i-- {
-		e := evs[i]
-		who := e.Actor
-		if who == "" {
-			who = "system"
-		}
-		fmt.Fprintf(c.out, "%s  %-22s %-18s %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), e.Type, who, e.Message)
-	}
-	return nil
-}
-
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -1517,113 +763,6 @@ func bytesH(n uint64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
-func (c *cli) apps(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		var apps []api.App
-		if err := c.do("GET", "/api/v1/apps", nil, &apps); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(apps)
-		}
-		var rows [][]string
-		for _, a := range apps {
-			lic := "off"
-			if a.Licensing {
-				lic = (time.Duration(a.LicenseTTLSeconds) * time.Second).String() + " licenses"
-			}
-			var short []string
-			for _, s := range a.Signers {
-				short = append(short, s[:16]+"…")
-			}
-			rows = append(rows, []string{a.Package, dash(a.Name), strings.Join(short, ","), lic})
-		}
-		c.table("PACKAGE\tNAME\tSIGNERS\tLICENSING", rows)
-		return nil
-	case "set", "register", "put":
-		fs := flag.NewFlagSet("apps set", flag.ContinueOnError)
-		name := fs.String("name", "", "")
-		lic := fs.Bool("license", false, "")
-		ttl := fs.Duration("license-ttl", time.Hour, "")
-		var signers multiFlag
-		fs.Var(&signers, "signer", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if err := need(pos, 1, "package name"); err != nil {
-			return err
-		}
-		if len(signers) == 0 {
-			return errors.New("at least one --signer (SHA-256 of the signing certificate) is required")
-		}
-		var a api.App
-		body := api.App{Name: *name, Signers: signers, Licensing: *lic, LicenseTTLSeconds: int64(ttl.Seconds())}
-		if err := c.do("PUT", "/api/v1/apps/"+url.PathEscape(pos[0]), body, &a); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(a)
-		}
-		fmt.Fprintf(c.out, "%s registered (%d signer(s), licensing %v)\n", a.Package, len(a.Signers), a.Licensing)
-		return nil
-	case "delete", "rm":
-		if err := need(args, 1, "package name"); err != nil {
-			return err
-		}
-		if err := c.do("DELETE", "/api/v1/apps/"+url.PathEscape(args[0]), nil, nil); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "removed", args[0])
-		return nil
-	}
-	return fmt.Errorf("unknown apps command %q", verb)
-}
-
-func (c *cli) android(verb string, args []string) error {
-	if verb != "qr" {
-		return fmt.Errorf("unknown android command %q (try: android qr)", verb)
-	}
-	fs := flag.NewFlagSet("android qr", flag.ContinueOnError)
-	token := fs.String("token", "", "")
-	ssid := fs.String("wifi-ssid", "", "")
-	pass := fs.String("wifi-password", "", "")
-	sec := fs.String("wifi-security", "", "")
-	out := fs.String("out", "armada-android-qr.png", "")
-	if _, err := parse(fs, args); err != nil {
-		return err
-	}
-	if *token == "" {
-		return errors.New("--token is required (create one with: armadactl tokens create)")
-	}
-	var r struct {
-		Payload     string   `json:"payload"`
-		QRPNG       string   `json:"qr_png"`
-		DownloadURL string   `json:"download_url"`
-		Warnings    []string `json:"warnings"`
-	}
-	body := map[string]string{"enrollment_token": *token, "wifi_ssid": *ssid, "wifi_password": *pass, "wifi_security": *sec}
-	if err := c.do("POST", "/api/v1/android/provisioning", body, &r); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(r)
-	}
-	png, err := base64.StdEncoding.DecodeString(r.QRPNG)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(*out, png, 0o600); err != nil {
-		return err
-	}
-	fmt.Fprintf(c.out, "Wrote %s. On a new or factory-reset Android device, tap the welcome screen six times and scan it.\n", *out)
-	for _, w := range r.Warnings {
-		fmt.Fprintln(c.out, "warning:", w)
-	}
-	return nil
-}
-
 func (c *cli) simpleDelete(kind, path string, args []string) error {
 	if err := need(args, 1, kind+" id"); err != nil {
 		return err
@@ -1635,541 +774,17 @@ func (c *cli) simpleDelete(kind, path string, args []string) error {
 	return nil
 }
 
-func (c *cli) monitors(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		var ms []api.Monitor
-		if err := c.do("GET", "/api/v1/monitors", nil, &ms); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(ms)
-		}
-		var rows [][]string
-		for _, m := range ms {
-			target := m.Check.Target
-			if m.Check.Type == "command" {
-				target = strings.Join(m.Check.Command, " ")
-			}
-			state := "enabled"
-			if !m.Enabled {
-				state = "disabled"
-			}
-			rows = append(rows, []string{m.ID, m.Name, m.Check.Type, target, fmtLabels(m.Selector.Labels), state})
-		}
-		c.table("ID\tNAME\tTYPE\tTARGET\tDEVICES\tSTATE", rows)
-		return nil
-	case "create", "add":
-		fs := flag.NewFlagSet("monitors create", flag.ContinueOnError)
-		m := api.Monitor{Enabled: true}
-		fs.StringVar(&m.Name, "name", "", "")
-		fs.StringVar(&m.Check.Type, "type", "", "")
-		fs.StringVar(&m.Check.Target, "target", "", "")
-		fs.StringVar(&m.Check.Contains, "contains", "", "")
-		fs.IntVar(&m.Check.IntervalSeconds, "interval", 60, "")
-		fs.IntVar(&m.Check.TimeoutSeconds, "timeout", 0, "")
-		fs.IntVar(&m.Check.WarnMs, "warn-ms", 0, "")
-		var labels multiFlag
-		fs.Var(&labels, "label", "")
-		pos, err := parse(fs, args)
-		if err != nil {
-			return err
-		}
-		if m.Check.Type == "command" {
-			m.Check.Command = pos
-		}
-		if m.Selector.Labels, err = labelsOf(labels); err != nil {
-			return err
-		}
-		var out api.Monitor
-		if err := c.do("POST", "/api/v1/monitors", m, &out); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(out)
-		}
-		fmt.Fprintf(c.out, "monitor %s created; matching devices start running it on their next check-in\n", out.ID)
-		return nil
-	case "delete", "rm":
-		return c.simpleDelete("monitor", "/api/v1/monitors/", args)
-	}
-	return fmt.Errorf("unknown monitors command %q", verb)
-}
-
-func (c *cli) channels(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		var chs []api.NotificationChannel
-		if err := c.do("GET", "/api/v1/channels", nil, &chs); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(chs)
-		}
-		var rows [][]string
-		for _, ch := range chs {
-			dest := ""
-			switch {
-			case ch.Webhook != nil:
-				dest = ch.Webhook.URL
-			case ch.Slack != nil:
-				dest = ch.Slack.WebhookURL
-			case ch.Email != nil:
-				dest = strings.Join(ch.Email.To, ", ")
-			}
-			rows = append(rows, []string{ch.ID, ch.Name, forText(ch.ClientScope), ch.Type, dest})
-		}
-		c.table("ID\tNAME\tFOR\tTYPE\tDESTINATION", rows)
-		return nil
-	case "create", "add":
-		fs := flag.NewFlagSet("channels create", flag.ContinueOnError)
-		name := fs.String("name", "", "")
-		typ := fs.String("type", "", "")
-		u := fs.String("url", "", "")
-		secret := fs.String("secret", "", "")
-		tpl := fs.String("template", "", "")
-		host := fs.String("smtp-host", "", "")
-		port := fs.Int("smtp-port", 587, "")
-		user := fs.String("smtp-user", "", "")
-		pass := fs.String("smtp-password", "", "")
-		from := fs.String("from", "", "")
-		var headers, to, client, members multiFlag
-		fs.Var(&headers, "header", "")
-		fs.Var(&to, "to", "")
-		fs.Var(&client, "client", "")
-		fs.Var(&members, "member", "")
-		start := fs.String("start", "", "")
-		shiftDays := fs.Int("shift-days", 7, "")
-		handover := fs.String("handover", "09:00", "")
-		tz := fs.String("tz", "UTC", "")
-		activeHours := fs.String("active-hours", "", "")
-		activeDays := fs.String("active-days", "", "")
-		criticalAnytime := fs.Bool("critical-anytime", false, "")
-		if _, err := parse(fs, args); err != nil {
-			return err
-		}
-		ch := api.NotificationChannel{Name: *name, Type: *typ}
-		if *activeHours != "" || *activeDays != "" {
-			ch.Schedule = &api.ChannelSchedule{Hours: *activeHours, Days: strings.FieldsFunc(*activeDays, func(r rune) bool { return r == ',' || r == ' ' }),
-				TimeZone: *tz, CriticalAnytime: *criticalAnytime}
-		}
-		cl, err := labelsOf(client)
-		if err != nil {
-			return err
-		}
-		ch.ClientScope.Labels = cl
-		switch *typ {
-		case "webhook":
-			hm := map[string]string{}
-			for _, hd := range headers {
-				k, v, ok := strings.Cut(hd, ":")
-				if !ok {
-					return fmt.Errorf("header %q must be \"Name: value\"", hd)
-				}
-				hm[strings.TrimSpace(k)] = strings.TrimSpace(v)
-			}
-			ch.Webhook = &api.WebhookConfig{URL: *u, Secret: *secret, Headers: hm, BodyTemplate: *tpl}
-		case "slack":
-			ch.Slack = &api.SlackConfig{WebhookURL: *u}
-		case "email":
-			ch.Email = &api.EmailConfig{Host: *host, Port: *port, Username: *user, Password: *pass, From: *from, To: to}
-		case "rotation":
-			ch.Rotation = &api.Rotation{Members: members, Start: *start, ShiftDays: *shiftDays, HandoverAt: *handover, TimeZone: *tz}
-		}
-		var out api.NotificationChannel
-		if err := c.do("POST", "/api/v1/channels", ch, &out); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(out)
-		}
-		fmt.Fprintf(c.out, "channel %s created; try it with: armadactl channels test %s\n", out.ID, out.ID)
-		return nil
-	case "test":
-		if err := need(args, 1, "channel id"); err != nil {
-			return err
-		}
-		if err := c.do("POST", "/api/v1/channels/"+url.PathEscape(args[0])+"/test", nil, nil); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.out, "test notification delivered")
-		return nil
-	case "delete", "rm":
-		return c.simpleDelete("channel", "/api/v1/channels/", args)
-	}
-	return fmt.Errorf("unknown channels command %q", verb)
-}
-
-func (c *cli) rules(verb string, args []string) error {
-	switch verb {
-	case "", "list", "ls":
-		var rs []api.AlertRule
-		if err := c.do("GET", "/api/v1/alert-rules", nil, &rs); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(rs)
-		}
-		var rows [][]string
-		for _, r := range rs {
-			state := "enabled"
-			if !r.Enabled {
-				state = "disabled"
-			}
-			rows = append(rows, []string{r.ID, r.Name, forText(r.ClientScope), r.Condition, fmtLabels(r.Selector.Labels), strings.Join(r.Channels, ","), state})
-		}
-		c.table("ID\tNAME\tFOR\tCONDITION\tDEVICES\tCHANNELS\tSTATE", rows)
-		return nil
-	case "create", "add":
-		fs := flag.NewFlagSet("rules create", flag.ContinueOnError)
-		r := api.AlertRule{Enabled: true}
-		fs.StringVar(&r.Name, "name", "", "")
-		fs.StringVar(&r.Condition, "condition", "", "")
-		fs.StringVar(&r.MinSeverity, "min-severity", "", "")
-		fs.IntVar(&r.OfflineMinutes, "offline-minutes", 0, "")
-		fs.IntVar(&r.ForMinutes, "for-minutes", 0, "")
-		fs.IntVar(&r.RepeatMinutes, "repeat-minutes", 0, "")
-		noResolved := fs.Bool("no-resolved", false, "")
-		var labels, chans, kinds, client multiFlag
-		fs.Var(&labels, "label", "")
-		fs.Var(&chans, "channel", "")
-		fs.Var(&kinds, "kind", "")
-		fs.Var(&client, "client", "")
-		var escalate multiFlag
-		fs.Var(&escalate, "escalate", "")
-		if _, err := parse(fs, args); err != nil {
-			return err
-		}
-		var err error
-		if r.Selector.Labels, err = labelsOf(labels); err != nil {
-			return err
-		}
-		if r.ClientScope.Labels, err = labelsOf(client); err != nil {
-			return err
-		}
-		r.Channels, r.CheckKinds, r.NotifyResolved = chans, kinds, !*noResolved
-		for _, e := range escalate {
-			parts := strings.SplitN(e, ":", 3)
-			mins, err := strconv.Atoi(parts[0])
-			if len(parts) < 2 || err != nil {
-				return fmt.Errorf("--escalate %q: use MINUTES:CHANNEL[:LABEL], e.g. 15:chn_abc:L2", e)
-			}
-			st := api.EscalationStep{AfterMinutes: mins, Channels: []string{parts[1]}}
-			if len(parts) == 3 {
-				st.Label = parts[2]
-			}
-			r.Escalation = append(r.Escalation, st)
-		}
-		var out api.AlertRule
-		if err := c.do("POST", "/api/v1/alert-rules", r, &out); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(out)
-		}
-		fmt.Fprintf(c.out, "rule %s created\n", out.ID)
-		return nil
-	case "delete", "rm":
-		return c.simpleDelete("rule", "/api/v1/alert-rules/", args)
-	}
-	return fmt.Errorf("unknown rules command %q", verb)
-}
-
-func (c *cli) alerts(args []string) error {
-	if len(args) > 0 && args[0] == "" {
-		args = args[1:]
-	}
-	fs := flag.NewFlagSet("alerts", flag.ContinueOnError)
-	firing := fs.Bool("firing", false, "")
-	if _, err := parse(fs, args); err != nil {
-		return err
-	}
-	q := ""
-	if *firing {
-		q = "?status=firing"
-	}
-	var as []api.Alert
-	if err := c.do("GET", "/api/v1/alerts"+q, nil, &as); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(as)
-	}
-	var rows [][]string
-	for _, a := range as {
-		note := ""
-		switch {
-		case a.AckedAt != nil:
-			note = "acked by " + a.AckedBy
-			if a.AckNote != "" {
-				note += ": " + a.AckNote
-			}
-		case a.InMaintenance:
-			note = "in maintenance"
-		}
-		rows = append(rows, []string{a.ID, a.Status, a.Severity, a.RuleName, firstLine(a.Summary), ago(a.StartedAt), note})
-	}
-	c.table("ID\tSTATUS\tSEVERITY\tRULE\tSUMMARY\tSINCE\tNOTE", rows)
-	return nil
-}
-
-func (c *cli) ackAlert(verb string, args []string) error {
-	fs := flag.NewFlagSet("alerts "+verb, flag.ContinueOnError)
-	note := fs.String("note", "", "")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
-	if err := need(pos, 1, "alert id"); err != nil {
-		return err
-	}
-	var a api.Alert
-	if err := c.do("POST", "/api/v1/alerts/"+pos[0]+"/"+verb, api.AckRequest{Note: *note}, &a); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(a)
-	}
-	fmt.Fprintf(c.out, "%sed: %s\n", verb, a.RuleName+" — "+firstLine(a.Summary))
-	return nil
-}
-
-func (c *cli) history(verb string, args []string) error {
-	fs := flag.NewFlagSet("history", flag.ContinueOnError)
-	rng := fs.String("range", "24h", "")
-	check := fs.String("check", "", "")
-	channel := fs.String("channel", "", "")
-	asCSV := fs.Bool("csv", false, "")
-	var labels multiFlag
-	fs.Var(&labels, "label", "")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
-	var series []api.HistorySeries
-	if verb == "checks" {
-		var names []struct {
-			Name    string `json:"name"`
-			Devices int    `json:"devices"`
-		}
-		if err := c.do("GET", "/api/v1/history/checks", nil, &names); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(names)
-		}
-		var rows [][]string
-		for _, n := range names {
-			rows = append(rows, []string{n.Name, strconv.Itoa(n.Devices)})
-		}
-		c.table("CHECK\tDEVICES", rows)
-		return nil
-	}
-	if verb == "compare" {
-		if *check == "" {
-			return errors.New("--check is required; list the names with: armadactl history checks")
-		}
-		q := url.Values{"check": {*check}, "range": {*rng}, "channel": {*channel}}
-		for _, l := range labels {
-			q.Add("label", l)
-		}
-		var resp struct {
-			Matching int                 `json:"matching"`
-			Series   []api.HistorySeries `json:"series"`
-		}
-		if err := c.do("GET", "/api/v1/history/compare?"+q.Encode(), nil, &resp); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(resp)
-		}
-		series = resp.Series
-		if !*asCSV && resp.Matching > len(series) {
-			defer fmt.Fprintf(c.out, "\n%d devices have this check; showing the %d that need attention most.\n", resp.Matching, len(series))
-		}
-	} else {
-		if verb == "" {
-			return errors.New("usage: armadactl history <device-id> [--range 7d] [--csv]")
-		}
-		var h api.DeviceHistory
-		if err := c.do("GET", "/api/v1/devices/"+url.PathEscape(verb)+"/history?range="+url.QueryEscape(*rng), nil, &h); err != nil {
-			return err
-		}
-		if c.json {
-			return c.printJSON(h)
-		}
-		for _, sr := range h.Series {
-			if *check == "" || sr.Name == *check {
-				series = append(series, sr)
-			}
-		}
-	}
-	_ = pos
-	if *asCSV {
-		w := csv.NewWriter(c.out)
-		w.Write([]string{"device", "series", "unit", "time", "value", "min", "max", "status"})
-		for _, sr := range series {
-			dev := sr.DeviceName
-			if dev == "" {
-				dev = verb
-			}
-			for _, p := range sr.Points {
-				w.Write([]string{dev, sr.Name, sr.Unit, time.Unix(p.T, 0).UTC().Format(time.RFC3339), num(p.V), num(p.Min), num(p.Max), p.S})
-			}
-		}
-		w.Flush()
-		return w.Error()
-	}
-	var rows [][]string
-	for _, sr := range series {
-		name := sr.Name
-		if sr.DeviceName != "" {
-			name = sr.DeviceName
-		}
-		now, lo, hi := "-", "-", "-"
-		var mn, mx *float64
-		for _, p := range sr.Points {
-			for _, v := range []*float64{p.V, p.Min, p.Max} {
-				if v == nil {
-					continue
-				}
-				if mn == nil || *v < *mn {
-					mn = v
-				}
-				if mx == nil || *v > *mx {
-					mx = v
-				}
-			}
-			if p.V != nil {
-				now = num(p.V)
-			}
-		}
-		if mn != nil {
-			lo, hi = num(mn), num(mx)
-		}
-		avail := "-"
-		if sr.Availability != nil {
-			avail = fmt.Sprintf("%.1f%%", *sr.Availability*100)
-			if sr.Name == "online" {
-				avail += " up"
-			} else {
-				avail += " ok"
-			}
-		}
-		rows = append(rows, []string{name, now, lo, hi, sr.Unit, avail, strconv.Itoa(len(sr.Points))})
-	}
-	c.table("SERIES\tLATEST\tMIN\tMAX\tUNIT\tAVAILABILITY\tPOINTS", rows)
-	return nil
-}
-
-func num(v *float64) string {
-	if v == nil {
-		return ""
-	}
-	return strconv.FormatFloat(*v, 'f', -1, 64)
-}
-
-func (c *cli) backup(args []string) error {
-	if len(args) > 0 && args[0] == "" {
-		args = args[1:]
-	}
-	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
-	out := fs.String("o", "armada-backup-"+time.Now().Format("20060102-150405")+".tar.gz", "")
-	if _, err := parse(fs, args); err != nil {
-		return err
-	}
-	req, err := http.NewRequest("GET", c.server+"/api/v1/backup", nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("backup failed: HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(b)))
-	}
-	if *out == "-" { // to stdout, e.g. to encrypt it on the way: armadactl backup -o - | age …
-		_, err := io.Copy(os.Stdout, resp.Body)
-		return err
-	}
-	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	n, err := io.Copy(f, resp.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(*out)
-		return fmt.Errorf("backup interrupted: %w", err)
-	}
-	fmt.Fprintf(c.out, "wrote %s (%s). It contains the signing keys: store it securely.\n", *out, bytesH(uint64(n)))
-	return nil
-}
-
-// csvSafe keeps a value from being read as a formula by spreadsheets.
-func csvSafe(v string) string {
-	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
-		return "'" + v
-	}
-	return v
-}
-
-// writeDevicesCSV writes devices with their inventory as CSV.
-func writeDevicesCSV(w io.Writer, devs []api.Device) error {
-	cw := csv.NewWriter(w)
-	cw.Write([]string{"id", "name", "serial", "asset_tag", "location", "contact", "status", "lifecycle", "health", "channel", "platform", "labels", "packages", "ips", "last_seen", "enrolled"})
-	safe := csvSafe
-	for _, d := range devs {
-		inv := api.Inventory{}
-		if d.Inventory != nil {
-			inv = *d.Inventory
-		}
-		platform := d.Info.OS + "/" + d.Info.Arch
-		if d.ParentID != "" {
-			platform = "ble/" + d.Info.Model
-		}
-		cw.Write([]string{d.ID, safe(d.Name), safe(d.Info.Serial), safe(inv.AssetTag), safe(inv.Location), safe(inv.Contact), d.Status, d.Lifecycle, d.Health,
-			d.Channel, platform, fmtLabels(d.Labels), fmtPackages(d.Packages), strings.Join(d.Info.IPs, " "),
-			d.LastSeenAt.UTC().Format(time.RFC3339), d.EnrolledAt.UTC().Format(time.RFC3339)})
-	}
-	cw.Flush()
-	return cw.Error()
-}
-
 func ptr(s string) *string { return &s }
 
-type agentBuild struct{ path, version, os, arch string }
-
-// agentBuildName matches armada-agent_<version>_<os>_<arch>[.exe], as
-// make agents and tools/release name them.
-var agentBuildName = regexp.MustCompile(`^armada-agent_(.+)_(linux|darwin|windows|freebsd|openbsd|netbsd)_([a-z0-9]+)(\.exe)?$`)
-
-func agentBuilds(dir string) ([]agentBuild, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
+// httpClient never follows a redirect from HTTPS to plain HTTP, which
+// would send the token in the clear (Go keeps the Authorization header on a
+// redirect to the same host, whatever the scheme).
+var httpClient = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
 	}
-	var out []agentBuild
-	versions := map[string]bool{}
-	for _, e := range entries {
-		m := agentBuildName.FindStringSubmatch(e.Name())
-		if m == nil || e.IsDir() {
-			continue
-		}
-		out = append(out, agentBuild{path: filepath.Join(dir, e.Name()), version: m[1], os: m[2], arch: m[3]})
-		versions[m[1]] = true
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect from %s to %s: it gives up TLS", via[0].URL.Host, req.URL.Redacted())
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no armada-agent_<version>_<os>_<arch> files in %s", dir)
-	}
-	if len(versions) > 1 {
-		return nil, fmt.Errorf("%s holds builds of %d versions; give a directory with one", dir, len(versions))
-	}
-	return out, nil
-}
+	return nil
+}}

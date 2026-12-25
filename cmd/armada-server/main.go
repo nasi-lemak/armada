@@ -51,6 +51,15 @@ func envDur(key string, def time.Duration) time.Duration {
 	return def
 }
 
+func envInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
 func envBool(key string, def bool) bool {
 	switch strings.ToLower(os.Getenv(key)) {
 	case "1", "true", "yes", "on":
@@ -66,6 +75,7 @@ func run() error {
 	cfg.Version = version
 	var (
 		listen      = flag.String("listen", env("ARMADA_LISTEN", ":8080"), "address to listen on (ARMADA_LISTEN)")
+		debugListen = flag.String("debug-listen", env("ARMADA_DEBUG_LISTEN", ""), "serve Go's profiler (pprof) on this loopback address, e.g. 127.0.0.1:6060, to diagnose slowness (ARMADA_DEBUG_LISTEN)")
 		adminToken  = flag.String("admin-token", os.Getenv("ARMADA_ADMIN_TOKEN"), "admin API token; generated into <data-dir>/admin-token if unset (ARMADA_ADMIN_TOKEN)")
 		tlsCert     = flag.String("tls-cert", os.Getenv("ARMADA_TLS_CERT"), "TLS certificate file (ARMADA_TLS_CERT)")
 		tlsKey      = flag.String("tls-key", os.Getenv("ARMADA_TLS_KEY"), "TLS key file (ARMADA_TLS_KEY)")
@@ -84,11 +94,28 @@ func run() error {
 	flag.DurationVar(&cfg.HistoryResolution, "history-resolution", envDur("ARMADA_HISTORY_RESOLUTION", cfg.HistoryResolution), "how often health history is sampled per check (0 disables history)")
 	flag.DurationVar(&cfg.HistoryRawRetention, "history-raw-retention", envDur("ARMADA_HISTORY_RAW_RETENTION", cfg.HistoryRawRetention), "keep full-resolution history this long; older history is kept hourly")
 	flag.DurationVar(&cfg.DeviceKeyMaxAge, "device-key-max-age", envDur("ARMADA_DEVICE_KEY_MAX_AGE", 0), "give devices a new key when theirs is older than this, e.g. 2160h for 90 days (0: only on request) (ARMADA_DEVICE_KEY_MAX_AGE)")
+	flag.StringVar(&cfg.DeviceCloneAction, "device-clone-action", env("ARMADA_DEVICE_CLONE_ACTION", "alert"), "when a device's identity is in question (two copies checking in, different hardware): alert, or block (also refuse it until an admin clears it)")
+	flag.StringVar(&cfg.DeviceHardwareKeys, "device-hardware-keys", env("ARMADA_DEVICE_HARDWARE_KEYS", "optional"), "optional, or required: refuse every device that isn't bound to a key in its own hardware (a TPM, Android's Keystore)")
 	flag.DurationVar(&cfg.EventRetention, "event-retention", envDur("ARMADA_EVENT_RETENTION", cfg.EventRetention), "keep the activity log this long (e.g. 8760h for a year)")
+	flag.DurationVar(&cfg.CheckpointEvery, "audit-checkpoint-every", envDur("ARMADA_AUDIT_CHECKPOINT_EVERY", cfg.CheckpointEvery), "sign a checkpoint of the activity log this often, if anything happened (0 turns checkpoints off)")
+	flag.StringVar(&cfg.CheckpointDir, "audit-checkpoint-dir", env("ARMADA_AUDIT_CHECKPOINT_DIR", ""), "also append each activity log checkpoint to armada-checkpoints.jsonl in this folder (best on storage the server's administrators can't change)")
+	flag.StringVar(&cfg.Syslog.URL, "audit-syslog", env("ARMADA_AUDIT_SYSLOG", ""), "forward every activity log event to this syslog collector: tls://host:6514 or tcp://host:514")
+	flag.StringVar(&cfg.Syslog.CA, "audit-syslog-ca", env("ARMADA_AUDIT_SYSLOG_CA", ""), "PEM file of CA certificates for the syslog collector (default: the system's)")
+	flag.StringVar(&cfg.Syslog.Hostname, "audit-syslog-hostname", env("ARMADA_AUDIT_SYSLOG_HOSTNAME", ""), "HOSTNAME in forwarded syslog messages (default: this machine's name)")
 	flag.DurationVar(&cfg.HistoryRetention, "history-retention", envDur("ARMADA_HISTORY_RETENTION", cfg.HistoryRetention), "keep hourly history this long")
 	flag.DurationVar(&cfg.PushHold, "push-hold", envDur("ARMADA_PUSH_HOLD", cfg.PushHold), "how long agents' long-poll connections are held open, so actions reach them instantly (0 disables; keep below proxy idle timeouts)")
 	flag.DurationVar(&cfg.SessionTTL, "session-ttl", envDur("ARMADA_SESSION_TTL", cfg.SessionTTL), "sign users out of the dashboard after this long without activity")
 	flag.DurationVar(&cfg.UpdateTimeout, "update-timeout", envDur("ARMADA_UPDATE_TIMEOUT", cfg.UpdateTimeout), "fail device updates stuck downloading/installing this long")
+	flag.DurationVar(&cfg.StepUpWindow, "step-up-window", envDur("ARMADA_STEP_UP_WINDOW", cfg.StepUpWindow), "dashboard users must have signed in or confirmed it's them this recently for sensitive operations (wipes, commands across devices, access changes); 0 turns it off")
+	flag.StringVar(&cfg.CustomerLabel, "customer-label", env("ARMADA_CUSTOMER_LABEL", cfg.CustomerLabel), "the device label that says which customer owns a device: it changes only with an audited transfer (empty: any operator may edit it)")
+	flag.IntVar(&cfg.StepUpBulkDevices, "step-up-bulk-devices", envInt("ARMADA_STEP_UP_BULK_DEVICES", cfg.StepUpBulkDevices), "bulk operations on more devices than this need a recent confirmation too (0: only always-sensitive ones)")
+	flag.IntVar(&cfg.MaxConcurrentUpdates, "max-concurrent-updates", envInt("ARMADA_MAX_CONCURRENT_UPDATES", 0), "at most this many devices updating at once across all rollouts (0: no limit)")
+	perLabel := flag.String("max-concurrent-updates-per", env("ARMADA_MAX_CONCURRENT_UPDATES_PER", ""), "at most N devices sharing a label value updating at once, e.g. site=2,customer=10")
+	flag.IntVar(&cfg.NotifyWorkers, "notify-workers", envInt("ARMADA_NOTIFY_WORKERS", cfg.NotifyWorkers), "alert notifications sent at once (one per channel at a time); the same again for event webhook deliveries")
+	flag.IntVar(&cfg.NotifyMaxAttempts, "notify-max-attempts", envInt("ARMADA_NOTIFY_MAX_ATTEMPTS", cfg.NotifyMaxAttempts), "give up on an alert notification or event webhook delivery after this many failed attempts")
+	flag.DurationVar(&cfg.NotifyMaxAge, "notify-max-age", envDur("ARMADA_NOTIFY_MAX_AGE", cfg.NotifyMaxAge), "give up on an alert notification or event webhook delivery not made within this long")
+	flag.DurationVar(&cfg.ActionTTL, "action-ttl", envDur("ARMADA_ACTION_TTL", cfg.ActionTTL), "expire remote actions not delivered to their device within this long")
+	flag.DurationVar(&cfg.ActionResultTimeout, "action-result-timeout", envDur("ARMADA_ACTION_RESULT_TIMEOUT", cfg.ActionResultTimeout), "mark remote actions unknown when a device received them this long ago and sent no result")
 	var stageDur time.Duration
 	flag.DurationVar(&stageDur, "default-stage-duration", envDur("ARMADA_DEFAULT_STAGE_DURATION", time.Duration(cfg.DefaultStrategy.StageDurationSeconds)*time.Second), "default soak time per rollout stage")
 	flag.Float64Var(&cfg.DefaultStrategy.MaxFailureRate, "default-max-failure-rate", cfg.DefaultStrategy.MaxFailureRate, "default failure rate (0-1) that auto-pauses a rollout")
@@ -123,9 +150,13 @@ func run() error {
 	encryptTo := flag.String("backup-encrypt-to", env("ARMADA_BACKUP_ENCRYPT_TO", ""), "encrypt automatic backups for these age recipients (age1..., comma-separated, or a file of them); required with -backup-s3-url")
 	backupIdentity := flag.String("backup-identity", env("ARMADA_BACKUP_IDENTITY", ""), "with -restore or -verify-backup: the age identity file that decrypts an encrypted backup")
 	flag.StringVar(&cfg.Backup.S3Region, "backup-s3-region", env("ARMADA_BACKUP_S3_REGION", "us-east-1"), "region for -backup-s3-url")
+	flag.BoolVar(&cfg.VulnUpdates.Enabled, "vuln-updates", envBool("ARMADA_VULN_UPDATES", false), "download vulnerability data from osv.dev for the Linux distributions devices run, and keep it up to date (off: import it by hand)")
+	flag.DurationVar(&cfg.VulnUpdates.Every, "vuln-updates-every", envDur("ARMADA_VULN_UPDATES_EVERY", 24*time.Hour), "how often to check for new vulnerability data (at least 1h)")
+	flag.StringVar(&cfg.VulnUpdates.URL, "vuln-updates-url", env("ARMADA_VULN_UPDATES_URL", server.DefaultVulnUpdatesURL), "where to download vulnerability data: osv.dev's exports or a mirror with the same layout")
 	flag.StringVar(&cfg.Central.URL, "central-url", env("ARMADA_CENTRAL_URL", ""), "report this server's overview to a central Armada server (its URL); the site token goes in ARMADA_CENTRAL_TOKEN")
 	flag.DurationVar(&cfg.Central.Every, "central-every", envDur("ARMADA_CENTRAL_EVERY", 5*time.Minute), "how often to report to the central server")
 	flag.BoolVar(&cfg.Screenshots, "screenshots", envBool("ARMADA_SCREENSHOTS", false), "allow remote screenshots (devices must also set allow_screenshots in their agent config)")
+	flag.BoolVar(&cfg.Tunnels, "tunnels", envBool("ARMADA_TUNNELS", false), "allow remote support tunnels (devices must also list the targets in tunnel_targets in their agent config)")
 	flag.DurationVar(&cfg.ScreenshotRetention, "screenshot-retention", envDur("ARMADA_SCREENSHOT_RETENTION", 7*24*time.Hour), "delete screenshots after this long")
 	groupLabels := flag.String("group-labels", env("ARMADA_GROUP_LABELS", "customer,project"), "label keys the dashboard's customer/project picker offers, comma-separated")
 	flag.StringVar(&cfg.OIDC.Issuer, "oidc-issuer", os.Getenv("ARMADA_OIDC_ISSUER"), "OpenID Connect issuer URL for single sign-on, e.g. https://accounts.google.com (ARMADA_OIDC_ISSUER)")
@@ -138,6 +169,7 @@ func run() error {
 	flag.StringVar(&cfg.OIDC.GroupsClaim, "oidc-groups-claim", env("ARMADA_OIDC_GROUPS_CLAIM", "groups"), "ID token claim with the user's groups")
 	flag.StringVar(&cfg.SCIMDefaultRole, "scim-default-role", env("ARMADA_SCIM_DEFAULT_ROLE", "viewer"), "role of users your directory provisions over SCIM while no group mappings exist (with mappings, access comes only from mapped groups)")
 	oidcGroupRoles := flag.String("oidc-group-roles", env("ARMADA_OIDC_GROUP_ROLES", ""), "map groups to roles, e.g. fleet-admins=admin,fleet-ops=operator,support=viewer; users in none can't sign in")
+	flag.StringVar(&cfg.Profile, "profile", env("ARMADA_PROFILE", "standard"), "standard, or production: refuse to start with settings unsafe for production (plain HTTP, no backups or unencrypted ones, rollout approval off, the admin token on once admin users exist, checkpoints off) and make the setup check stricter (ARMADA_PROFILE)")
 	flag.BoolVar(&cfg.AdminTokenDisabled, "disable-admin-token", envBool("ARMADA_DISABLE_ADMIN_TOKEN", false), "turn the admin token off once admin users exist, so every action is tied to a person (ARMADA_DISABLE_ADMIN_TOKEN)")
 	rotateToken := flag.Bool("rotate-admin-token", false, "replace the generated admin token with a new one at startup (the old one stops working)")
 	trusted := flag.String("trusted-proxies", env("ARMADA_TRUSTED_PROXIES", ""), "comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-* headers are trusted, e.g. 10.0.0.0/8 (ARMADA_TRUSTED_PROXIES)")
@@ -148,6 +180,11 @@ func run() error {
 	flag.StringVar(&cfg.SMTPRelay.Username, "smtp-username", env("ARMADA_SMTP_USERNAME", ""), "SMTP relay user name")
 	flag.StringVar(&cfg.SMTPRelay.From, "smtp-from", env("ARMADA_SMTP_FROM", ""), "From address for relayed alert email, e.g. alerts@fleet.example.com")
 	flag.Parse()
+	limits, err := parseLabelLimits(*perLabel)
+	if err != nil {
+		return fmt.Errorf("-max-concurrent-updates-per: %w", err)
+	}
+	cfg.MaxConcurrentPerLabel = limits
 	cfg.GroupLabels = nil
 	for _, k := range strings.Split(*groupLabels, ",") {
 		if k = strings.TrimSpace(k); k != "" {
@@ -180,6 +217,12 @@ func run() error {
 		if !server.SecureURL(cfg.Backup.S3URL) {
 			return errors.New("-backup-s3-url must be https (http only to localhost)")
 		}
+	}
+	if cfg.VulnUpdates.Enabled && !server.SecureURL(cfg.VulnUpdates.URL) {
+		return errors.New("-vuln-updates-url must be https (http only to localhost): the data isn't signed")
+	}
+	if cfg.VulnUpdates.Enabled && cfg.VulnUpdates.Every < time.Hour {
+		return errors.New("-vuln-updates-every must be at least 1h")
 	}
 	if cfg.Central.URL != "" && !server.SecureURL(cfg.Central.URL) {
 		return errors.New("-central-url must be https (http only to localhost): the site token travels with every report")
@@ -324,6 +367,11 @@ func run() error {
 		log.Info("database schema up to date", "version", m.To)
 	}
 
+	if *debugListen != "" {
+		if _, err := startDebug(*debugListen, log); err != nil {
+			return err
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.Run(ctx)
@@ -438,4 +486,21 @@ func restoreOrVerify(restoreFrom, verifyFile, dataDir, identityFile string) erro
 	}
 	fmt.Printf("restored into %s: %s\nStart the server with -data-dir %s. Devices keep their keys and reconnect by themselves.\n", dataDir, info, dataDir)
 	return nil
+}
+
+// parseLabelLimits reads "site=2,customer=10".
+func parseLabelLimits(s string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if k = strings.TrimSpace(k); !ok || k == "" || err != nil || n < 1 {
+			return nil, fmt.Errorf("%q: want label=number, e.g. site=2", part)
+		}
+		out[k] = n
+	}
+	return out, nil
 }

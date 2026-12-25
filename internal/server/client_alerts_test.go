@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,35 @@ func TestClientAlerts(t *testing.T) {
 		if a.RuleID == rule.ID {
 			t.Fatal("other client sees the client's alert")
 		}
+	}
+	// Nor in incidents, and it can't acknowledge it by ID.
+	var acmeAlerts []api.Alert
+	call(t, ts, admin, "GET", "/api/v1/alerts?status=firing", nil, &acmeAlerts)
+	var ids []string
+	for _, a := range acmeAlerts {
+		if a.RuleID == rule.ID {
+			ids = append(ids, a.ID)
+		}
+	}
+	if len(ids) == 0 {
+		t.Fatal("the client's alert isn't firing")
+	}
+	var inc []api.Incident
+	call(t, ts, globexIT, "GET", "/api/v1/incidents", nil, &inc)
+	for _, i := range inc {
+		if i.RuleName == "Kiosk offline" || slices.Contains(i.AlertIDs, ids[0]) {
+			t.Fatalf("other client sees the client's incident: %+v", i)
+		}
+	}
+	var res api.BulkAckResult
+	if code := call(t, ts, globexIT, "POST", "/api/v1/alerts/ack", api.BulkAckRequest{IDs: ids}, &res); code != 200 ||
+		len(res.Acked) != 0 || res.Skipped[0].Reason != "alert not found" {
+		t.Fatalf("other client acknowledged the client's alert: %d %+v", code, res)
+	}
+	inc = nil
+	call(t, ts, acmeIT, "GET", "/api/v1/incidents", nil, &inc)
+	if len(inc) != 1 || inc[0].RuleName != "Kiosk offline" {
+		t.Fatalf("acme's own incidents: %+v", inc)
 	}
 }
 

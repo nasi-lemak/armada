@@ -30,16 +30,25 @@ type harness struct {
 	ts  *httptest.Server
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, opts ...func(*server.Config)) *harness {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("end-to-end test uses /bin/sh")
 	}
+	return startHarness(t, opts...)
+}
+
+// startHarness is newHarness on any OS, for tests that don't use /bin/sh.
+func startHarness(t *testing.T, opts ...func(*server.Config)) *harness {
+	t.Helper()
 	cfg := server.DefaultConfig()
 	cfg.DataDir = t.TempDir()
 	cfg.AdminTokens = []string{adminToken}
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg.DefaultStrategy = api.Strategy{Stages: []int{100}, AutoAdvance: true, MaxFailureRate: 0.2, MinSamples: 1}
+	for _, o := range opts {
+		o(&cfg)
+	}
 	srv, err := server.New(cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -8,28 +8,53 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPOutputStream
 
-class ApiException(val status: Int, message: String) : Exception(message)
+class ApiException(
+    val status: Int,
+    message: String,
+    /** What the server wants besides the device key: "required" (the hardware key), "bind" or "". */
+    val proof: String = "",
+) : Exception(message)
 
-/** Minimal JSON-over-HTTPS client for the Armada agent protocol. */
-class ApiClient(private val baseUrl: String, private val deviceKey: () -> String?) {
+/**
+ * Minimal JSON-over-HTTPS client for the Armada agent protocol. With
+ * [sessions], requests with the device key carry the session that proves
+ * this device holds its hardware key.
+ */
+class ApiClient(private val baseUrl: String, private val sessions: DeviceSession? = null, private val deviceKey: () -> String?) {
+    /** Sends the device key alone: the requests that get a session. */
+    private val bare by lazy { ApiClient(baseUrl, null, deviceKey) }
 
     fun post(path: String, body: JSONObject?, auth: Boolean = true): JSONObject {
         val raw = (body ?: JSONObject()).toString().toByteArray()
         val compress = gzipAccepted && raw.size >= GZIP_MIN_BODY
-        val conn = send(path, raw, auth, compress)
+        val conn = send("POST", path, raw, auth, compress)
         if (compress && (conn.responseCode == 400 || conn.responseCode == 415)) {
             // The server took that back (an older version restored): send it
             // plain, and keep sending plain until it says otherwise.
             gzipAccepted = false
             conn.errorStream?.close()
-            return readJson(send(path, raw, auth, false))
+            return readJson(send("POST", path, raw, auth, false))
         }
         return readJson(conn)
     }
 
-    private fun send(path: String, raw: ByteArray, auth: Boolean, compress: Boolean): HttpURLConnection {
-        val conn = open(path, auth)
-        conn.requestMethod = "POST"
+    fun put(path: String, body: JSONObject): JSONObject = readJson(send("PUT", path, body.toString().toByteArray(), auth = true, compress = false))
+
+    /**
+     * Makes a request with the current session, and again with a new one if
+     * the server didn't take it (the device slept, the server's keys changed).
+     */
+    private fun proved(auth: Boolean, request: (session: String?) -> HttpURLConnection): HttpURLConnection {
+        val session = (if (auth) sessions?.current(bare) else null) ?: return request(null)
+        val conn = request(session)
+        if (conn.responseCode != 401 || conn.getHeaderField(PROOF_HEADER) == null) return conn
+        conn.errorStream?.close()
+        return request(sessions?.current(bare, drop = session))
+    }
+
+    private fun send(method: String, path: String, raw: ByteArray, auth: Boolean, compress: Boolean) = proved(auth) { session ->
+        val conn = open(path, auth, session)
+        conn.requestMethod = method
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         val bytes = if (compress) {
@@ -38,14 +63,12 @@ class ApiClient(private val baseUrl: String, private val deviceKey: () -> String
         } else raw
         conn.setFixedLengthStreamingMode(bytes.size)
         conn.outputStream.use { it.write(bytes) }
-        return conn
+        conn
     }
 
     /** GET with a custom read timeout, for the push long-poll. */
     fun get(path: String, readTimeoutMs: Int = 30_000): JSONObject {
-        val conn = open(path, true)
-        conn.readTimeout = readTimeoutMs
-        return readJson(conn)
+        return readJson(proved(true) { session -> open(path, true, session).apply { readTimeout = readTimeoutMs } })
     }
 
     /**
@@ -56,9 +79,12 @@ class ApiClient(private val baseUrl: String, private val deviceKey: () -> String
         val have = if (dest.exists()) dest.length() else 0L
         if (expectedSize > 0 && have == expectedSize) return
         val resumeFrom = if (expectedSize in 1 until have) 0L else have
-        val conn = open(path, true)
-        conn.readTimeout = 120_000
-        if (resumeFrom > 0) conn.setRequestProperty("Range", "bytes=$resumeFrom-")
+        val conn = proved(true) { session ->
+            open(path, true, session).apply {
+                readTimeout = 120_000
+                if (resumeFrom > 0) setRequestProperty("Range", "bytes=$resumeFrom-")
+            }
+        }
         val append = when (conn.responseCode) {
             HttpURLConnection.HTTP_PARTIAL -> true
             HttpURLConnection.HTTP_OK -> false
@@ -69,12 +95,13 @@ class ApiClient(private val baseUrl: String, private val deviceKey: () -> String
         }
     }
 
-    private fun open(path: String, auth: Boolean): HttpURLConnection {
+    private fun open(path: String, auth: Boolean, session: String?): HttpURLConnection {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
         conn.connectTimeout = 20_000
         conn.readTimeout = 30_000
         conn.setRequestProperty("User-Agent", "armada-android-agent/${BuildConfig.VERSION_NAME}")
         if (auth) deviceKey()?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+        if (session != null) conn.setRequestProperty("X-Armada-Session", session)
         return conn
     }
 
@@ -90,15 +117,17 @@ class ApiClient(private val baseUrl: String, private val deviceKey: () -> String
     }
 
     private fun error(conn: HttpURLConnection): ApiException {
-        val text = (conn.errorStream ?: return ApiException(conn.responseCode, "HTTP ${conn.responseCode}"))
+        val proof = conn.getHeaderField(PROOF_HEADER) ?: ""
+        val text = (conn.errorStream ?: return ApiException(conn.responseCode, "HTTP ${conn.responseCode}", proof))
             .use { it.readBytes().toString(Charsets.UTF_8) }
         val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty().ifEmpty { text.take(300) }
-        return ApiException(conn.responseCode, msg)
+        return ApiException(conn.responseCode, msg, proof)
     }
 
     companion object {
         /** Bodies smaller than this aren't worth compressing. */
         const val GZIP_MIN_BODY = 512
+        private const val PROOF_HEADER = "X-Armada-Proof"
 
         /** Learned from the server; shared by every client in the process. */
         @Volatile

@@ -1,6 +1,7 @@
 // Command release builds an Armada release into dist/<version>/: the server,
 // agent and CLI for every supported platform, .deb packages of the agent
-// and server, a list of the Go modules in each binary, and SHA256SUMS.
+// and server, a list of the Go modules in each binary, an SPDX SBOM, and
+// SHA256SUMS.
 //
 //	go run ./tools/release -version 1.4.0
 //
@@ -116,6 +117,9 @@ func run() error {
 	if err := dependencies(v, *out); err != nil {
 		return err
 	}
+	if err := sbom(v, *out, mtime); err != nil {
+		return err
+	}
 	if err := checksums(*out); err != nil {
 		return err
 	}
@@ -177,11 +181,14 @@ health, installs software updates (including updates to itself) and runs
 remote actions.
 
 Write /etc/armada/agent.json (see /usr/share/doc/armada-agent/), or install
-with ARMADA_SERVER_URL and ARMADA_ENROLLMENT_TOKEN set to have it written.`,
+with ARMADA_SERVER_URL and ARMADA_ENROLLMENT_TOKEN set to have it written.
+To run it in a systemd sandbox, copy /usr/share/doc/armada-agent/hardened.conf
+to /etc/systemd/system/armada-agent.service.d/.`,
 		Files: []debpkg.File{
 			{Path: "/usr/bin/armada-agent", Mode: 0o755, Data: read(filepath.Join(out, binName("armada-agent", v, "linux/"+goarch)))},
 			{Path: "/lib/systemd/system/armada-agent.service", Mode: 0o644, Data: unit("deploy/armada-agent.service")},
 			{Path: "/usr/share/doc/armada-agent/agent.example.json", Mode: 0o644, Data: read("deploy/agent.example.json")},
+			{Path: "/usr/share/doc/armada-agent/hardened.conf", Mode: 0o644, Data: read("deploy/armada-agent-hardened.conf")},
 		},
 		Dirs:    []debpkg.Dir{{Path: "/etc/armada", Mode: 0o700}, {Path: "/var/lib/armada", Mode: 0o700}},
 		Scripts: map[string]string{"postinst": agentPostinst, "prerm": stopOnRemove("armada-agent"), "postrm": agentPostrm},
@@ -293,22 +300,46 @@ if [ "$1" = configure ]; then
 	mkdir -p /etc/armada /var/lib/armada
 	chmod 0700 /etc/armada /var/lib/armada
 	conf=/etc/armada/agent.json
+	run_as=${ARMADA_AGENT_USER:-}
+	case "$run_as" in
+	root | [!a-z_]* | *[!a-z0-9_-]*)
+		echo "armada-agent: ARMADA_AGENT_USER must be an ordinary user's name; the agent will run as root" >&2
+		run_as= ;;
+	esac
+	if [ -n "$run_as" ] && ! id "$run_as" >/dev/null 2>&1; then
+		useradd --system --user-group --no-create-home --home-dir /var/lib/armada --shell /usr/sbin/nologin "$run_as"
+	fi
 	if [ ! -f "$conf" ] && [ -n "${ARMADA_SERVER_URL:-}" ] && [ -n "${ARMADA_ENROLLMENT_TOKEN:-}" ]; then
+		root=${ARMADA_RELEASE_ROOT:-}
+		hex=${root#sha256:}
 		case "$ARMADA_SERVER_URL$ARMADA_ENROLLMENT_TOKEN" in
 		*'"'* | *'\'*) echo "armada-agent: ARMADA_SERVER_URL or ARMADA_ENROLLMENT_TOKEN has quotes or backslashes; not writing $conf" >&2 ;;
 		*)
-			(umask 077 && cat >"$conf" <<JSON
+			if [ -n "$root" ] && { [ "$hex" = "$root" ] || [ ${#hex} -ne 64 ] || [ -n "$(printf %s "$hex" | tr -d 0-9a-f)" ]; }; then
+				echo "armada-agent: ARMADA_RELEASE_ROOT must look like sha256:<64 hex digits>; not writing $conf" >&2
+			else
+				root_line=
+				[ -z "$root" ] || root_line="
+  \"release_root\": \"$root\","
+				run_as_line=
+				[ -z "$run_as" ] || run_as_line="
+  \"run_as\": \"$run_as\","
+				hardware_key_line=
+				[ "${ARMADA_HARDWARE_KEY:-}" != 1 ] || hardware_key_line='
+  "hardware_key": true,'
+				(umask 077 && cat >"$conf" <<JSON
 {
   "server_url": "${ARMADA_SERVER_URL%/}",
   "enrollment_token": "$ARMADA_ENROLLMENT_TOKEN",
-  "state_dir": "/var/lib/armada",
+  "state_dir": "/var/lib/armada",$run_as_line$hardware_key_line$root_line
   "auto_update": true,
   "allow_reboot": true,
   "allow_exec": false
 }
 JSON
-			)
-			echo "armada-agent: wrote $conf"
+				)
+				echo "armada-agent: wrote $conf"
+			fi
 			;;
 		esac
 	fi
@@ -328,7 +359,7 @@ exit 0
 const agentPostrm = `#!/bin/sh
 set -e
 if [ "$1" = purge ]; then
-	rm -rf /etc/armada /var/lib/armada
+	rm -rf /etc/armada /var/lib/armada /var/lib/armada-helper
 fi
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload >/dev/null || true

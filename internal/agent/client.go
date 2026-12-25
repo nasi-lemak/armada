@@ -23,6 +23,9 @@ import (
 type HTTPError struct {
 	Status  int
 	Message string
+	// Proof is the server's api.ProofHeader: what it wants besides the
+	// device key.
+	Proof string
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("server returned %d: %s", e.Status, e.Message) }
@@ -38,6 +41,17 @@ type client struct {
 	key      func() string
 	api      *http.Client
 	download *http.Client
+	// cache fetches from site caches: no redirects, and an answer within
+	// 30 seconds (a cache still fetching a file says so at once).
+	cache *http.Client
+	// tls is the TLS setup the transport started from, kept apart from it:
+	// the transport changes its own copy on first use (HTTP/2 setup), so
+	// reading that one from another goroutine races.
+	tls *tls.Config
+	// tr is the transport itself, and prover adds what a hardware-bound
+	// device needs to its requests (nil: nothing).
+	tr     *http.Transport
+	prover *prover
 	// gzipBodies: the server said it accepts compressed request bodies.
 	// Check-ins are mostly health results that compress to well under
 	// half, which matters on metered links.
@@ -49,10 +63,14 @@ const gzipMinBody = 512
 
 func newClient(cfg *Config, key func() string) (*client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.CACert != "" {
-		pem, err := os.ReadFile(cfg.CACert)
-		if err != nil {
-			return nil, fmt.Errorf("read ca_cert: %w", err)
+		pem := cfg.caPEM
+		if pem == nil {
+			var err error
+			if pem, err = os.ReadFile(cfg.CACert); err != nil {
+				return nil, fmt.Errorf("read ca_cert: %w", err)
+			}
 		}
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
@@ -61,14 +79,65 @@ func newClient(cfg *Config, key func() string) (*client, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, errors.New("ca_cert contains no certificates")
 		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		tlsConf.RootCAs = pool
+		tr.TLSClientConfig = tlsConf.Clone()
 	}
-	return &client{
-		base:     cfg.ServerURL,
-		key:      key,
-		api:      &http.Client{Transport: tr, Timeout: 30 * time.Second},
-		download: &http.Client{Transport: tr}, // bounded by context instead
-	}, nil
+	cacheTr := tr.Clone()
+	cacheTr.ResponseHeaderTimeout = 30 * time.Second
+	c := &client{
+		base:  cfg.ServerURL,
+		tls:   tlsConf,
+		tr:    tr,
+		key:   key,
+		cache: &http.Client{Transport: cacheTr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}
+	proving := &provingTransport{base: tr, c: c}
+	c.api = &http.Client{Transport: proving, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)}
+	c.download = &http.Client{Transport: proving, CheckRedirect: redirectPolicy(false)} // bounded by context instead
+	return c, nil
+}
+
+// plain is do with the device key alone: the requests that get a session.
+func (c *client) plain(ctx context.Context, method, path string, in, out any) error {
+	p := &client{base: c.base, key: c.key, api: &http.Client{Transport: c.tr, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)}}
+	return p.do(ctx, method, path, in, out)
+}
+
+// maxResponse bounds a JSON response from the server: a damaged or hostile
+// server can't make the agent run out of memory.
+const maxResponse = 32 << 20
+
+var errResponseTooLarge = fmt.Errorf("the server's response is larger than %d MB", maxResponse>>20)
+
+// decodeResponse decodes at most maxResponse bytes of JSON.
+func decodeResponse(r io.Reader, out any) error {
+	lr := &io.LimitedReader{R: r, N: maxResponse + 1}
+	if err := json.NewDecoder(lr).Decode(out); err != nil {
+		if lr.N <= 0 {
+			return errResponseTooLarge
+		}
+		return err
+	}
+	return nil
+}
+
+// redirectPolicy follows at most 5 redirects, never from HTTPS to plain
+// HTTP (the device key would go in the clear), and for API calls only on
+// the same server.
+func redirectPolicy(sameHost bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		first := via[0].URL
+		if first.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing a redirect from %s to %s: it gives up TLS", first.Host, req.URL.Redacted())
+		}
+		if sameHost && req.URL.Host != first.Host {
+			return fmt.Errorf("refusing a redirect from %s to another server (%s)", first.Host, req.URL.Host)
+		}
+		return nil
+	}
 }
 
 func (c *client) do(ctx context.Context, method, path string, in, out any) error {
@@ -104,7 +173,7 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return decodeResponse(resp.Body, out)
 }
 
 func (c *client) send(ctx context.Context, method, path string, raw []byte, isJSON, compress bool) (*http.Response, error) {
@@ -166,7 +235,7 @@ func readHTTPError(resp *http.Response) error {
 	if json.Unmarshal(b, &er) == nil && er.Error != "" {
 		msg = er.Error
 	}
-	return &HTTPError{Status: resp.StatusCode, Message: msg}
+	return &HTTPError{Status: resp.StatusCode, Message: msg, Proof: resp.Header.Get(api.ProofHeader)}
 }
 
 // downloadTo fetches path into dst, resuming a partial download if dst
@@ -196,22 +265,50 @@ func (c *client) downloadTo(ctx context.Context, path, dst string, size int64) e
 		return err
 	}
 	defer resp.Body.Close()
+	return saveBody(resp, dst, have, size)
+}
+
+// saveBody writes a download's response to dst: appended to the have bytes
+// already there for a 206, from the start for a 200.
+func saveBody(resp *http.Response, dst string, have, size int64) error {
 	flags := os.O_WRONLY | os.O_CREATE
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
-		flags |= os.O_APPEND
+		// Written at offset have, not with O_APPEND: on Windows an
+		// append-only file can't be truncated back below.
 	case http.StatusOK:
 		flags |= os.O_TRUNC
+		have = 0
 	default:
 		return readHTTPError(resp)
+	}
+	// Never more than the file's size (or, unknown, maxDownload): a
+	// damaged or hostile server can't fill the disk.
+	limit := int64(maxDownload)
+	if size > 0 {
+		limit = size - have
 	}
 	f, err := os.OpenFile(dst, flags, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	if _, err := f.Seek(have, io.SeekStart); err != nil {
+		f.Close()
+		return err
+	}
+	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
+	if err == nil && n > limit {
+		err = fmt.Errorf("sent more than the %d bytes expected", limit)
+		if terr := f.Truncate(have + limit); terr != nil {
+			err = fmt.Errorf("%w; and the extra couldn't be cut off: %v", err, terr)
+		}
+	}
+	if err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
 }
+
+// maxDownload bounds a download whose size isn't known in advance.
+const maxDownload = 4 << 30

@@ -63,7 +63,7 @@ func parseLogArgs(args []string) (logRequest, error) {
 
 // collectLogs answers a "logs" action. Only the systemd journal and files
 // the device's config names in log_files can be read.
-func (a *Agent) collectLogs(ctx context.Context, args []string) (string, error) {
+func (o *localOps) collectLogs(ctx context.Context, args []string) (string, error) {
 	req, err := parseLogArgs(args)
 	if err != nil {
 		return "", err
@@ -72,11 +72,11 @@ func (a *Agent) collectLogs(ctx context.Context, args []string) (string, error) 
 	var header string
 	switch req.source {
 	case "journal":
-		raw, header, err = readJournal(ctx, req, a.now())
+		raw, header, err = readJournal(ctx, req, o.now())
 	case "file":
-		path, ok := a.cfg.LogFiles[req.name]
+		path, ok := o.cfg.LogFiles[req.name]
 		if !ok {
-			return "", fmt.Errorf("no log file named %q on this device; configured: %s", req.name, logFileNames(a.cfg.LogFiles))
+			return "", fmt.Errorf("no log file named %q on this device; configured: %s", req.name, logFileNames(o.cfg.LogFiles))
 		}
 		header = "# " + path
 		if req.since > 0 {

@@ -30,6 +30,7 @@ var recommendedRules = []struct{ cond, why string }{
 	{api.ConditionDeploymentPaused, "a rollout pauses itself"},
 	{api.ConditionCertExpiry, "a device certificate is about to expire"},
 	{api.ConditionConfig, "managed configuration fails or drifts"},
+	{api.ConditionDeviceIdentity, "two devices share one identity (a copied key)"},
 }
 
 const (
@@ -68,6 +69,18 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	outbox, err := s.store.NotificationOutboxStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hooks, err := s.store.ListEventHooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hookOutbox, err := s.store.HookOutboxStats(ctx)
+	if err != nil {
+		return nil, err
+	}
 	certSt := s.serverCertStatus(ctx)
 	checks := []api.SetupCheck{
 		s.checkAdminToken(users),
@@ -75,13 +88,23 @@ func (s *Server) setupCheck(ctx context.Context) (*api.SetupReport, error) {
 		s.checkTLS(certSt),
 		s.checkBackups(ctx),
 		checkAlertRules(rules, channels, certSt != nil),
-		checkChannels(channels, failures),
+		checkChannels(channels, failures, outbox, time.Now()),
+		checkEventHooks(hooks, hookOutbox, time.Now()),
 		s.checkActivityLog(),
+		s.checkAuditCopy(ctx, hooks),
+		s.checkReleaseTrust(ctx),
 		s.checkAgents(devices),
 		s.checkSilentDevices(devices),
 		s.checkDisk(),
+		s.checkVulnData(ctx),
+		s.checkProfile(),
 	}
-	rep := &api.SetupReport{CheckedAt: s.now().UTC(), Checks: checks}
+	if s.cfg.Profile == ProfileProduction {
+		for i := range checks {
+			checks[i] = productionStrict(checks[i])
+		}
+	}
+	rep := &api.SetupReport{CheckedAt: s.now().UTC(), Profile: s.cfg.Profile, Checks: checks}
 	for _, c := range checks {
 		switch c.Status {
 		case api.SetupOK:
@@ -272,7 +295,11 @@ func checkAlertRules(rules []*api.AlertRule, channels []*api.NotificationChannel
 		"Add a rule for each, covering all devices and sending to a channel (Monitoring → Alert rules).", "#/monitoring")
 }
 
-func checkChannels(channels []*api.NotificationChannel, failures []*api.Event) api.SetupCheck {
+// notifyBacklogWarn: notifications waiting longer than this mean a channel
+// is failing (they are being retried).
+const notifyBacklogWarn = 15 * time.Minute
+
+func checkChannels(channels []*api.NotificationChannel, failures []*api.Event, outbox store.OutboxStats, now time.Time) api.SetupCheck {
 	const id, title = "channels", "Notification channels"
 	fleet := 0
 	for _, c := range channels {
@@ -286,10 +313,44 @@ func checkChannels(channels []*api.NotificationChannel, failures []*api.Event) a
 	}
 	if len(failures) > 0 {
 		return setupCheck(id, title, api.SetupWarn,
-			fmt.Sprintf("%s failed in the last day; the latest: %s", plural(len(failures), "alert notification"), failures[0].Message),
-			"Fix the channel's settings and send it a test (Monitoring → Channels).", "#/activity?type=alert.delivery_failed")
+			fmt.Sprintf("%s given up on in the last day; the latest: %s", plural(len(failures), "alert notification"), failures[0].Message),
+			"Fix the channel's settings, send it a test, then retry the notifications (Monitoring → Notification delivery).", "#/monitoring")
+	}
+	if !outbox.OldestPending.IsZero() && now.Sub(outbox.OldestPending) > notifyBacklogWarn {
+		return setupCheck(id, title, api.SetupWarn,
+			fmt.Sprintf("%s waiting to be sent; the oldest for %s, so a channel is failing and being retried.",
+				plural(outbox.Pending, "alert notification"), now.Sub(outbox.OldestPending).Round(time.Minute)),
+			"See which channel and why under Monitoring → Notification delivery, and fix its settings.", "#/monitoring")
 	}
 	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%s; no failed deliveries in the last day.", plural(fleet, "channel")), "", "")
+}
+
+// checkEventHooks reports event webhooks that were turned off after
+// failing, dead letters and a delivery backlog.
+func checkEventHooks(hooks []*api.EventHook, outbox store.OutboxStats, now time.Time) api.SetupCheck {
+	const id, title = "event-hooks", "Event webhooks"
+	if len(hooks) == 0 {
+		return setupCheck(id, title, api.SetupInfo, "No event webhooks; the activity log isn't sent anywhere.",
+			"To feed a SIEM or ticketing tool, add one on the Event webhooks page.", "")
+	}
+	for _, h := range hooks {
+		if !h.Enabled && h.DisabledReason != "" {
+			return setupCheck(id, title, api.SetupWarn, fmt.Sprintf("Event webhook %q was %s.", h.Name, h.DisabledReason),
+				"Fix the receiver, turn the webhook back on and retry its failed deliveries (Event webhooks page).", "#/webhooks")
+		}
+	}
+	if !outbox.LastDead.IsZero() && now.Sub(outbox.LastDead) < 24*time.Hour {
+		return setupCheck(id, title, api.SetupWarn, fmt.Sprintf("%s given up on and kept for retry; the latest %s.",
+			countOf(outbox.Dead, "webhook delivery", "webhook deliveries"), ago(now, outbox.LastDead)),
+			"See which webhook and why (Event webhooks → Deliveries), fix it, then retry them.", "#/webhooks")
+	}
+	if !outbox.OldestPending.IsZero() && now.Sub(outbox.OldestPending) > notifyBacklogWarn {
+		return setupCheck(id, title, api.SetupWarn,
+			fmt.Sprintf("%s waiting to be sent; the oldest for %s, so a webhook is failing and being retried.",
+				countOf(outbox.Pending, "webhook delivery", "webhook deliveries"), now.Sub(outbox.OldestPending).Round(time.Minute)),
+			"See which webhook and why (Event webhooks → Deliveries).", "#/webhooks")
+	}
+	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%s; nothing given up on in the last day.", countOf(len(hooks), "webhook", "webhooks")), "", "")
 }
 
 func (s *Server) checkActivityLog() api.SetupCheck {
@@ -304,6 +365,68 @@ func (s *Server) checkActivityLog() api.SetupCheck {
 			"Compare with a backup and an exported copy of the log; see docs/operations.md.", "#/activity")
 	}
 	return setupCheck(id, title, api.SetupOK, "The hash chain was intact when checked "+ago(s.now(), st.CheckedAt)+".", "", "")
+}
+
+// checkAuditCopy reports whether checkpoints and events leave the server.
+func (s *Server) checkAuditCopy(ctx context.Context, hooks []*api.EventHook) api.SetupCheck {
+	const id, title = "audit-copy", "Activity log copy"
+	if s.cfg.CheckpointEvery <= 0 {
+		return setupCheck(id, title, api.SetupWarn, "Checkpoints are off (-audit-checkpoint-every 0): nothing attests the activity log, so whoever controls the server can rewrite it whole.",
+			"Turn checkpoints back on (the default is hourly); see docs/security.md (Activity log).", "")
+	}
+	if err := s.checkpointExportError(); err != nil {
+		return setupCheck(id, title, api.SetupWarn, "Checkpoints can't be written to "+s.cfg.CheckpointDir+": "+err.Error()+".",
+			"Fix the folder (space, permissions, mount); the server catches up on its own.", "")
+	}
+	if on, lastErr := s.forwardStatus(); on && lastErr != "" {
+		return setupCheck(id, title, api.SetupWarn, "Events can't be forwarded to syslog: "+lastErr+".",
+			"Check the collector and the network; forwarding resumes where it stopped.", "")
+	}
+	var where []string
+	if s.cfg.CheckpointDir != "" {
+		where = append(where, "checkpoints to "+s.cfg.CheckpointDir)
+	}
+	if on, _ := s.forwardStatus(); on {
+		where = append(where, "events to syslog")
+	}
+	for _, h := range hooks {
+		if h.Enabled && scopeEmpty(h.ClientScope) && hookWants(h, store.CheckpointEventType) {
+			where = append(where, "checkpoints to event webhooks")
+			break
+		}
+	}
+	if len(where) == 0 {
+		return setupCheck(id, title, api.SetupInfo, "The activity log is signed hourly, but the checkpoints stay on this server: someone who controls it could rewrite the log and its checkpoints together.",
+			"Keep a copy elsewhere: -audit-checkpoint-dir on other storage, -audit-syslog to a SIEM, or armadactl audit checkpoints --save from another machine.", "")
+	}
+	return setupCheck(id, title, api.SetupOK, "Copies leave the server: "+strings.Join(where, ", ")+".", "", "")
+}
+
+// checkReleaseTrust reports the release root and delegations.
+func (s *Server) checkReleaseTrust(ctx context.Context) api.SetupCheck {
+	const id, title, link = "release-trust", "Release signing", "#/releases"
+	st, err := s.trustStatus(ctx)
+	if err != nil {
+		return setupCheck(id, title, api.SetupFail, "The release root stored on the server doesn't check out: "+err.Error()+".",
+			"Restore the database from a backup; see docs/security.md (Release trust).", link)
+	}
+	if st.RootVersion == 0 {
+		return setupCheck(id, title, api.SetupInfo, "Releases are signed with the server's own key only: whoever controls the server can sign an update.",
+			"Keep a release root offline and delegate signing: armadactl trust keygen, trust init, trust delegate (docs/security.md, Release trust).", link)
+	}
+	detail := fmt.Sprintf("Release root version %d.", st.RootVersion)
+	if st.DelegationsExpire != nil {
+		detail += fmt.Sprintf(" %s delegated until %s.", countOf(len(st.Delegated), "release key", "release keys"), st.DelegationsExpire.Format("2006-01-02"))
+	}
+	if len(st.Warnings) > 0 {
+		status := api.SetupWarn
+		if st.DelegationsVersion == 0 || st.DelegationsExpire == nil || !st.DelegationsExpire.After(s.now()) {
+			status = api.SetupFail // devices with the root take no updates at all
+		}
+		return setupCheck(id, title, status, detail+" "+strings.Join(st.Warnings, "; ")+".",
+			"armadactl trust status; renew with armadactl trust delegate (needs the root key).", link)
+	}
+	return setupCheck(id, title, api.SetupOK, detail, "", "")
 }
 
 // checkAgents lists agents older than the newest one in use on the same

@@ -198,7 +198,213 @@ CREATE TABLE IF NOT EXISTS config_profile_versions (
 	PRIMARY KEY (profile_id, version)
 );
 `},
+	{Version: 24, Name: "durable action delivery", SQL: `
+ALTER TABLE actions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN dispatched_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN acked_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actions ADD COLUMN acks INTEGER NOT NULL DEFAULT 0;
+UPDATE actions SET dispatched_at = updated_at, attempts = 1 WHERE status = 'sent';
+CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
+`},
+	{Version: 25, Name: "notification outbox", SQL: `
+CREATE TABLE IF NOT EXISTS notification_outbox (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel_id TEXT NOT NULL,
+	dedupe_key TEXT NOT NULL,
+	spec TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	next_attempt_at INTEGER NOT NULL DEFAULT 0,
+	give_up_at INTEGER NOT NULL DEFAULT 0,
+	delivered_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL,
+	last_error TEXT NOT NULL DEFAULT '',
+	history TEXT NOT NULL DEFAULT '[]'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS notification_outbox_dedupe ON notification_outbox(dedupe_key) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS notification_outbox_channel ON notification_outbox(channel_id, status, id);
+CREATE INDEX IF NOT EXISTS notification_outbox_status ON notification_outbox(status, updated_at);
+`},
+	{Version: 26, Name: "deployment revision", SQL: `
+ALTER TABLE deployments ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+`},
+	{Version: 27, Name: "rollout freezes", SQL: `
+CREATE TABLE IF NOT EXISTS rollout_freezes (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+`},
+	{Version: 28, Name: "event webhook outbox", SQL: `
+CREATE TABLE IF NOT EXISTS hook_outbox (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	hook_id TEXT NOT NULL,
+	event_id INTEGER NOT NULL,
+	event_type TEXT NOT NULL,
+	body TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	next_attempt_at INTEGER NOT NULL DEFAULT 0,
+	give_up_at INTEGER NOT NULL DEFAULT 0,
+	delivered_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL,
+	last_error TEXT NOT NULL DEFAULT '',
+	history TEXT NOT NULL DEFAULT '[]'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS hook_outbox_event ON hook_outbox(hook_id, event_id);
+CREATE INDEX IF NOT EXISTS hook_outbox_hook ON hook_outbox(hook_id, status, id);
+CREATE INDEX IF NOT EXISTS hook_outbox_status ON hook_outbox(status, updated_at);
+`},
+	{Version: 29, Name: "session step-up", SQL: `
+ALTER TABLE sessions ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0;
+`},
+	{Version: 30, Name: "device customer transfer", SQL: `
+ALTER TABLE devices ADD COLUMN customer_since INTEGER NOT NULL DEFAULT 0;
+`},
+	{Version: 31, Name: "release manifests", SQL: `
+ALTER TABLE releases ADD COLUMN manifest TEXT NOT NULL DEFAULT '';
+ALTER TABLE releases ADD COLUMN security_version INTEGER NOT NULL DEFAULT 0;
+`},
+	{Version: 32, Name: "device identity", SQL: `
+CREATE TABLE IF NOT EXISTS device_identity (
+	device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+	epoch INTEGER NOT NULL DEFAULT 0,
+	seq INTEGER NOT NULL DEFAULT 0,
+	regressions INTEGER NOT NULL DEFAULT 0,
+	regressed_at INTEGER NOT NULL DEFAULT 0,
+	alert TEXT NOT NULL DEFAULT '',
+	alert_at INTEGER NOT NULL DEFAULT 0
+);
+`},
+	{Version: 33, Name: "activity log checkpoints", SQL: `
+CREATE TABLE IF NOT EXISTS event_checkpoints (
+	seq INTEGER PRIMARY KEY,
+	at INTEGER NOT NULL,
+	head_id INTEGER NOT NULL,
+	head_hash TEXT NOT NULL,
+	starts_after_id INTEGER NOT NULL,
+	start_hash TEXT NOT NULL,
+	events INTEGER NOT NULL,
+	prev TEXT NOT NULL,
+	hash TEXT NOT NULL,
+	key_id TEXT NOT NULL,
+	signature TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_forwarders (
+	name TEXT PRIMARY KEY,
+	last_id INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL DEFAULT 0
+);
+`},
+	{Version: 34, Name: "software inventory and vulnerabilities", SQL: `
+CREATE TABLE IF NOT EXISTS software_sets (
+	hash TEXT PRIMARY KEY,
+	ecosystem TEXT NOT NULL,
+	format TEXT NOT NULL,
+	os TEXT NOT NULL DEFAULT '',
+	package_count INTEGER NOT NULL,
+	packages BLOB NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS device_software (
+	device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+	hash TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_software_hash ON device_software(hash);
+CREATE TABLE IF NOT EXISTS vulns (
+	id TEXT PRIMARY KEY,
+	modified INTEGER NOT NULL,
+	data BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vuln_imports (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	at INTEGER NOT NULL,
+	actor TEXT NOT NULL,
+	file TEXT NOT NULL,
+	records INTEGER NOT NULL,
+	added INTEGER NOT NULL,
+	updated INTEGER NOT NULL,
+	skipped INTEGER NOT NULL,
+	withdrawn INTEGER NOT NULL
+);
+`},
+	{Version: 35, Name: "device snapshots", SQL: `
+CREATE TABLE IF NOT EXISTS device_snapshots (
+	id TEXT PRIMARY KEY,
+	device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+	taken_at INTEGER NOT NULL,
+	summary TEXT NOT NULL,
+	data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_snapshots_device ON device_snapshots(device_id, taken_at);
+`},
+	{Version: 36, Name: "vulnerability records by package", Apply: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS vuln_targets (
+	ecosystem TEXT NOT NULL,
+	package TEXT NOT NULL,
+	vuln_id TEXT NOT NULL REFERENCES vulns(id) ON DELETE CASCADE,
+	data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vuln_targets_package ON vuln_targets(ecosystem, package);
+CREATE INDEX IF NOT EXISTS vuln_targets_vuln ON vuln_targets(vuln_id);
+`); err != nil {
+			return err
+		}
+		return splitVulnRecords(ctx, tx)
+	}},
 	// Append new migrations here.
+	{Version: 37, Name: "advisory ratings from titles", Apply: rateVulnsBySummary},
+	{Version: 38, Name: "site artifact caches", SQL: `
+CREATE TABLE IF NOT EXISTS artifact_caches (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	device_id TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
+	url TEXT NOT NULL,
+	serves TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	created_by TEXT NOT NULL DEFAULT '',
+	report TEXT NOT NULL DEFAULT '',
+	report_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS device_updates_release ON device_updates(release_id);
+`},
+	{Version: 39, Name: "hardware-bound device keys", SQL: `
+ALTER TABLE devices ADD COLUMN bound_key TEXT NOT NULL DEFAULT '';
+`},
+	{Version: 40, Name: "planned servicing", SQL: `
+CREATE TABLE IF NOT EXISTS service_plans (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS service_records (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	id TEXT NOT NULL UNIQUE,
+	device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+	plan_id TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL,
+	date TEXT NOT NULL,
+	until TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	spec TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS service_records_device ON service_records(device_id, created_at);
+CREATE INDEX IF NOT EXISTS service_records_date ON service_records(date);
+CREATE INDEX IF NOT EXISTS service_records_due ON service_records(kind, plan_id, device_id, date, until);
+`},
+	{Version: 41, Name: "when serious vulnerabilities were first found", SQL: `
+CREATE TABLE IF NOT EXISTS vuln_seen (
+	vuln_id TEXT NOT NULL,
+	level TEXT NOT NULL,
+	seen_at INTEGER NOT NULL,
+	PRIMARY KEY (vuln_id, level)
+) WITHOUT ROWID;
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

@@ -2,15 +2,13 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/ed25519"
 	"database/sql"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/eventchain"
 )
 
 // The activity log is a hash chain: each event's hash covers its contents
@@ -25,15 +23,8 @@ import (
 // the chain's head outside the server (Verify returns it) or send events
 // off the server as they happen (event webhooks).
 
-// eventHash computes an event's hash from the previous event's hash and the
-// event's stored fields.
 func eventHash(prev string, id, at int64, typ, device, deployment, message, actor string) string {
-	h := sha256.New()
-	for _, f := range []string{"armada-event-v1", prev, strconv.FormatInt(id, 10), strconv.FormatInt(at, 10), typ, device, deployment, message, actor} {
-		// Length-prefixed, so no two different events encode the same.
-		fmt.Fprintf(h, "%d:%s\n", len(f), f)
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return eventchain.EventHash(prev, id, at, typ, device, deployment, message, actor)
 }
 
 type chainAnchor struct {
@@ -98,48 +89,49 @@ func (s *Store) RecordEvent(ctx context.Context, e *api.Event) error {
 
 // PruneEvents deletes events older than before. It removes the oldest
 // events only up to the first one it keeps (a contiguous start of the
-// chain), and moves the chain's start past them.
-func (s *Store) PruneEvents(ctx context.Context, before time.Time) error {
+// chain), and moves the chain's start past them. It reports whether it
+// removed any.
+func (s *Store) PruneEvents(ctx context.Context, before time.Time) (bool, error) {
 	s.eventMu.Lock()
 	defer s.eventMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	// The newest event to remove: the one before the first that stays.
 	var cutoff sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT MAX(id) FROM events WHERE id < COALESCE((SELECT MIN(id) FROM events WHERE time >= ?), (SELECT MAX(id) FROM events) + 1)`,
 		ts(before)).Scan(&cutoff); err != nil {
-		return err
+		return false, err
 	}
 	if !cutoff.Valid {
-		return nil // nothing to remove
+		return false, nil // nothing to remove
 	}
 	anchor, err := readAnchor(ctx, tx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if cutoff.Int64 > anchor.afterID {
 		var hash string
 		if err := tx.QueryRowContext(ctx, `SELECT hash FROM events WHERE id = ?`, cutoff.Int64).Scan(&hash); err != nil {
-			return err
+			return false, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO event_chain (id, after_id, hash, reason, at) VALUES (1, ?, ?, 'pruned', ?)
 			ON CONFLICT(id) DO UPDATE SET after_id = excluded.after_id, hash = excluded.hash, reason = excluded.reason, at = excluded.at`,
 			cutoff.Int64, hash, ts(time.Now())); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id <= ?`, cutoff.Int64); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 // VerifyEvents checks the activity log's hash chain from its start to its
-// newest event.
-func (s *Store) VerifyEvents(ctx context.Context) (*api.EventChainStatus, error) {
+// newest event and, given the audit key, against the stored checkpoints.
+func (s *Store) VerifyEvents(ctx context.Context, pub ed25519.PublicKey) (*api.EventChainStatus, error) {
 	st := &api.EventChainStatus{CheckedAt: time.Now().UTC(), Intact: true}
 	anchor, err := readAnchor(ctx, s.db)
 	if err != nil {
@@ -149,30 +141,44 @@ func (s *Store) VerifyEvents(ctx context.Context) (*api.EventChainStatus, error)
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE id <= ?`, anchor.afterID).Scan(&st.Unchained); err != nil {
 		return nil, err
 	}
+	var cps []eventchain.Checkpoint
+	if pub != nil {
+		if cps, err = s.Checkpoints(ctx, 0, 0); err != nil {
+			return nil, err
+		}
+		if n := len(cps); n > 0 {
+			st.LastCheckpoint = &cps[n-1]
+		}
+	}
+	v := eventchain.NewVerifier(anchor.afterID, anchor.hash, cps, pub)
 	rows, err := s.db.QueryContext(ctx, `SELECT id, time, type, device_id, deployment_id, message, actor, hash FROM events WHERE id > ? ORDER BY id`, anchor.afterID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	prev := anchor.hash
 	for rows.Next() {
-		var id, at int64
-		var typ, dev, dep, msg, actor, hash string
-		if err := rows.Scan(&id, &at, &typ, &dev, &dep, &msg, &actor, &hash); err != nil {
+		e, err := scanChainEvent(rows)
+		if err != nil {
 			return nil, err
 		}
-		if want := eventHash(prev, id, at, typ, dev, dep, msg, actor); hash != want {
-			st.Intact = false
-			st.BrokenAtID = id
-			st.Problem = fmt.Sprintf("event %d doesn't match the chain: it, or an event just before it, was changed, removed or added outside Armada", id)
-			return st, rows.Err()
+		if !v.Add(e) {
+			break
 		}
-		prev = hash
-		st.Checked++
-		st.HeadID, st.HeadHash = id, hash
 	}
-	if st.Checked == 0 {
-		st.HeadHash = anchor.hash
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return st, rows.Err()
+	r := v.Finish()
+	st.Checked = int(r.Events)
+	st.HeadID, st.HeadHash = r.HeadID, r.HeadHash
+	if r.Events == 0 {
+		st.HeadID = 0
+	}
+	st.Checkpoints, st.CheckpointsMatched = r.Checkpoints, r.Matched
+	st.BrokenAtID, st.Problems, st.Warnings = r.BrokenAtID, r.Problems, r.Warnings
+	if !r.OK() {
+		st.Intact = false
+		st.Problem = r.Problems[0]
+	}
+	return st, nil
 }

@@ -22,7 +22,11 @@ shows how many devices have applied each profile, are still pending, or failed.
   }
   ```
 
-- Files are written atomically. If the reload command fails, the previous files are put back and
+- Files are written atomically, and never through a link: if a file in the directory is a symbolic
+  link, a folder or anything else that isn't a plain file, the agent leaves it alone and reports an
+  error. Someone who can write to the directory therefore can't use the agent (which runs as root)
+  to change a file elsewhere.
+- If the reload command fails, the previous files are put back and
   reloaded, and the device reports the error.
 - Files a profile no longer lists, or whose profile is deleted, are removed.
 - Content can be a template filled in per device: `{{.Device.Name}}`, `{{.Device.ID}}`,

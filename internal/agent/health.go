@@ -5,9 +5,11 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,6 +35,9 @@ type HealthConfig struct {
 	Smartctl string `json:"smartctl,omitempty"`
 	// IgnoreDevices skips block devices by name, e.g. ["sdz"].
 	IgnoreDevices []string `json:"ignore_devices,omitempty"`
+	// Windows tunes the BitLocker, Defender, event log and certificate
+	// store checks (Windows only).
+	Windows WindowsHealthConfig `json:"windows,omitempty"`
 }
 
 func (h *HealthConfig) defaults() {
@@ -77,16 +82,49 @@ type healthRunner struct {
 	lastRun       map[string]time.Time
 	changed       chan struct{}
 	heal          selfHealState
+	// running holds checks that overran jobTimeout and haven't returned
+	// yet; they aren't started again until they do.
+	running    map[string]bool
+	jobTimeout time.Duration
+	log        *slog.Logger
+	command    commandRunner
 }
+
+// commandRunner runs a monitor's command.
+type commandRunner func(ctx context.Context, argv []string) (out string, code int, err error)
+
+// healthJobTimeout bounds how long a round of checks waits for one check.
+// Each check has its own, shorter, timeouts; this catches one that hangs
+// anyway (a wedged driver, a stuck child process) so it can't hold back
+// every other check's results.
+const healthJobTimeout = 2 * time.Minute
 
 func newHealthRunner(cfg HealthConfig) *healthRunner {
 	cfg.defaults()
 	h := &healthRunner{cfg: cfg, now: time.Now, results: map[string][]api.CheckResult{}, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1),
+		running: map[string]bool{}, jobTimeout: healthJobTimeout, log: slog.Default(), command: (*localOps)(nil).exec,
 		heal: selfHealState{attempts: map[string][]time.Time{}, skipped: map[string]time.Time{}, settle: 5 * time.Second, apply: applyFix}}
 	if !cfg.Disabled {
 		h.builtins = platformChecks()
 	}
 	return h
+}
+
+// useRoot has r run what needs root: server-defined commands, fixes, and
+// the built-in checks in rootChecks.
+func (h *healthRunner) useRoot(r rootOps) {
+	h.command = r.exec
+	h.heal.apply = func(ctx context.Context, act api.SelfHealingAct) (string, error) {
+		if act.Type == api.FixRestartService {
+			return r.restartService(ctx, act.Service)
+		}
+		return runFix(ctx, act.Command, r.exec)
+	}
+	for i, b := range h.builtins {
+		if slices.Contains(rootChecks, b.name) {
+			h.builtins[i].run = func(ctx context.Context, _ *HealthConfig) []api.CheckResult { return r.healthCheck(ctx, b.name) }
+		}
+	}
 }
 
 // setMonitors replaces the server-defined checks.
@@ -139,12 +177,15 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 				return []api.CheckResult{{Name: "monitor " + m.Name, Kind: "command", Status: api.HealthUnknown,
 					Message: "command checks are disabled on this device (they need allow_exec: true in the agent config)"}}
 			}
-			return []api.CheckResult{runMonitor(ctx, m)}
+			return []api.CheckResult{runMonitor(ctx, m, h.command)}
 		}})
 	}
 	now := h.now()
 	var due []job
 	for _, j := range jobs {
+		if h.running[j.key] {
+			continue
+		}
 		if last, ok := h.lastRun[j.key]; !ok || now.Sub(last) >= j.interval {
 			due = append(due, j)
 			h.lastRun[j.key] = now
@@ -167,7 +208,7 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res := j.run(ctx)
+			res := h.runBounded(ctx, j.key, j.run)
 			ts := h.now().UTC()
 			for i := range res {
 				if res[i].CheckedAt.IsZero() {
@@ -182,7 +223,7 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 	wg.Wait()
 	runs := map[string]func(context.Context) []api.CheckResult{}
 	for _, j := range due {
-		runs[j.key] = j.run
+		runs[j.key] = func(ctx context.Context) []api.CheckResult { return h.runBounded(ctx, j.key, j.run) }
 	}
 	h.selfHeal(ctx, runs, fresh)
 
@@ -205,6 +246,45 @@ func (h *healthRunner) runDue(ctx context.Context) bool {
 		}
 	}
 	return changed
+}
+
+// runBounded runs one check, giving up on it after jobTimeout: the round
+// then reports it as unknown, and it isn't started again until it returns.
+func (h *healthRunner) runBounded(ctx context.Context, key string, run func(context.Context) []api.CheckResult) []api.CheckResult {
+	done := make(chan []api.CheckResult, 1)
+	start := time.Now()
+	go func() { done <- run(ctx) }()
+	t := time.NewTimer(h.jobTimeout)
+	defer t.Stop()
+	select {
+	case res := <-done:
+		return res
+	case <-t.C:
+	}
+	h.mu.Lock()
+	h.running[key] = true
+	h.mu.Unlock()
+	h.log.Warn("health check didn't finish; reporting it as unknown until it does", "check", key, "after", h.jobTimeout)
+	go func() {
+		<-done
+		h.mu.Lock()
+		delete(h.running, key)
+		h.mu.Unlock()
+		h.log.Warn("hung health check returned", "check", key, "took", time.Since(start).Round(time.Second))
+	}()
+	return []api.CheckResult{{Name: key, Kind: key, Status: api.HealthUnknown,
+		Message: fmt.Sprintf("the %s check didn't finish within %s; it will run again once it does", key, roundSpan(h.jobTimeout))}}
+}
+
+// roundSpan prints d as "2 minutes" or "45 seconds".
+func roundSpan(d time.Duration) string {
+	if d >= time.Minute {
+		if m := int(d / time.Minute); m != 1 {
+			return fmt.Sprintf("%d minutes", m)
+		}
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d seconds", int(d/time.Second))
 }
 
 func statusKey(rs []api.CheckResult) string {
@@ -230,7 +310,7 @@ func (h *healthRunner) snapshot() []api.CheckResult {
 
 // ---- server-defined monitors ----
 
-func runMonitor(ctx context.Context, m api.MonitorCheck) api.CheckResult {
+func runMonitor(ctx context.Context, m api.MonitorCheck, command commandRunner) api.CheckResult {
 	c := m.Check
 	timeout := time.Duration(c.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -249,7 +329,7 @@ func runMonitor(ctx context.Context, m api.MonitorCheck) api.CheckResult {
 	case "tcp":
 		checkTCP(ctx, c, &r)
 	case "command":
-		checkCommand(ctx, c, &r)
+		checkCommand(ctx, c, &r, command)
 	default:
 		r.Status, r.Message = api.HealthUnknown, "unsupported check type "+c.Type
 	}
@@ -337,8 +417,8 @@ func checkTCP(ctx context.Context, c api.CheckSpec, r *api.CheckResult) {
 	r.Status, r.Message = api.HealthOK, fmt.Sprintf("%s reachable in %.0f ms", c.Target, ms)
 }
 
-func checkCommand(ctx context.Context, c api.CheckSpec, r *api.CheckResult) {
-	out, code, err := runCommand(ctx, c.Command, nil)
+func checkCommand(ctx context.Context, c api.CheckSpec, r *api.CheckResult, command commandRunner) {
+	out, code, err := command(ctx, c.Command)
 	msg := firstLine(out)
 	if i := strings.IndexByte(msg, '|'); i >= 0 { // drop Nagios perfdata
 		msg = strings.TrimSpace(msg[:i])

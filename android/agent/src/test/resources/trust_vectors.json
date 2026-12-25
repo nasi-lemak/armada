@@ -1,0 +1,2956 @@
+{
+ "comment": "Generated from the Go code by internal/trust/vectors_test.go. Don't edit.",
+ "canonical": [
+  {
+   "doc": "{}",
+   "hash": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+   "doc": "{\"b\":1,\"a\":[true,false,null,-5,{\"z\":\"\",\"y\":[]}]}",
+   "hash": "sha256:e55188a291e576c4006cfa94fd7c092fb66c6101fd1cafeafa5cd5b14289bae1"
+  },
+  {
+   "doc": " { \"pretty\" : [ 1 , 2 ] } ",
+   "hash": "sha256:95080bd1b876707847c9112f42ba2817636d23b81908516aa3042b5728394332"
+  },
+  {
+   "doc": "{\"html\":\"\u003ca href='x'\u003e\u0026amp;\u003c/a\u003e\",\"slash\":\"a\\/b\",\"quote\":\"\\\"\\\\\"}",
+   "hash": "sha256:b845032836bcc35354cc58bb2c957c8c8267cc5fd1978d6af9ef91a0665f7291"
+  },
+  {
+   "doc": "{\"ctl\":\"\\b\\f\\n\\r\\t\\u0000\\u001f\\u007f\",\"sep\":\"\\u2028\\u2029\"}",
+   "hash": "sha256:62cdbf2f484ad8db97ccbc692d15f68a7d6966b4aba35037aef5b0676ff946ef"
+  },
+  {
+   "doc": "{\"é\":\"ü\",\"text\":\"日本語 😀 \\ud83d\\ude00\",\"lone\":\"a\\ud800b\\udc00c\"}",
+   "hash": "sha256:64b9f3625b51feec37c8765deb4d37e68e48c3e7d067160fe777ebecee367c37"
+  },
+  {
+   "doc": "{\"\\uffff\":1,\"\\ud83d\\ude00\":2,\"z\":3,\"Z\":4,\"aa\":5,\"a\":6}",
+   "hash": "sha256:194524241b8bd9ef12aff5116c9b345654d396ebc2103ebdb6023cca26231175"
+  },
+  {
+   "doc": "{\"big\":9223372036854775807,\"small\":-9223372036854775808,\"int\":2147483648}",
+   "hash": "sha256:a0d92a6c0b1b8ffd8ec02a9c9db330763ff79906e866033d43bf7d96328b5130"
+  }
+ ],
+ "scenarios": [
+  {
+   "name": "first use and anti-rollback",
+   "steps": [
+    {
+     "note": "no root yet",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "a server without a root",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": null
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "the first root is taken",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 1,
+        "expires": "2027-03-10T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "WFZCs76KPwJ8fYr+YTuDKJ72l5A5s/I7xeIzwIu73z5CSKBq+yrODyNpECqGKAnU0PKF/Ucy5vcKGhAtWDNnAQ=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "the same again",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 1,
+        "expires": "2027-03-10T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "WFZCs76KPwJ8fYr+YTuDKJ72l5A5s/I7xeIzwIu73z5CSKBq+yrODyNpECqGKAnU0PKF/Ucy5vcKGhAtWDNnAQ=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a server that lost its root",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": null
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "security version 0",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "raises the floor to 3",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 3,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "aYXub73DDlYKPUyC0wWi86babMBPueXnXcQD0QhrIud1kMaEXPJovviNUcf2ymYlQkl562czXpg6SMM2RxmVAA=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {
+      "com.acme.app": 3
+     }
+    },
+    {
+     "note": "below the floor",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 2,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "dOLS7Z0QX9vnliCenPc7Ky/oPn0jM75ca9WB5gcgRwPw43pnHA/94z+HGUkVFBvMWkfeobJcRHQz1qf+kWr0BA=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {
+      "com.acme.app": 3
+     }
+    },
+    {
+     "note": "at the floor",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 3,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "aYXub73DDlYKPUyC0wWi86babMBPueXnXcQD0QhrIud1kMaEXPJovviNUcf2ymYlQkl562czXpg6SMM2RxmVAA=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {
+      "com.acme.app": 3
+     }
+    },
+    {
+     "note": "another package has its own floor",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.other",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 1,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "ASLHWm8wozd66LZ51kDPkw2xXOJt8kPAFbaGWOHjve9hLe3VTIlODbisxsYyBCaIB+3FjK3bfr/1TkjYobVcAQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {
+      "com.acme.app": 3,
+      "com.acme.other": 1
+     }
+    },
+    {
+     "note": "negative",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.third",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": -1,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "SkggrE8QDxlauOK56CcwNymx8fEToafyj/K33zgL4wWlaQA+DzB68JolsTwq5Vj0hoPXJ0UxoWjMSQ8qtKPdAQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {
+      "com.acme.app": 3,
+      "com.acme.other": 1
+     }
+    },
+    {
+     "note": "the delegations expired",
+     "now": "2027-03-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 4,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "sc4ztDY42vgvrZTpsjVd+bNVJOmoEVCwzo3tpeyrhktxj4rskuGRlD8oWHdx2VwhZXRvRIqwNs2+Fg5g6d9PAg=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {
+      "com.acme.app": 3,
+      "com.acme.other": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "who may sign a release",
+   "steps": [
+    {
+     "note": "start",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 1,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         },
+         {
+          "name": "server",
+          "key": {
+           "id": "7cb03d51ec30c65f1b06ba57c525ac83",
+           "public": "g78bef2UNcDYL75uC670X+dxeAgIowojH11i1KxI0iE="
+          },
+          "packages": [
+           "com.acme.app",
+           "tool"
+          ]
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "jRspYmCQUmgvlKpKhmOa9BqML7MjBLEVN+baY1ksr0RZb6crUVGCXpJSzb7mRhIicfCK/XTtZY+AK4Uk7+gXDw=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a key nobody delegated",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "299bb18041781f28cc8d4cc4ed2be84f",
+        "sig": "fzyw0hv9nzCdWEsPAv9suDtaNEALYgDKSTyxYui9uhrszHO9f9bH7v9MG4JVPNZfUpDicWv4QAa4030qGl0UCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "the root key itself",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+        "sig": "jUhnTl40m3vCe4SbNOmbK0HPtz1BM1yR0e1x3ePvS8ExuBxrubL/t8XU0Lp1ttp9HYYiJeJ6X6+fMbgZ7gfmCg=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "nobody",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": null
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a stranger and a delegated key",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "299bb18041781f28cc8d4cc4ed2be84f",
+        "sig": "fzyw0hv9nzCdWEsPAv9suDtaNEALYgDKSTyxYui9uhrszHO9f9bH7v9MG4JVPNZfUpDicWv4QAa4030qGl0UCQ=="
+       },
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a limited key, its package",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "7cb03d51ec30c65f1b06ba57c525ac83",
+        "sig": "ZG6UrT9oiDgxrcwiysG19wG+oPEYTHdS48PF2P/OwYhISW1Sh1Q0bCulIfhqLanyq1NFJe5GrPEOoVtWYfPcDg=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a limited key, another package",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.other",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "7cb03d51ec30c65f1b06ba57c525ac83",
+        "sig": "Iehva6XeYsybBsw4grVN/6UagtbY1pM75hDDTg4fzBJx67gWMvQZYUkmGIjeT4ixxzvaDcq3jQDU4eaan7xTAw=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "changed after signing",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "9.9.9",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a stranger's signature under a delegated key's name",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "fzyw0hv9nzCdWEsPAv9suDtaNEALYgDKSTyxYui9uhrszHO9f9bH7v9MG4JVPNZfUpDicWv4QAa4030qGl0UCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a garbled signature",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "not base64!"
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a signature cut short",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2"
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a signature made for another kind of document",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "7WGTLyj5ov7Eo9e8nCBeViV6vbWEIL/hWtGN/ajjR607oEpIw5FZ2ihDpL+BJTkSLcCt2RcJMQlJb3eeG5+eBQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a document that says it is another kind",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "root",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "tm7i3DybGCIYGG54xiUJJN5c3NwbEHiUzd6GTPzSUfRFlK0FRHQGCoOHn//hKCw6CnmjR2jvLF/2V+hwhCJXDQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a delegations document as a manifest",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "delegations",
+       "version": 1,
+       "expires": "2026-12-11T12:00:00Z",
+       "keys": [
+        {
+         "name": "ci",
+         "key": {
+          "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+          "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+         }
+        }
+       ]
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "aOOHPnp88adwt15FrKoWw5RWg5bJ8um+nGEFpoOGzfOmD/90cG/qp/AArTCvQGGUdzw4l+uTXhB9r1xImlaMDQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a field this version doesn't know",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "install_as": "root",
+       "package": "com.acme.app",
+       "security_version": 0,
+       "sha256": "x",
+       "size": 1,
+       "type": "release",
+       "version": "1"
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "VMlVnacRpJCw3wxlg5Fs7ONiSWR0HysFO++skXxrRBfSulFQKpkIE9iAtS30uwQFnOLbjeFLBsWWi9a2lJE+BQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a size that isn't a number",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "package": "com.acme.app",
+       "security_version": 0,
+       "sha256": "x",
+       "size": "1",
+       "type": "release",
+       "version": "1"
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "Hhm/ZIzXKCaryLzWVyvMMPCkqZW7E+Y0q3ZNrplNYprGipHXUxcUSU9mTvmJZ4WTTLSC2XEQw/CSz0fyQOc7Cg=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a size with a fraction",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "package": "com.acme.app",
+       "security_version": 0,
+       "sha256": "x",
+       "size": 1.5,
+       "type": "release",
+       "version": "1"
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "/nALitWP64gQVgtooS4UiUeZpT/gEXDXmqiz4SCnIqlrRKrzbSFFvYFqT0yb2+0Sf7Gdzww3PlqGTgcSj9bXDw=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "laid out differently",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "text that needs escaping",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "a\u003cb\u003e\u0026é😀\u2028\"\\",
+       "version": "\t1",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "BDEZNNnZxhSMgraEKfH/US/Xp+Xjt2Jt4mxcxrdp6aK0Ol7mOLeca7uAZSF+6f/GyYHHcfBS+YnE5L2Ye9ZdCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    }
+   ]
+  },
+  {
+   "name": "pinned root",
+   "steps": [
+    {
+     "note": "the server offers another root",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "299bb18041781f28cc8d4cc4ed2be84f",
+           "public": "u/TZivHqAjDvBnmAVD1Yx4Oc2PhgrffkeafG/p/Gu2o="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "299bb18041781f28cc8d4cc4ed2be84f",
+          "sig": "d97L+9gzEITd8tpfgaoajm2puyAq+dGL9CE2OKdOdtUU8378Ci1pbaMMyzDulWBfiuk6zuRYJAmruPLFmfu9DQ=="
+         }
+        ]
+       }
+      ]
+     },
+     "pin": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "the pinned root is later in the chain",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       }
+      ]
+     },
+     "pin": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "nothing delegated yet",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "delegations",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 1,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+         "sig": "KZeQhhi+pNzVmUth9ONuwNZC0yaK7oVN7JtHOQIFrwm3Fxk3F5m7uKOer0TM9A/08XSHhLZo22thI0zRC9mWAw=="
+        }
+       ]
+      }
+     },
+     "pin": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a release",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "once taken, another pin changes nothing",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       }
+      ]
+     },
+     "pin": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 1,
+     "security_versions": {}
+    }
+   ]
+  },
+  {
+   "name": "root rotation",
+   "steps": [
+    {
+     "note": "start",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 1,
+        "expires": "2027-03-10T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "WFZCs76KPwJ8fYr+YTuDKJ72l5A5s/I7xeIzwIu73z5CSKBq+yrODyNpECqGKAnU0PKF/Ucy5vcKGhAtWDNnAQ=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "root 2 not signed by root 1",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "root 2 not signed by itself",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "root 3 without root 2 is ignored",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 3,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          },
+          {
+           "id": "10c209c7d10a24e73300197f378728e0",
+           "public": "W+mHCW9kt9Lh1lj1Xm57Bw7heFW5hbkpplwtShIA5g8="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "/LEj1Z29Haf2JzqhQcC42mshK3Qz4XbY2XGj2JpVwy3qA93a9SnEm684/jW49kTpmfYveL3ehieMaQ9N1ZjlBw=="
+         },
+         {
+          "keyid": "10c209c7d10a24e73300197f378728e0",
+          "sig": "bdvHYAmY0Z67kjI7dbxsgN3WclBnKsYAvYgswUgnPQ5wRtLqctGcnPSaiBmf/ZZgsMNopR7niAAQxy+/Ol9EDw=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "two at once, in any order",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 3,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          },
+          {
+           "id": "10c209c7d10a24e73300197f378728e0",
+           "public": "W+mHCW9kt9Lh1lj1Xm57Bw7heFW5hbkpplwtShIA5g8="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "/LEj1Z29Haf2JzqhQcC42mshK3Qz4XbY2XGj2JpVwy3qA93a9SnEm684/jW49kTpmfYveL3ehieMaQ9N1ZjlBw=="
+         },
+         {
+          "keyid": "10c209c7d10a24e73300197f378728e0",
+          "sig": "bdvHYAmY0Z67kjI7dbxsgN3WclBnKsYAvYgswUgnPQ5wRtLqctGcnPSaiBmf/ZZgsMNopR7niAAQxy+/Ol9EDw=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 2,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "b0yHytD14YG8ahVyZpTpMydS42347SUVhFpUdqcqAknMFKIrWTOUn5zp08e51Wawvb6wtyGqtOLN6+BKerHBAQ=="
+        },
+        {
+         "keyid": "10c209c7d10a24e73300197f378728e0",
+         "sig": "gPOcEzM+MA+tJa6gIaL9Qyz0h4fCRHKzudhujHtswNew5VSV5UqgNA36EUxnpg+/dWGo30jgcVdiJrLUglniBw=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:36de65e81b94ce099df3bb9f8c0f703b0f03b712f94e5e46a5125dbb2b4ad6d3",
+     "delegations_version": 2,
+     "security_versions": {}
+    },
+    {
+     "note": "a release under root 3",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:36de65e81b94ce099df3bb9f8c0f703b0f03b712f94e5e46a5125dbb2b4ad6d3",
+     "delegations_version": 2,
+     "security_versions": {}
+    },
+    {
+     "note": "the old root alone can't sign delegations",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 3,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          },
+          {
+           "id": "10c209c7d10a24e73300197f378728e0",
+           "public": "W+mHCW9kt9Lh1lj1Xm57Bw7heFW5hbkpplwtShIA5g8="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "/LEj1Z29Haf2JzqhQcC42mshK3Qz4XbY2XGj2JpVwy3qA93a9SnEm684/jW49kTpmfYveL3ehieMaQ9N1ZjlBw=="
+         },
+         {
+          "keyid": "10c209c7d10a24e73300197f378728e0",
+          "sig": "bdvHYAmY0Z67kjI7dbxsgN3WclBnKsYAvYgswUgnPQ5wRtLqctGcnPSaiBmf/ZZgsMNopR7niAAQxy+/Ol9EDw=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 3,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "yEuNxI36tS0UHy8f2QoaL5rTpLQFNvsO2FS+kbQcO8VnZwNvIuNUMPvrlgWf00f39XrDJsYd1qp4GuODLGs2DQ=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:36de65e81b94ce099df3bb9f8c0f703b0f03b712f94e5e46a5125dbb2b4ad6d3",
+     "delegations_version": 2,
+     "security_versions": {}
+    },
+    {
+     "note": "one key signing twice isn't two",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 3,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          },
+          {
+           "id": "10c209c7d10a24e73300197f378728e0",
+           "public": "W+mHCW9kt9Lh1lj1Xm57Bw7heFW5hbkpplwtShIA5g8="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "/LEj1Z29Haf2JzqhQcC42mshK3Qz4XbY2XGj2JpVwy3qA93a9SnEm684/jW49kTpmfYveL3ehieMaQ9N1ZjlBw=="
+         },
+         {
+          "keyid": "10c209c7d10a24e73300197f378728e0",
+          "sig": "bdvHYAmY0Z67kjI7dbxsgN3WclBnKsYAvYgswUgnPQ5wRtLqctGcnPSaiBmf/ZZgsMNopR7niAAQxy+/Ol9EDw=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 3,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "yEuNxI36tS0UHy8f2QoaL5rTpLQFNvsO2FS+kbQcO8VnZwNvIuNUMPvrlgWf00f39XrDJsYd1qp4GuODLGs2DQ=="
+        },
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "yEuNxI36tS0UHy8f2QoaL5rTpLQFNvsO2FS+kbQcO8VnZwNvIuNUMPvrlgWf00f39XrDJsYd1qp4GuODLGs2DQ=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:36de65e81b94ce099df3bb9f8c0f703b0f03b712f94e5e46a5125dbb2b4ad6d3",
+     "delegations_version": 2,
+     "security_versions": {}
+    },
+    {
+     "note": "an older root changes nothing",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:36de65e81b94ce099df3bb9f8c0f703b0f03b712f94e5e46a5125dbb2b4ad6d3",
+     "delegations_version": 2,
+     "security_versions": {}
+    }
+   ]
+  },
+  {
+   "name": "progress before an error is kept",
+   "steps": [
+    {
+     "note": "start",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 1,
+        "expires": "2027-03-10T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "WFZCs76KPwJ8fYr+YTuDKJ72l5A5s/I7xeIzwIu73z5CSKBq+yrODyNpECqGKAnU0PKF/Ucy5vcKGhAtWDNnAQ=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "a good root 2 with expired delegations",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 2,
+        "expires": "2026-12-10T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+         "sig": "U9ytIjGkOB0umZoAKDczjtL+LUNyaLYjh62m7K8NaPYh9h/oq52NnLtaw/mAuSeM8AJAw/7Qfjrw0WZicoeNCA=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": true,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "the old delegations aren't root 2's",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 1,
+     "security_versions": {}
+    },
+    {
+     "note": "good delegations",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       },
+       {
+        "signed": {
+         "type": "root",
+         "version": 2,
+         "keys": [
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "n+QIGP+GivgvpOh+Qgzm9AcObCXBwUxTcDaflBHI4U7tnEbAhy4t7n5g4ALX9RDQyYVlskWxME0fdTWv4IDvAA=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "bJE5is3+ymBRpx4nn6xyGb8DrBPssUhw/FMmkIVnBxRqCsRpgz9sQl63AN6+ublxRqK2VmJfqfCKWDOr2Gr7BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 2,
+        "expires": "2026-12-10T12:00:01Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+         "sig": "5haKrwipxackfC8tFOMYWu43wj7zP4oYaK6i6JTBVsPu28sBenQjCr9YeAd0IQ7xlUOlUCWZGvHFiaTdKRlABw=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 2,
+     "security_versions": {}
+    },
+    {
+     "note": "a release",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:b9db038180bcdada8c461318b472f7b1be875d1772373acb11b2a33ec33fdd45",
+     "delegations_version": 2,
+     "security_versions": {}
+    }
+   ]
+  },
+  {
+   "name": "delegations",
+   "steps": [
+    {
+     "note": "start at version 5",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 5,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "bA29Ym/dsiWCRJOzgu3tq1/CV4qjrx3rYYZzKtN2Vp3stK9bMMissDSAjYuD1bZoo2MOQXMhsElZjhqu/yM8CQ=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "an older list",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 4,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "EF3nggJ44GjtiFHmPieR3r0tjmpIpiWF+NqR2/IZey7PgswmeB0vgyeXk1Tys7L304hgyzyXc9uE0S3eFte7Dg=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "signed by a stranger",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 6,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "299bb18041781f28cc8d4cc4ed2be84f",
+         "sig": "KuRZHU1pBLQRUiZkgMHq1Vs5x3CSETU++Mjf/6gKFVYzSag04WQuKMB2u3k08IrunzRr4UpCEq+3rNS2SydDCw=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "a key listed twice",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 6,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         },
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "TPg7530BAuWq+Hho41AU6ypBNFC3jj79kzwI49zgbyk5SXgbOhHlCVac+fvCelCtoH8fYvh6hvHQsWNHcVcBCQ=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "a key under another's ID",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 6,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": [
+         {
+          "name": "x",
+          "key": {
+           "id": "7cb03d51ec30c65f1b06ba57c525ac83",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "ZALnO7c3mDQu4T7YKuB1t0ILig2PGf5OrxNIsl0xZ12SSORKC9W/m5DTrRTZIIB8mUSVMVcinM7ZAjtLPBYvBg=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "no expiry",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 6,
+        "expires": "0001-01-01T00:00:00Z",
+        "keys": [
+         {
+          "name": "ci",
+          "key": {
+           "id": "5ce5db8de9c7e2fb59a01366de0a41b2",
+           "public": "/tTQg/QjdCYXHUQg2eS9aTXzSwLoj5YCq24CelciQgM="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "EQghX41gbvMT/+CFQkUrPHjNbHimpaKb7t1FZ/VHEFAmF3m92JmxYy3Jf/3eKe6QmExL6jexlhT0Gs2vL0j6DA=="
+        }
+       ]
+      }
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "still version 5",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 5,
+     "security_versions": {}
+    },
+    {
+     "note": "the CI key removed, a time with an offset",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 6,
+        "expires": "2026-12-11T19:00:00+07:00",
+        "keys": [
+         {
+          "name": "server",
+          "key": {
+           "id": "7cb03d51ec30c65f1b06ba57c525ac83",
+           "public": "g78bef2UNcDYL75uC670X+dxeAgIowojH11i1KxI0iE="
+          }
+         }
+        ]
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "6iF6NbGeJ7Jg1Sl7y5i0utzFlAt7S2RnRyRFDM9BnbIgpihc+Dl37sUWU6zgIf6IGQl8fccIC5aa8qCLmYalCw=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 6,
+     "security_versions": {}
+    },
+    {
+     "note": "the removed key",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "5ce5db8de9c7e2fb59a01366de0a41b2",
+        "sig": "2QNoHJVxieMMhxHd74q2L9M6BTHI/6lFmmBrV2DEzOfkPkBzsD/wWjv4yRFfjPgjm9CWc2A/AlVT3PjZ4zntCQ=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 6,
+     "security_versions": {}
+    },
+    {
+     "note": "its replacement",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "7cb03d51ec30c65f1b06ba57c525ac83",
+        "sig": "ZG6UrT9oiDgxrcwiysG19wG+oPEYTHdS48PF2P/OwYhISW1Sh1Q0bCulIfhqLanyq1NFJe5GrPEOoVtWYfPcDg=="
+       }
+      ]
+     },
+     "ok": true,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 6,
+     "security_versions": {}
+    },
+    {
+     "note": "nobody delegated",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "NzbSGO4dChmDbtwE56fGZXJ12gQa2nzZZ4CxZfeATL102x4/j+zk6t5E6FB9qspT7cDUNtXJUKF6f6ZrG9n+BA=="
+         }
+        ]
+       }
+      ],
+      "delegations": {
+       "signed": {
+        "type": "delegations",
+        "version": 7,
+        "expires": "2026-12-11T12:00:00Z",
+        "keys": null
+       },
+       "signatures": [
+        {
+         "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+         "sig": "M5tpshi3QFl5HZhOCibG1vMrmmArbfOsrwSEdd0OEN0i4te9OgYXLrN+IYKRkmOm7vSaGVK4FYA1+6IWcJADAQ=="
+        }
+       ]
+      }
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 7,
+     "security_versions": {}
+    },
+    {
+     "note": "nobody may sign",
+     "now": "2026-12-10T12:00:00Z",
+     "manifest": {
+      "signed": {
+       "type": "release",
+       "package": "com.acme.app",
+       "version": "2.1.0",
+       "sha256": "abababababababababababababababababababababababababababababababab",
+       "size": 1234,
+       "os": "android",
+       "security_version": 0,
+       "version_code": 210
+      },
+      "signatures": [
+       {
+        "keyid": "7cb03d51ec30c65f1b06ba57c525ac83",
+        "sig": "ZG6UrT9oiDgxrcwiysG19wG+oPEYTHdS48PF2P/OwYhISW1Sh1Q0bCulIfhqLanyq1NFJe5GrPEOoVtWYfPcDg=="
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "sha256:87a0edb2b5a68dd96967501572dbde98f0ec4bb39e98e73bc1e9d8e0028aa152",
+     "delegations_version": 7,
+     "security_versions": {}
+    }
+   ]
+  },
+  {
+   "name": "malformed roots",
+   "steps": [
+    {
+     "note": "threshold 0",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 0,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "Px+U3bHgRpolgHsA+IBueeU6bfZ2FvKJyjR1TZV2enNKXMrFDiryaklFfzvZqjdN8XcxhlrOwF8MpOjQxtuKCA=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "threshold above the keys",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "6hk3O7Nx4Fv6v/S9S5SSiByGhdhjgBdRtSyzQqdA6MKpVrQdoumufEdEFDxBjoxY9kEoxuxJuJdu4Mi80412AQ=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "no keys",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": null,
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "qd7kHZ6Z3MigVtzL08FMphAzbQmAbZKE3QzHWWKIZq5wbbIG65vQqg0Q+eMZY+vaScxWo1srTIWuhJ41raefBw=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "version 0",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 0,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "dJukOSwgTsXiA7F8OrkBgOX1gp8OCvoYsv2KQWM7ywxk6fSGsPkfYhHZK52NttMyhjq6KoSPzFrgysDVMz3oCw=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "a key twice",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          }
+         ],
+         "threshold": 1,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "qN2u8vlGcIgbzkRT7mGf4+Nbo15bZ3goiWk3KeA9O+Ch7nWUd0LXQoxRijKCzgmmmVFnLTsNen7LiF5kH2QDAg=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "too few signatures",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "cxZxQTA+yZ2SrMD8DIguk/jCpmxvKqXMQxu2Itgxp0oNIa0USErjURnB5TYklNqCbKQlW5odbDebMWalzEgWAw=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": false,
+     "changed": false,
+     "root_hash": "",
+     "delegations_version": 0,
+     "security_versions": {}
+    },
+    {
+     "note": "a good one",
+     "now": "2026-12-10T12:00:00Z",
+     "bundle": {
+      "roots": [
+       {
+        "signed": {
+         "type": "root",
+         "version": 1,
+         "keys": [
+          {
+           "id": "d363c3ca48f05acb3ee4673da05ca229",
+           "public": "QWZkhhnn7j/S2TWQdckDim6paHzLX5jrQbwmdlqRjVU="
+          },
+          {
+           "id": "0ca2a9d05f3672db3e0ac8efba069544",
+           "public": "NIZCA+MQTgiewy7iyDP7li/x657myToVHkPz8OMwEQk="
+          }
+         ],
+         "threshold": 2,
+         "created": "2026-12-10T12:00:00Z"
+        },
+        "signatures": [
+         {
+          "keyid": "d363c3ca48f05acb3ee4673da05ca229",
+          "sig": "cxZxQTA+yZ2SrMD8DIguk/jCpmxvKqXMQxu2Itgxp0oNIa0USErjURnB5TYklNqCbKQlW5odbDebMWalzEgWAw=="
+         },
+         {
+          "keyid": "0ca2a9d05f3672db3e0ac8efba069544",
+          "sig": "fePOm7PkZ+wZI1AsZiwX2yAwsFb0qoUd2gZ/F8k5pJZxrrggMS/XBe/tNgnOZ8o4IjXWFxKTSrkmKXNOTHH2Cg=="
+         }
+        ]
+       }
+      ]
+     },
+     "ok": true,
+     "changed": true,
+     "root_hash": "sha256:99545dd20b1bebf9069f63087ea978a9d6ff7a052606c870f8c10edcc6a4384b",
+     "delegations_version": 0,
+     "security_versions": {}
+    }
+   ]
+  }
+ ]
+}

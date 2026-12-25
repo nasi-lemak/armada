@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,7 +14,8 @@ import (
 )
 
 // With a 30s heartbeat, a queued action still runs within a few seconds
-// because the server wakes the agent over its long-poll.
+// because the server wakes the agent over its long-poll. (Acknowledged
+// actions are "running" until the result arrives: wait for the result.)
 func TestPushRunsActionsImmediately(t *testing.T) {
 	h := newHarness(t)
 	logDir := t.TempDir()
@@ -28,6 +30,8 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 	os.WriteFile(filepath.Join(logDir, "app.log"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	cfg := &Config{EnrollmentToken: h.token(), StateDir: t.TempDir(), LogFiles: map[string]string{"app": filepath.Join(logDir, "app.log")}}
 	a := newTestAgent(t, h, cfg)
+	agentLog := &syncBuffer{} // shown if the wake below isn't answered
+	a.log = slog.New(slog.NewTextHandler(agentLog, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { a.Run(ctx); close(done) }()
@@ -51,7 +55,7 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 			var acts []api.Action
 			h.admin("GET", "/api/v1/devices/"+dev.ID+"/actions", nil, &acts)
 			for _, x := range acts {
-				if x.ID == act.ID && x.Status != api.ActionQueued && x.Status != api.ActionSent {
+				if x.ID == act.ID && x.Status != api.ActionQueued && x.Status != api.ActionSent && x.Status != api.ActionRunning {
 					act = x
 					return true
 				}
@@ -77,18 +81,37 @@ func TestPushRunsActionsImmediately(t *testing.T) {
 		t.Fatalf("unlisted file: %+v", act)
 	}
 
-	// Waking without an action still triggers a prompt check-in.
+	// Waking without an action still triggers a prompt check-in: the agent
+	// sends a new heartbeat (nothing else would within 8s: the interval is
+	// 30s), and the server records it. The server keeps last-seen to the
+	// millisecond, so a check-in in the wake's own millisecond counts; it
+	// used to be compared with the nanosecond, and a quick machine's answer
+	// to the wake read as older than the wake.
+	seq := func() int64 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.seq
+	}
+	sent := seq()
 	before := time.Now()
 	var wr api.WakeResponse
 	h.admin("POST", "/api/v1/devices/"+dev.ID+"/wake", nil, &wr)
 	if !wr.Connected {
 		t.Fatal("wake: device not connected")
 	}
-	waitFor(t, 8*time.Second, "check-in after wake", func() bool {
+	var lastSeen time.Time
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		var d struct{ Device api.Device }
 		h.admin("GET", "/api/v1/devices/"+dev.ID, nil, &d)
-		return d.Device.LastSeenAt.After(before)
-	})
+		lastSeen = d.Device.LastSeenAt
+		if seq() > sent && !lastSeen.Before(before.Truncate(time.Millisecond)) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no check-in within 8s of the wake (sent %s; last seen %s; heartbeats %d before the wake, %d now)\nagent log:\n%s",
+				before.Format(time.RFC3339Nano), lastSeen.Format(time.RFC3339Nano), sent, seq(), agentLog.String())
+		}
+	}
 }
 
 func TestLogArgsAndTail(t *testing.T) {

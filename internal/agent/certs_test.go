@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	ctx := context.Background()
 
 	// Reports: the installed certificate, its expiry and that the key matches.
-	rep := a.certReports()
+	rep := a.certReports(ctx)
 	if len(rep) != 1 || rep[0].Info == nil || rep[0].Info.CommonName != "broker-07.acme.local" || !rep[0].Info.KeyMatches || rep[0].Info.KeyType != "ecdsa-p256" {
 		t.Fatalf("report: %+v %+v", rep, rep[0].Info)
 	}
@@ -115,7 +116,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	// CSR: new key on the device, nothing else touched.
 	spec := api.CertCSRSpec{Target: "mosquitto", RenewalID: "rnw1", Subject: api.CertSubject{CommonName: "broker-07.acme.local", Organization: "Acme"},
 		DNSNames: []string{"broker-07.acme.local"}, IPAddresses: []string{"10.0.0.7"}, KeyType: "rsa-2048"}
-	csrPEM, err := a.certCSR(spec)
+	csrPEM, err := a.local().certCSR(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	if err != nil || csr.Subject.CommonName != "broker-07.acme.local" || csr.IPAddresses[0].String() != "10.0.0.7" || certs.KeyTypeOf(csr.PublicKey) != "rsa-2048" {
 		t.Fatalf("csr: %v %+v", err, csr)
 	}
-	if st, err := os.Stat(a.pendingKeyPath("mosquitto", "rnw1")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(a.local().pendingKeyPath("mosquitto", "rnw1")); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Fatalf("pending key: %v", err)
 	}
 	if strings.Contains(csrPEM, "PRIVATE KEY") {
@@ -133,7 +134,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	// A certificate for some other key is refused.
 	other, _ := certs.GenerateKey("ecdsa-p256")
 	otherCSR, _ := certs.MakeCSR(other, api.CertSubject{CommonName: "x"}, nil, nil)
-	if _, err := a.certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: ca.sign(t, string(otherCSR), 5, 30)}); err == nil ||
+	if _, err := a.local().certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: ca.sign(t, string(otherCSR), 5, 30)}); err == nil ||
 		!strings.Contains(err.Error(), "not issued for this device's key") {
 		t.Fatalf("foreign certificate: %v", err)
 	}
@@ -142,7 +143,7 @@ func TestManagedCertRenewal(t *testing.T) {
 	signed := ca.sign(t, csrPEM, 101, 365)
 	oldCert, _ := os.ReadFile(m.Cert)
 	a.cfg.ManagedCerts["mosquitto"] = func() ManagedCert { x := m; x.ReloadCommand = []string{"false"}; return x }()
-	if _, err := a.certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: signed, Chain: string(certs.EncodeCerts(ca.cert))}); err == nil ||
+	if _, err := a.local().certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: signed, Chain: string(certs.EncodeCerts(ca.cert))}); err == nil ||
 		!strings.Contains(err.Error(), "previous certificate restored") {
 		t.Fatalf("failed reload: %v", err)
 	}
@@ -152,7 +153,7 @@ func TestManagedCertRenewal(t *testing.T) {
 
 	// It works: written with the chain, service verified, pending key gone.
 	a.cfg.ManagedCerts["mosquitto"] = m
-	info, err := a.certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: signed, Chain: string(certs.EncodeCerts(ca.cert))})
+	info, err := a.local().certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: signed, Chain: string(certs.EncodeCerts(ca.cert))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,17 +164,17 @@ func TestManagedCertRenewal(t *testing.T) {
 	if len(written) != 2 || written[1].Subject.CommonName != "Client CA" {
 		t.Fatalf("full chain not written: %d certs", len(written))
 	}
-	if st, _ := os.Stat(m.Key); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(m.Key); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 { // Windows has no Unix modes
 		t.Fatalf("key mode: %v", st.Mode())
 	}
-	if _, err := os.Stat(a.pendingKeyPath("mosquitto", "rnw1")); !os.IsNotExist(err) {
+	if _, err := os.Stat(a.local().pendingKeyPath("mosquitto", "rnw1")); !os.IsNotExist(err) {
 		t.Fatal("pending key left behind")
 	}
-	if rep := a.certReports(); rep[0].Info.Serial != "65" || !rep[0].Info.KeyMatches {
+	if rep := a.certReports(ctx); rep[0].Info.Serial != "65" || !rep[0].Info.KeyMatches {
 		t.Fatalf("report after install: %+v", rep[0].Info)
 	}
 	// Installing again: the key is gone.
-	if _, err := a.certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: signed}); err == nil {
+	if _, err := a.local().certInstall(ctx, api.CertInstallSpec{Target: "mosquitto", RenewalID: "rnw1", Certificate: signed}); err == nil {
 		t.Fatal("installed twice")
 	}
 }
@@ -203,14 +204,14 @@ func TestManagedCertVerifyFailureRollsBack(t *testing.T) {
 	defer func(d time.Duration) { certVerifyTimeout = d }(certVerifyTimeout)
 	certVerifyTimeout = 2 * time.Second
 	a := &Agent{cfg: &Config{StateDir: t.TempDir(), ManagedCerts: map[string]ManagedCert{"web": m}}}
-	csr, err := a.certCSR(api.CertCSRSpec{Target: "web", RenewalID: "r2", Subject: api.CertSubject{CommonName: "new.acme.local"}, KeyType: "ecdsa-p256"})
+	csr, err := a.local().certCSR(t.Context(), api.CertCSRSpec{Target: "web", RenewalID: "r2", Subject: api.CertSubject{CommonName: "new.acme.local"}, KeyType: "ecdsa-p256"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldKey, _ := os.ReadFile(m.Key)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, err = a.certInstall(ctx, api.CertInstallSpec{Target: "web", RenewalID: "r2", Certificate: ca.sign(t, csr, 7, 90)})
+	_, err = a.local().certInstall(ctx, api.CertInstallSpec{Target: "web", RenewalID: "r2", Certificate: ca.sign(t, csr, 7, 90)})
 	if err == nil || !strings.Contains(err.Error(), "still presents the old certificate") {
 		t.Fatalf("verify: %v", err)
 	}

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,7 +25,9 @@ func TestMonitorChecks(t *testing.T) {
 	}))
 	defer web.Close()
 	ctx := context.Background()
-	run := func(c api.CheckSpec) api.CheckResult { return runMonitor(ctx, api.MonitorCheck{Name: "t", Check: c}) }
+	run := func(c api.CheckSpec) api.CheckResult {
+		return runMonitor(ctx, api.MonitorCheck{Name: "t", Check: c}, (*localOps)(nil).exec)
+	}
 
 	if r := run(api.CheckSpec{Type: "http", Target: web.URL, Contains: `"db":"up"`}); r.Status != api.HealthOK {
 		t.Fatalf("http ok: %+v", r)
@@ -50,14 +54,18 @@ func TestMonitorChecks(t *testing.T) {
 		t.Fatalf("tcp closed: %+v", r)
 	}
 
-	// Nagios plugin convention.
+	// Nagios plugin convention, played by this test binary.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for code, want := range map[string]string{"0": api.HealthOK, "1": api.HealthWarning, "2": api.HealthCritical, "3": api.HealthUnknown} {
-		r := run(api.CheckSpec{Type: "command", Command: []string{"/bin/sh", "-c", "echo 'QUEUE " + code + " | depth=5'; exit " + code}})
+		r := run(api.CheckSpec{Type: "command", Command: []string{self, "fake-plugin", code}})
 		if r.Status != want || r.Message != "QUEUE "+code {
 			t.Errorf("exit %s: got %s %q", code, r.Status, r.Message)
 		}
 	}
-	if r := run(api.CheckSpec{Type: "command", Command: []string{"/bin/sleep", "5"}, TimeoutSeconds: 1}); r.Status != api.HealthUnknown {
+	if r := run(api.CheckSpec{Type: "command", Command: []string{self, "fake-plugin", "sleep", "5s"}, TimeoutSeconds: 1}); r.Status != api.HealthUnknown {
 		t.Fatalf("command timeout: %+v", r)
 	}
 }
@@ -102,22 +110,76 @@ func TestHealthRunnerScheduling(t *testing.T) {
 	}
 }
 
+// A check that hangs is reported as unknown after the job timeout instead
+// of holding back every other check, and isn't started again until it
+// returns.
+func TestHealthRunnerHungCheck(t *testing.T) {
+	h := newHealthRunner(HealthConfig{Disabled: true})
+	h.jobTimeout = 50 * time.Millisecond
+	clock := time.Now()
+	h.now = func() time.Time { return clock }
+	release := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	h.builtins = []builtinCheck{
+		{"fast", time.Minute, func(context.Context, *HealthConfig) []api.CheckResult {
+			return []api.CheckResult{{Name: "fast", Status: api.HealthOK}}
+		}},
+		{"slow", time.Minute, func(context.Context, *HealthConfig) []api.CheckResult {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			<-release
+			return []api.CheckResult{{Name: "slow", Status: api.HealthOK}}
+		}},
+	}
+	started := time.Now()
+	h.runDue(context.Background())
+	if time.Since(started) > 5*time.Second {
+		t.Fatal("runDue waited for the hung check")
+	}
+	snap := h.snapshot()
+	if len(snap) != 2 || snap[0].Name != "fast" || snap[0].Status != api.HealthOK {
+		t.Fatalf("fast check held back: %+v", snap)
+	}
+	if snap[1].Name != "slow" || snap[1].Status != api.HealthUnknown || !strings.Contains(snap[1].Message, "didn't finish within") {
+		t.Fatalf("hung check: %+v", snap[1])
+	}
+	clock = clock.Add(2 * time.Minute)
+	h.runDue(context.Background())
+	mu.Lock()
+	n := calls
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("hung check started again while still running: %d calls", n)
+	}
+	close(release)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		h.mu.Lock()
+		busy := h.running["slow"]
+		h.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hung check never marked as returned")
+		}
+	}
+	clock = clock.Add(2 * time.Minute)
+	h.runDue(context.Background())
+	if snap := h.snapshot(); snap[1].Status != api.HealthOK {
+		t.Fatalf("check didn't run again once it returned: %+v", snap[1])
+	}
+}
+
 func TestStorageScanWithFakeSmartctl(t *testing.T) {
 	dir := t.TempDir()
-	fake := dir + "/smartctl"
-	script := `#!/bin/sh
-case "$*" in
-  *--scan-open*) echo '{"devices":[{"name":"/dev/disk0","type":"nvme"},{"name":"/dev/disk4","type":"sat"},{"name":"/dev/disk9","type":"sat"}]}';;
-  */dev/disk0) echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":true},"nvme_smart_health_information_log":{"available_spare":100,"available_spare_threshold":10,"percentage_used":85}}';;
-  */dev/disk4) echo '{"smartctl":{"exit_status":2}}';;
-  */dev/disk9) echo '{"smartctl":{"exit_status":0},"smart_status":{"passed":false}}';;
-esac`
-	os.WriteFile(fake, []byte(script), 0o755)
+	fake := selfAs(t, dir, "smartctl") // answers as smartctl: see fakeSmartctl
 	res := checkStorageScan(context.Background(), &HealthConfig{Smartctl: fake, IgnoreDevices: []string{"disk9"}})
 	if len(res) != 1 || res[0].Name != "storage /dev/disk0" || res[0].Status != api.HealthWarning {
 		t.Fatalf("scan: %+v", res) // disk4 has no SMART (USB bridge), disk9 is ignored
 	}
-	res = checkStorageScan(context.Background(), &HealthConfig{Smartctl: dir + "/missing"})
+	res = checkStorageScan(context.Background(), &HealthConfig{Smartctl: filepath.Join(dir, "missing")})
 	if len(res) != 1 || res[0].Status != api.HealthUnknown {
 		t.Fatalf("missing smartctl: %+v", res)
 	}

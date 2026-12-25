@@ -220,6 +220,9 @@ func (s *Server) handleDeviceHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	from := now.Add(-rng)
+	if since := principalFrom(ctx).historyFrom(d); since.After(from) {
+		from = since // not the previous customer's
+	}
 	hourly := rng > s.cfg.HistoryRawRetention
 	series, oks, ns, err := s.store.DeviceHistory(ctx, d.ID, from, hourly)
 	if err != nil {

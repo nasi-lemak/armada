@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"filippo.io/age"
 )
 
 // writeBackup writes a .tar.gz with everything needed to restore the
@@ -71,15 +73,49 @@ func backupName(t time.Time) string {
 	return "armada-backup-" + t.UTC().Format("20060102-150405") + ".tar.gz"
 }
 
-// handleBackup streams a backup to the caller.
+// handleBackup streams a backup to the caller. With -backup-encrypt-to it
+// is encrypted for those recipients, like the automatic backups: whoever
+// can download a backup then still needs the age identity, which can be
+// kept off the server, to read the keys in it.
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+backupName(s.now())+`"`)
-	n, err := s.writeBackup(r.Context(), w)
+	name := backupName(s.now())
+	recipients := s.cfg.Backup.EncryptTo
+	if len(recipients) > 0 {
+		name += ".age"
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set(backupEncryptedHeader, "age")
+	} else {
+		w.Header().Set("Content-Type", "application/gzip")
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	var out io.Writer = w
+	var enc io.WriteCloser
+	if len(recipients) > 0 {
+		var err error
+		if enc, err = age.Encrypt(w, recipients...); err != nil {
+			s.log.Error("backup failed", "err", err)
+			w.Header().Del("Content-Disposition")
+			w.Header().Del(backupEncryptedHeader)
+			writeError(w, http.StatusInternalServerError, "can't encrypt the backup")
+			return
+		}
+		out = enc
+	}
+	n, err := s.writeBackup(r.Context(), out)
+	if err == nil && enc != nil {
+		err = enc.Close()
+	}
 	if err != nil {
 		// Headers are already sent; abort the stream so the client sees a broken archive.
 		s.log.Error("backup failed", "err", err)
 		panic(http.ErrAbortHandler)
 	}
-	s.logEvent(r.Context(), "server.backup", "", "", fmt.Sprintf("backup downloaded (%d files)", n))
+	how := "not encrypted"
+	if enc != nil {
+		how = "encrypted for the backup recipients"
+	}
+	s.logEvent(r.Context(), "server.backup", "", "", fmt.Sprintf("backup downloaded (%d files, %s)", n, how))
 }
+
+// backupEncryptedHeader tells armadactl the download is age-encrypted.
+const backupEncryptedHeader = "X-Armada-Backup-Encrypted"

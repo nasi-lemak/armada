@@ -15,13 +15,16 @@ and your app can't simply be copied to other phones. Customers can still install
    - the bootloader is locked and the OS is unmodified;
    - the key belongs to your agent app, signed with your certificate.
    The server checks the chain against Google's attestation roots and Google's revocation list.
+
+   The device then uses this key to sign in: a copy of the agent's data doesn't work on another
+   phone ([hardware-bound device keys](security.md#hardware-bound-device-keys)).
 3. **Silent updates.** Rollouts work as on Linux (stages, auto-pause on failures, channels and labels).
    Before installing, the agent checks three things:
    - the server's signature on the release;
    - the file's SHA-256;
    - the APK itself: package name, versionCode, and that it's signed with a certificate you registered.
    It then installs with no user prompt and blocks the app from being uninstalled. USB debugging is
-   turned off by default.
+   turned off by default. After a restart the agent works before anyone unlocks the device.
 4. **Device-bound licenses.** Your app asks the agent for a license through the client library. The agent
    signs the request with the hardware key. The server issues a short-lived license (a standard EdDSA JWT)
    only if all of these hold:
@@ -72,6 +75,11 @@ token copied off a device fails the DPoP check.
 
    Or use **Enrollment → Show Android setup QR** in the dashboard. Labels on the token, such as
    `customer=acme`, end up in every license, so your backend knows which customer a device belongs to.
+
+   If you use [release trust](security.md#release-trust), set the root before you make QR codes: each
+   code pins the root, and the device then installs only releases signed under it, whatever the server
+   says. From then on every APK needs a signed manifest. The server adds one if you delegated its key;
+   otherwise sign as you upload (`--signing-key`).
 5. **Ship your app.** Upload each APK with its `versionName` as the version and its `versionCode`, then
    deploy it like any other release:
 
@@ -136,6 +144,12 @@ armadactl devices action <id> wipe confirm=<id>
 
 Revoking licenses as well stops your app working on it even if the wipe never arrives.
 
+Actions run **once**, as on other agents: the agent records an action before acknowledging it, and
+the server hands out an unacknowledged one again. An action the agent was running when it was
+killed or the device lost power is reported `unknown`, not run again. A lock or wipe may or may
+not have happened, so check the device. A network check is simply run again. Results that
+couldn't be sent wait on the device and are sent at the next check-in.
+
 ## App settings and OS updates
 
 Use [configuration profiles](configuration.md):
@@ -158,10 +172,13 @@ Use [configuration profiles](configuration.md):
 - **Rollback:** Android doesn't let apps install an older versionCode. To undo a bad release, ship a
   fixed build with a higher versionCode. The rollout's automatic pause stops a bad release at the
   canary devices first.
-- **Testing status:** the Android code compiles and passes Android Lint and its unit tests. The
-  server-side attestation verifier is tested against real device attestations from Google's sample
-  repo. The full flow has **not yet been run on a physical device**, so pilot it on one device before
-  provisioning a batch.
+- **Testing status:** the agent passes its unit tests and Android Lint, and runs on emulators with
+  Android 10, 12, 13, 15 and 16 against a real server: enrolling as device owner, silent installs and
+  updates, refused releases, updating itself, and working after a restart before anyone unlocks the
+  device ([how to run it](development.md#testing-on-android)). The server-side attestation verifier
+  is tested against real device attestations from Google's sample repo. Scanning the QR code,
+  hardware attestation and licenses have **not yet been run on a physical device**, so pilot one
+  before provisioning a batch.
 
 ## Server flags for Android
 
@@ -171,7 +188,7 @@ Use [configuration profiles](configuration.md):
 | `-public-url` | from request | URL devices use to reach the server; put it behind HTTPS |
 | `-android-require-strongbox` | off | Require keys in a dedicated security chip, not just the TEE |
 | `-android-allow-unverified-boot` | off | Accept unlocked bootloaders (development devices only) |
-| `-android-allow-unattested` | off | Accept enrollments without attestation (such devices can't get licenses) |
+| `-android-allow-unattested` | off | Accept enrollments without a valid attestation, such as emulators (such devices can't get licenses) |
 | `-android-allow-adb` | off | Don't disable USB debugging |
 | `-attestation-status-url` | Google's list | Revocation list for attestation keys; set it to empty to disable |
 | `-attestation-status-file` | — | Servers without internet: a copy of that list, re-read when it changes |

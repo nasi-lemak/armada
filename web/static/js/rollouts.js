@@ -43,9 +43,69 @@ function strategyFields() {
   return f;
 }
 
+// Rollout freezes: the emergency stop for every rollout, or for some
+// devices (a customer, a site), and the concurrency limits in force.
+function freezePanel(onChange) {
+  const box = h('section', { 'aria-label': 'Rollout freezes' });
+  const form = h('form', { class: 'card hidden mb stack' });
+  const scopeIn = h('input', { placeholder: 'empty: every rollout; or site=sg customer=acme', 'aria-label': 'Freeze labels' });
+  const reasonIn = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'incident 42: bad batch', 'aria-label': 'Freeze reason' });
+  const forSel = h('select', { 'aria-label': 'Freeze duration' },
+    [['', 'until lifted'], ['3600', '1 hour'], ['14400', '4 hours'], ['86400', '1 day'], ['604800', '1 week']].map(([v, t]) => h('option', { value: v }, t)));
+  append(form, h('h2', {}, 'Freeze rollouts'),
+    h('p', { class: 'muted' }, 'No new updates are offered to the devices it covers; installs already under way finish. ' +
+      'A freeze of every rollout also stops stages advancing and scheduled rollouts starting.'),
+    h('div', { class: 'form-grid' },
+      h('label', {}, 'Devices (labels)', scopeIn),
+      h('label', {}, 'Reason', reasonIn),
+      h('label', {}, 'For', forSel)),
+    h('div', { class: 'btn-row' }, h('button', { class: 'btn danger', type: 'submit' }, 'Freeze'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => form.classList.add('hidden') }, 'Cancel')));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    let labels;
+    try { labels = parseLabels(scopeIn.value); } catch (err) { toast(err.message, true); return; }
+    const body = { reason: reasonIn.value, selector: { labels } };
+    if (forSel.value) body.ends_at = new Date(Date.now() + Number(forSel.value) * 1000).toISOString();
+    if (!Object.keys(labels).length && !confirm('Freeze every rollout? No device is offered a new update until the freeze is lifted.')) return;
+    if (await guard(() => api('POST', '/api/v1/freezes', body), 'Rollouts frozen')) {
+      form.classList.add('hidden');
+      reasonIn.value = scopeIn.value = '';
+      onChange();
+    }
+  };
+  const scopeText = f => {
+    const parts = [f.selector.channel && 'channel ' + f.selector.channel, f.selector.group && 'group ' + groupName(f.selector.group),
+      ...sortedEntries(f.selector.labels).map(([k, v]) => k + '=' + v),
+      f.selector.device_ids && f.selector.device_ids.length && f.selector.device_ids.length + ' device(s)'].filter(Boolean);
+    return parts.length ? 'Rollouts to ' + parts.join(' ') : 'All rollouts';
+  };
+  const render = l => {
+    const active = (l.freezes || []).filter(f => f.active);
+    const lim = l.limits;
+    const limits = [lim.max_concurrent ? `at most ${lim.max_concurrent} at once` : null,
+      ...sortedEntries(lim.per_label).map(([k, n]) => `${n} per ${k}`)].filter(Boolean);
+    replace(box, form,
+      ...active.map(f => h('div', { class: 'banner', role: 'status' },
+        h('strong', {}, scopeText(f) + ' frozen'), ` by ${f.created_by}: ${f.reason}`,
+        f.ends_at ? h('span', { class: 'muted' }, ` · until ${new Date(f.ends_at).toLocaleString()}`) : null, ' ',
+        h('button', { class: 'btn small need-operator', onclick: async () => {
+          if (confirm(`Lift this freeze? ${scopeText(f)} carry on.`) && await guard(() => api('POST', `/api/v1/freezes/${f.id}/lift`), 'Freeze lifted')) onChange();
+        } }, 'Lift'))),
+      h('p', { class: 'muted' }, `${lim.in_flight} device${lim.in_flight === 1 ? '' : 's'} updating now` +
+        (limits.length ? ` (limit: ${limits.join(', ')})` : '') + '.'));
+  };
+  return {
+    node: box,
+    open: () => { form.classList.remove('hidden'); reasonIn.focus(); },
+    load: async () => render(await api('GET', '/api/v1/freezes')),
+  };
+}
+
 async function viewDeployments(root) {
   const list = h('div', { class: 'card flush' });
   const form = h('div', { class: 'card hidden' });
+  const freezes = freezePanel(() => refresh());
   const relSel = h('select', { required: true, 'aria-label': 'Release' });
   const nameIn = h('input', { placeholder: 'optional', 'aria-label': 'Name' });
   const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Channel' });
@@ -114,9 +174,11 @@ async function viewDeployments(root) {
       replace(relSel, rels.map(r => h('option', { value: r.id }, `${r.package} ${r.version} (${r.channel}${r.os || r.arch ? ', ' + (r.os || 'any') + '/' + (r.arch || 'any') : ''})`)));
       form.classList.remove('hidden');
       relSel.focus();
-    } }, 'New deployment')), h('div', { class: 'mb' }, form), list);
+    } }, 'New deployment'),
+    h('button', { class: 'btn need-operator', onclick: () => freezes.open() }, 'Freeze…')), freezes.node, h('div', { class: 'mb' }, form), list);
 
   async function refresh() {
+    await freezes.load();
     const deps = await api('GET', '/api/v1/deployments');
     replace(list, table(['Deployment', 'Status', 'Stage', 'Progress', 'Created'],
       deps.map(d => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/deployments/' + d.id; } },
@@ -134,11 +196,32 @@ async function viewDeployments(root) {
 async function viewDeployment(root, id) {
   const head = h('div', {});
   const summary = h('div', { class: 'card' });
+  const failures = h('div', { class: 'card failures-card' });
   const devs = h('div', { class: 'card flush' });
   const events = h('div', { class: 'card flush' });
-  append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, devs), events));
+  append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, failures, devs), events));
+  let statusFilter = '';
 
   const op = async (name, msg) => { if (await guard(() => api('POST', `/api/v1/deployments/${id}/${name}`), msg)) refresh(); };
+  // Advancing by hand skips the soak time, never the evidence. If the stage
+  // hasn't shown the release works, an admin can override with a reason
+  // (logged); others are told why it can't advance.
+  const advance = async () => {
+    try {
+      await api('POST', `/api/v1/deployments/${id}/advance`);
+      toast('Advanced');
+    } catch (e) {
+      if (!(e instanceof APIError) || e.status !== 409 || !atLeast('admin') || !e.message.startsWith("this stage hasn't")) {
+        if (!(e instanceof APIError && e.status === 401)) toast(e.message, true);
+        return;
+      }
+      const reason = prompt(e.message.replace(/; an admin can override with a reason$/, '') +
+        '\n\nAdvance anyway? This is recorded in the activity log. Reason (at least 10 characters):', '');
+      if (reason === null) return;
+      if (!await guard(() => api('POST', `/api/v1/deployments/${id}/advance`, { override: true, reason }), 'Advanced (override logged)')) return;
+    }
+    refresh();
+  };
 
   async function refresh() {
     const det = await api('GET', '/api/v1/deployments/' + id);
@@ -146,19 +229,22 @@ async function viewDeployment(root, id) {
     const last = d.stage_index >= d.strategy.stages.length - 1;
     const buttons = [];
     if (d.needs_approval) {
-      const mine = me && d.created_by === me.name;
-      buttons.push(h('button', { class: 'btn primary', disabled: mine || undefined,
-        title: mine ? 'Someone other than you must approve a rollout you started' : 'Let this rollout go past its first stage',
+      const mine = me && d.created_by === me.name, allowed = can('approve');
+      buttons.push(h('button', { class: 'btn primary', disabled: mine || !allowed || undefined,
+        title: !allowed ? 'Your access doesn\'t include approving rollouts' : mine ? 'Someone other than you must approve a rollout you started' : 'Let this rollout go past its first stage',
         onclick: () => confirm(`Approve ${d.name} (${d.package} ${d.version}), started by ${d.created_by}? It will continue to every targeted device.`) && op('approve', 'Approved') }, 'Approve'));
     }
     if (d.status === 'running') buttons.push(h('button', { class: 'btn', onclick: () => op('pause', 'Paused') }, 'Pause'));
     if (d.status === 'paused') buttons.push(h('button', { class: 'btn primary', onclick: () => op('resume', 'Resumed') }, 'Resume'));
-    if (d.status === 'running' && !last && !d.needs_approval) buttons.push(h('button', { class: 'btn', onclick: () => op('advance', 'Advanced') }, 'Advance to ' + d.strategy.stages[d.stage_index + 1] + '%'));
+    if (d.status === 'running' && !last && !d.needs_approval) buttons.push(h('button', { class: 'btn', title: 'Skip the rest of the soak time (the stage still has to show the release works)', onclick: advance }, 'Advance to ' + d.strategy.stages[d.stage_index + 1] + '%'));
     if ((d.status === 'running' || d.status === 'paused') && (s.failed || s.rolled_back)) buttons.push(h('button', { class: 'btn', onclick: () => op('retry', 'Failed devices will retry') }, 'Retry failed'));
     const open = d.status === 'running' || d.status === 'paused';
     if (open && last) buttons.push(h('button', { class: 'btn', title: 'Stop offering this release, including to devices enrolled later', onclick: () => confirm('Mark this rollout complete? It stops offering the release to devices that have not updated yet.') && op('complete', 'Marked complete') }, 'Complete'));
     if (open) buttons.push(h('button', { class: 'btn danger', onclick: () => confirm('Abort this rollout? Devices that already updated keep the new version.') && op('abort', 'Aborted') }, 'Abort'));
     replace(head, h('div', { class: 'crumb' }, h('a', { href: '#/deployments' }, 'Deployments'), ' / ', d.id),
+      det.frozen ? h('div', { class: 'banner', role: 'status' }, h('strong', {}, 'All rollouts are frozen'),
+        ` by ${det.frozen.created_by}: ${det.frozen.reason}. No new devices are offered updates and stages don't advance until it is lifted on the `,
+        h('a', { href: '#/deployments' }, 'Deployments'), ' page.') : null,
       pageHead(d.name, h('span', {}, badge(d.status), ' ', d.status_reason || '',
         d.created_by ? h('div', { class: 'muted' }, 'started by ' + d.created_by + (d.approved_by ? ' · approved by ' + d.approved_by : d.needs_approval ? ' · needs approval by someone else to go past the first stage' : '')) : null), ...buttons.map(b => (b.classList.add('need-operator'), b))));
 
@@ -176,10 +262,21 @@ async function viewDeployment(root, id) {
           h('dt', {}, 'Stage'), h('dd', {}, d.status === 'scheduled' ? `${currentPercent(d)}% · not started yet` : `${currentPercent(d)}% · started ${ago(d.stage_started_at)}`),
           h('dt', {}, 'Advance'), h('dd', {}, d.strategy.auto_advance ? `automatically every ${duration(d.strategy.stage_duration_seconds)}` : 'manually'),
           h('dt', {}, 'Safety'), h('dd', {}, `pause above ${Math.round(d.strategy.max_failure_rate * 100)}% failures (after ${d.strategy.min_samples} results)`))),
-      h('div', { class: 'mt' }, stageStrip(d), scheduleLine(d), h('div', { class: 'spacer' }), progressBar(s, det.targeted)));
+      h('div', { class: 'mt' }, stageStrip(d), scheduleLine(d), h('div', { class: 'spacer' }), progressBar(s, det.targeted)),
+      det.progression ? progressionView(det.progression) : null);
 
-    replace(devs, h('h2', {}, 'Devices'), table(['Device', 'From', 'Status', 'Updated', 'Details'],
-      (det.updates || []).map(u => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + u.device_id; } },
+    const all = det.updates || [];
+    const counts = {};
+    all.forEach(u => { counts[u.status] = (counts[u.status] || 0) + 1; });
+    const shown = all.filter(u => !statusFilter || u.status === statusFilter);
+    const filter = h('select', { 'aria-label': 'Show devices by status', onchange: e => { statusFilter = e.target.value; guard(refresh); } },
+      h('option', { value: '' }, `All (${all.length})`),
+      ...Object.keys(counts).sort().map(st => h('option', { value: st, selected: st === statusFilter || undefined }, `${st.replace('_', ' ')} (${counts[st]})`)));
+    replace(failures, failureGroupsView(det.failures || []));
+    replace(devs, h('div', { class: 'card-head' }, h('h2', {}, 'Devices'), all.length ? filter : null),
+      shown.length > DEVICE_ROWS ? h('p', { class: 'muted', style: 'padding: 0 16px' }, `Showing the ${DEVICE_ROWS} most recently updated of ${shown.length}.`) : null,
+      table(['Device', 'From', 'Status', 'Updated', 'Details'],
+      shown.slice(0, DEVICE_ROWS).map(u => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + u.device_id; } },
         h('td', { class: 'mono' }, u.device_id),
         h('td', { class: 'mono' }, u.from_version || '—'),
         h('td', {}, badge(u.status)),
@@ -190,6 +287,50 @@ async function viewDeployment(root, id) {
   }
   await guard(refresh);
   return refresh;
+}
+
+// DEVICE_ROWS caps the per-device table; the failure groups and the
+// status filter are how to find devices in a large rollout.
+const DEVICE_ROWS = 200;
+
+// failureGroupsView: why devices failed, one line per reason, with what
+// the devices in it have in common.
+function failureGroupsView(groups) {
+  if (!groups.length) return null;
+  const spread = (m, none) => sortedEntries(m || {}).sort((a, b) => b[1] - a[1]).slice(0, 4)
+    .map(([k, n]) => `${k || none} ×${n}`).join(', ');
+  return h('div', { 'data-section': 'failures' },
+    h('h2', {}, 'Why devices failed'),
+    h('ul', { class: 'failure-groups' }, groups.map(g => h('li', { class: 'failure-group' },
+      h('div', {}, h('strong', {}, g.count === 1 ? '1 device' : `${g.count} devices`), ' ',
+        sortedEntries(g.statuses).map(([st, n]) => [badge(st), n === g.count ? '' : ` ${n} `]),
+        ' ', h('span', { class: 'muted' }, 'last ' + ago(g.last_at))),
+      h('div', { class: 'mono failure-reason' }, g.example),
+      h('div', { class: 'muted' }, [
+        'from ' + spread(g.from_versions, 'unknown version'),
+        spread(g.platforms, '?'),
+        g.customers ? 'customers ' + spread(g.customers, '(none)') : '',
+      ].filter(Boolean).join(' · ')),
+      h('div', {}, g.devices.map((id, i) => [i ? ', ' : '', h('a', { href: '#/devices/' + id, class: 'mono' }, id)]),
+        g.count > g.devices.length ? h('span', { class: 'muted' }, ` and ${g.count - g.devices.length} more`) : null)))));
+}
+
+// The evidence for advancing the current stage: the gates and where the
+// stage's devices are.
+const GATE_NAMES = { soak: 'Soak time', cohort: 'Devices in stage', successes: 'Verified successes', completion: 'Completion', unresolved: 'Unresolved' };
+function progressionView(p) {
+  const c = p.cohort;
+  const parts = [['verified', c.verified], ['observing', c.observing], ['installing', c.downloading + c.installing], ['rebooting', c.awaiting_reboot],
+    ['offered', c.pending], ['waiting for check-in', c.waiting], ['offline', c.offline], ['failed', c.failed], ['rolled back', c.rolled_back],
+    ['unknown', c.unknown], ['already on it', c.already_current], ['can\'t take it', c.excluded]].filter(([, n]) => n);
+  return h('div', { class: 'mt' },
+    h('h2', {}, p.final ? 'Final stage' : `Evidence to go past ${p.percent}%`),
+    h('div', { class: 'muted' }, `${c.size} device(s) in this stage` + (parts.length ? ': ' + parts.map(([w, n]) => `${n} ${w}`).join(', ') : '') +
+      (c.offline_after_update ? ` · ${c.offline_after_update} went offline after taking it` : '')),
+    p.final ? null : h('ul', { class: 'gates' }, p.gates.map(g => h('li', {},
+      h('span', { class: g.ok ? 'ok' : 'bad', 'aria-label': g.ok ? 'passed' : 'not met' }, g.ok ? '✓ ' : '✗ '),
+      h('strong', {}, GATE_NAMES[g.gate] || g.gate), ' — ', g.detail))),
+    p.blocked ? h('div', { class: 'warn' }, 'Held: ' + p.blocked) : null);
 }
 
 async function viewReleases(root) {
@@ -203,10 +344,14 @@ async function viewReleases(root) {
   osIn.addEventListener('change', () => vcLabel.classList.toggle('hidden', osIn.value !== 'android'));
   const archIn = h('select', { 'aria-label': 'Architecture' }, ['', 'amd64', 'arm64', 'arm', '386', 'riscv64'].map(o => h('option', { value: o }, o || 'any')));
   const notesIn = h('textarea', { placeholder: 'What changed (optional)', 'aria-label': 'Notes' });
+  const svIn = h('input', { type: 'number', min: '0', placeholder: '0', 'aria-label': 'Security version',
+    title: 'Raise it when a release fixes a security problem: devices with a release root then refuse older releases of this package.' });
   const fileIn = h('input', { type: 'file', required: true, 'aria-label': 'Artifact' });
+  const trustCard = h('div', { class: 'card hidden' });
   const autoIn = h('input', { type: 'checkbox', checked: true });
   const progress = h('div', { class: 'bar hidden' }, h('span', { class: 'info' }));
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Upload');
+  const caches = cachesCard();
 
   append(root, pageHead('Releases', 'Signed artifacts that can be rolled out'),
     h('div', { class: 'card need-operator' }, h('h2', {}, 'Upload a release'),
@@ -219,6 +364,7 @@ async function viewReleases(root) {
         fd.append('os', osIn.value);
         fd.append('arch', archIn.value);
         if (osIn.value === 'android' && vcIn.value) fd.append('version_code', vcIn.value);
+        if (svIn.value) fd.append('security_version', svIn.value);
         fd.append('notes', notesIn.value);
         fd.append('auto_deploy', autoIn.checked ? 'true' : 'false');
         fd.append('file', fileIn.files[0]);
@@ -241,20 +387,45 @@ async function viewReleases(root) {
       h('div', { class: 'form-grid' },
         h('label', {}, 'Package', pkgIn), h('label', {}, 'Version', verIn), h('label', {}, 'Channel', chanIn),
         h('label', {}, 'OS', osIn), h('label', {}, 'Architecture', archIn), vcLabel,
+        h('label', {}, 'Security version', svIn),
         h('label', { class: 'wide' }, 'Artifact file', fileIn),
         h('label', { class: 'wide' }, 'Notes', notesIn)),
       h('label', { class: 'check' }, autoIn, 'Automatically roll out to every device on this channel (staged, auto-pauses on failures)'),
       progress,
       h('div', {}, submit))),
     h('div', { class: 'spacer' }),
+    trustCard,
+    caches.el,
     list);
 
+  // Release signing: the root and the keys it lets sign (armadactl trust).
+  function renderTrust(st) {
+    trustCard.classList.remove('hidden');
+    const warn = (st.warnings || []).map(w => h('div', { class: 'banner warn', role: 'status' }, w));
+    if (!st.root_version) {
+      return replace(trustCard, h('h2', {}, 'Release signing'),
+        h('p', {}, 'Releases are signed with this server\'s own key (', h('span', { class: 'mono' }, st.server_key_id), ').'),
+        h('p', { class: 'muted' }, 'Keep a release root offline so that even a compromised server can\'t sign updates: armadactl trust keygen, trust init, trust delegate.'));
+    }
+    const keys = (st.delegated || []).map(d => h('tr', {}, h('td', {}, d.name), h('td', { class: 'mono' }, d.key_id),
+      h('td', {}, (d.packages || []).join(', ') || 'every package')));
+    replace(trustCard, h('h2', {}, 'Release signing'), warn,
+      h('p', {}, `Release root version ${st.root_version} (${st.root_threshold} of ${(st.root_keys || []).length} keys sign). `,
+        st.delegations_expire ? `Release keys valid until ${new Date(st.delegations_expire).toLocaleDateString()}.` : ''),
+      keys.length ? table(['Key', 'ID', 'May sign'], keys) : null,
+      h('p', { class: 'muted' }, 'Pin it on devices with "release_root": ', h('span', { class: 'mono' }, st.first_root_hash), ' in the agent config.'));
+  }
+
   async function refresh() {
+    api('GET', '/api/v1/trust').then(renderTrust).catch(() => {});
+    caches.refresh().catch(() => {});
     const rels = await api('GET', '/api/v1/releases');
     replace(list, table(['Release', 'Channel', 'Platform', 'Size', 'Uploaded', ''],
       rels.map(r => h('tr', {},
         h('td', {}, h('strong', { class: 'mono' }, r.package + ' ' + r.version), r.notes ? h('div', { class: 'muted' }, r.notes) : null,
-          h('div', { class: 'muted mono', title: r.sha256 }, 'sha256 ' + r.sha256.slice(0, 16) + '…')),
+          h('div', { class: 'muted mono', title: r.sha256 }, 'sha256 ' + r.sha256.slice(0, 16) + '…'),
+          h('div', { class: 'muted' }, r.signed_by ? `manifest signed by ${r.signed_by}` : 'no signed manifest',
+            r.security_version ? ` · security version ${r.security_version}` : '')),
         h('td', {}, r.channel),
         h('td', { class: 'nowrap' }, (r.os || 'any') + '/' + (r.arch || 'any')),
         h('td', { class: 'nowrap' }, bytes(r.size)),

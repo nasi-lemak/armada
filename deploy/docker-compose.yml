@@ -13,6 +13,10 @@ services:
     volumes:
       - armada-data:/data
     restart: unless-stopped
+    # Each device holds a push connection (a socket): allow well above the
+    # fleet size.
+    ulimits:
+      nofile: 65536
 
 volumes:
   armada-data:

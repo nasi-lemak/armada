@@ -12,7 +12,19 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
-let token = store.get('armada.token') || '';
+// The dashboard session is an HttpOnly cookie that script here can't read;
+// requests that change something send its CSRF token (from sign-in or
+// /api/v1/me). A token typed into "Sign in with a token" is sent as a bearer
+// token and kept for this tab only.
+const tabStore = {
+  get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } },
+  del(k) { try { sessionStorage.removeItem(k); } catch { /* ignore */ } },
+};
+store.del('armada.token'); // where older versions kept the session token
+let token = tabStore.get('armada.token') || '';
+let csrf = '';
+const signedInNow = () => !!(token || csrf);
 // Who is signed in (GET /api/v1/me). Role and scope only hide UI; the server
 // enforces both on every request.
 let me = null;
@@ -22,7 +34,9 @@ let view = {};
 let groupings = null;
 const viewText = () => sortedEntries(view).map(([k, v]) => k + '=' + v).join(';');
 function authHeaders(extra) {
-  const hd = { Authorization: 'Bearer ' + token, ...(extra || {}) };
+  const hd = { ...(extra || {}) };
+  if (token) hd.Authorization = 'Bearer ' + token;
+  else if (csrf) hd['X-CSRF-Token'] = csrf;
   if (Object.keys(view).length) hd['X-Armada-View'] = viewText();
   return hd;
 }
@@ -34,7 +48,7 @@ class APIError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, retried) {
   const opts = { method, headers: authHeaders() };
   if (body instanceof FormData) {
     opts.body = body;
@@ -46,11 +60,13 @@ async function api(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
-  if (res.status === 401) { me = null; showLogin('Your session expired or the token is invalid.'); throw new APIError(401, 'unauthorized'); }
+  if (res.status === 401) { me = null; csrf = ''; showLogin('Your session expired or the token is invalid.'); throw new APIError(401, 'unauthorized'); }
   if (!res.ok) {
-    let msg = res.statusText, body = null;
-    try { body = await res.json(); msg = body.error || msg; } catch { /* not JSON */ }
-    if (body && body.two_factor_setup_required && location.hash !== '#/account') location.hash = '#/account';
+    let msg = res.statusText, data = null;
+    try { data = await res.json(); msg = data.error || msg; } catch { /* not JSON */ }
+    if (data && data.two_factor_setup_required && location.hash !== '#/account') location.hash = '#/account';
+    // Sensitive operations need a recent sign-in: confirm, then try once more.
+    if (data && data.step_up_required && !retried && await confirmItsYou(data)) return api(method, path, body, true);
     throw new APIError(res.status, msg);
   }
   if (res.status === 204) return null;
@@ -207,13 +223,17 @@ function parseLabels(s) {
 
 const STATUS_TONE = {
   online: 'ok', offline: 'bad', ok: 'ok', warning: 'warn', critical: 'bad', unknown: '', firing: 'bad', resolved: 'ok',
+  high: 'bad', medium: 'warn', low: '',
   enabled: 'ok', disabled: '',
   running: 'info', paused: 'warn', aborted: 'bad', completed: 'ok',
   succeeded: 'ok', failed: 'bad', rolled_back: 'warn', pending: '', downloading: 'info', installing: 'info',
-  queued: '', sent: 'info', rejected: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', 'attested (unlocked)': 'warn',
-  maintenance: 'info', drifted: 'warn', acked: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
+  queued: '', sent: 'info', rejected: 'warn', expired: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', bound: 'ok', 'attested (unlocked)': 'warn',
+  maintenance: 'info', drifted: 'warn', acked: 'info', grouped: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
   spare: '', repair: 'warn', retired: '', skipped: '', applied: 'ok',
+  delivered: 'ok', dead: 'bad', retrying: 'warn',
   requested: 'info', csr_ready: 'warn', installing: 'info', installed: 'ok', cancelled: '',
+  open: 'info', closed: '',
+  overdue: 'bad', 'due soon': 'warn', 'on schedule': 'ok', problem: 'warn',
 };
 const LIFECYCLE_TEXT = { active: 'in service', spare: 'spare', repair: 'in repair', retired: 'retired' };
 function lifecycleBadge(d) {
@@ -234,6 +254,23 @@ function maintBadge(mi) {
   return b;
 }
 function healthRank(s) { return { ok: 0, unknown: 1, warning: 2, critical: 3 }[s] ?? 1; }
+
+// An action with no outcome yet.
+const actionPending = s => s === 'queued' || s === 'sent' || s === 'running';
+
+// attentionRow renders one "needs attention" item (the overview's and a
+// device page's): severity written out, title (linked when there is a
+// page for it), details, customers touched, and the next step.
+function attentionRow(it, customerLabel) {
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  return h('li', { class: 'attn-item attn-' + it.severity, 'data-kind': it.kind },
+    h('div', { class: 'attn-title' }, badge(it.severity), ' ',
+      it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title)),
+    it.detail ? h('div', { class: 'muted' }, it.detail) : null,
+    it.customers && it.customers.length ? h('div', { class: 'small' }, (customerLabel ? cap(customerLabel) + 's' : 'Customers') + ': ' +
+      it.customers.slice(0, 5).join(', ') + (it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : '')) : null,
+    h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action));
+}
 
 function badge(status) {
   const tone = STATUS_TONE[status] || '';

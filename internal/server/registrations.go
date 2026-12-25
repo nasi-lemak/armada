@@ -146,6 +146,7 @@ var importColumns = map[string]string{
 	"device": "device", "device_id": "device", "id": "device",
 	"name": "name", "channel": "channel", "labels": "labels",
 	"asset_tag": "asset_tag", "asset tag": "asset_tag", "location": "location", "contact": "contact", "notes": "notes",
+	"purchased_on": "purchased_on", "purchased on": "purchased_on", "warranty_until": "warranty_until", "warranty until": "warranty_until",
 }
 
 func parseImport(body io.Reader) ([]importRecord, error) {
@@ -174,7 +175,7 @@ func parseImport(body io.Reader) ([]importRecord, error) {
 		case h == "":
 			cols[i] = "" // ignored
 		default:
-			return nil, fmt.Errorf("unknown column %q (use serial, device, name, channel, labels, label:KEY, asset_tag, location, contact, notes)", head[i])
+			return nil, fmt.Errorf("unknown column %q (use serial, device, name, channel, labels, label:KEY, asset_tag, location, contact, notes, purchased_on, warranty_until)", head[i])
 		}
 		keyed = keyed || cols[i] == "serial" || cols[i] == "device"
 	}
@@ -226,6 +227,10 @@ func parseImport(body io.Reader) ([]importRecord, error) {
 				r.inv.Contact, r.hasInv = v, true
 			case "notes":
 				r.inv.Notes, r.hasInv = v, true
+			case "purchased_on":
+				r.inv.PurchasedOn, r.hasInv = v, true
+			case "warranty_until":
+				r.inv.WarrantyUntil, r.hasInv = v, true
 			default:
 				r.labels[strings.TrimPrefix(c, "label:")] = v
 			}
@@ -271,7 +276,7 @@ func (s *Server) handleImportRegistrations(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	for i, d := range plan.devices {
-		if err := s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels); err != nil {
+		if err := s.store.UpdateDeviceMeta(ctx, d.ID, d.Name, d.Channel, d.Labels, d.CustomerSince); err != nil {
 			s.internalError(w, err)
 			return
 		}
@@ -366,7 +371,7 @@ func (s *Server) planDeviceRow(p *principal, cur *api.Device, rec importRecord, 
 	d := *cur
 	d.Labels = maps.Clone(cur.Labels)
 	req := patchDeviceRequest{Name: rec.name, Channel: rec.channel, SetLabels: rec.labels}
-	if _, err := applyPatch(p, &d, req); err != nil {
+	if _, err := s.applyPatch(p, &d, req); err != nil {
 		row.Action, row.Error = "error", err.Error()
 		return
 	}
@@ -392,7 +397,8 @@ func (s *Server) planDeviceRow(p *principal, cur *api.Device, rec importRecord, 
 			dst *string
 			v   string
 		}{{&inv.AssetTag, rec.inv.AssetTag}, {&inv.Location, rec.inv.Location},
-			{&inv.Contact, rec.inv.Contact}, {&inv.Notes, rec.inv.Notes}} {
+			{&inv.Contact, rec.inv.Contact}, {&inv.Notes, rec.inv.Notes},
+			{&inv.PurchasedOn, rec.inv.PurchasedOn}, {&inv.WarrantyUntil, rec.inv.WarrantyUntil}} {
 			if f.v != "" {
 				*f.dst = f.v
 			}
@@ -419,7 +425,8 @@ func (s *Server) planDeviceRow(p *principal, cur *api.Device, rec importRecord, 
 func inventoryChanges(a, b api.Inventory) []string {
 	var out []string
 	for _, f := range []struct{ name, a, b string }{{"asset tag", a.AssetTag, b.AssetTag}, {"location", a.Location, b.Location},
-		{"contact", a.Contact, b.Contact}, {"notes", a.Notes, b.Notes}} {
+		{"contact", a.Contact, b.Contact}, {"notes", a.Notes, b.Notes},
+		{"purchased on", a.PurchasedOn, b.PurchasedOn}, {"warranty until", a.WarrantyUntil, b.WarrantyUntil}} {
 		if f.a != f.b {
 			v := f.b
 			if len(v) > 40 {

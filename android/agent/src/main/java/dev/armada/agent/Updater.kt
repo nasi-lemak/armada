@@ -8,9 +8,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
-import android.util.Base64
 import android.util.Log
-import com.google.crypto.tink.subtle.Ed25519Verify
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -21,11 +19,11 @@ import java.util.concurrent.TimeUnit
 /**
  * Installs a release offered by the server.
  *
- * Every APK is checked twice before installing: the server's Ed25519 release
- * signature and SHA-256 (so the file is exactly what was uploaded), and the
- * APK itself (package name, versionCode, and that it is signed by one of the
- * certificates registered for the app). Android then enforces that updates
- * keep the same signer and a higher versionCode.
+ * Every APK is checked twice before installing: that whoever may sign
+ * releases signed this one (see ReleaseGate) and the file has the signed
+ * size and SHA-256, and the APK itself (package name, versionCode, and that
+ * it is signed by one of the certificates registered for the app). Android
+ * then enforces that updates keep the same signer and a higher versionCode.
  */
 class Updater(private val context: Context, private val agent: Agent) {
 
@@ -76,21 +74,12 @@ class Updater(private val context: Context, private val agent: Agent) {
     }
 
     private fun fetch(u: JSONObject): File {
-        val pkg = u.getString("package")
-        val version = u.getString("version")
+        agent.releaseGate.check(u)
         val sha = u.getString("sha256")
         val size = u.getLong("size")
-        val keyB64 = agent.prefs.releaseSigningKey ?: error("no release signing key; re-enroll the device")
-        val payload = "armada-release-v1\n$pkg\n$version\n$sha\n".toByteArray()
-        try {
-            Ed25519Verify(Base64.decode(keyB64, Base64.DEFAULT))
-                .verify(Base64.decode(u.getString("signature"), Base64.DEFAULT), payload)
-        } catch (e: Exception) {
-            error("release signature is invalid; refusing to install")
-        }
-        val dir = File(context.noBackupFilesDir, "downloads").apply { mkdirs() }
+        val dir = agent.prefs.downloadDir.apply { mkdirs() }
         val file = File(dir, u.getString("release_id").replace(Regex("[^A-Za-z0-9_]"), "_") + ".apk")
-        ApiClient(agent.prefs.serverUrl!!) { agent.prefs.deviceKey }.download(u.getString("artifact_path"), file, size)
+        agent.api().download(u.getString("artifact_path"), file, size)
         val actual = sha256Hex(file)
         if (file.length() != size || actual != sha) {
             file.delete()
@@ -118,7 +107,9 @@ class Updater(private val context: Context, private val agent: Agent) {
     @Suppress("DEPRECATION")
     private fun archiveInfo(apk: File): PackageInfo? {
         val pm = context.packageManager
-        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        // Android 10 reads an APK file's certificates only if GET_SIGNATURES is
+        // asked for as well; with GET_SIGNING_CERTIFICATES alone there are none.
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         return if (Build.VERSION.SDK_INT >= 33) {
             pm.getPackageArchiveInfo(apk.path, PackageManager.PackageInfoFlags.of(flags.toLong()))
         } else {

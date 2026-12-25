@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +27,14 @@ type principal struct {
 	grants []api.Grant
 	// sessionHash is set when signed in with a dashboard session.
 	sessionHash string
+	// viaCookie: the session came in the session cookie (not a bearer
+	// token), so state-changing requests must carry the CSRF token.
+	viaCookie bool
 	// method is how they signed in: password, passkey, sso, token or admin-token.
 	method string
-	// signedInAt is when the dashboard session started.
-	signedInAt time.Time
+	// signedInAt is when the dashboard session started; verifiedAt when
+	// they last signed in or stepped up in it.
+	signedInAt, verifiedAt time.Time
 	// view narrows lists to devices matching it (the dashboard's customer
 	// or project picker). It only filters what's shown; access is unchanged.
 	view api.Selector
@@ -67,7 +72,7 @@ func (p *principal) roleFor(d *api.Device) string {
 	}
 	r := ""
 	for _, g := range p.grants {
-		if (scopeEmpty(g.Scope) || rollout.Matches(g.Scope, d)) && api.RoleRank(g.Role) > api.RoleRank(r) {
+		if grantCovers(g, d) && api.RoleRank(g.Role) > api.RoleRank(r) {
 			r = g.Role
 		}
 	}
@@ -122,7 +127,13 @@ func principalFrom(ctx context.Context) *principal {
 // authenticate resolves the bearer token: the server's admin token, a
 // dashboard session (st_…) or a personal API token (ut_…).
 func (s *Server) authenticate(r *http.Request) (*principal, error) {
-	tok := bearer(r)
+	tok, viaCookie := bearer(r), false
+	if tok == "" {
+		// The dashboard's session cookie carries only dashboard sessions.
+		if c, err := r.Cookie(sessionCookie); err == nil && strings.HasPrefix(c.Value, "st_") {
+			tok, viaCookie = c.Value, true
+		}
+	}
 	if tok == "" {
 		return nil, errors.New("sign in or pass a token")
 	}
@@ -134,13 +145,13 @@ func (s *Server) authenticate(r *http.Request) (*principal, error) {
 	}
 	var u *api.User
 	var err error
-	p := &principal{}
+	p := &principal{viaCookie: viaCookie}
 	switch {
 	case strings.HasPrefix(tok, "st_"):
 		p.sessionHash = hashSecret(tok)
 		var info store.SessionInfo
 		u, info, err = s.store.SessionUser(r.Context(), p.sessionHash, s.now(), s.cfg.SessionTTL)
-		p.method, p.signedInAt = info.Method, info.CreatedAt
+		p.method, p.signedInAt, p.verifiedAt = info.Method, info.CreatedAt, info.VerifiedAt
 	case strings.HasPrefix(tok, "ut_"):
 		p.method = "token"
 		u, err = s.store.TokenUser(r.Context(), hashSecret(tok), s.now())
@@ -171,11 +182,21 @@ func allowedDuringSetup(path string) bool {
 
 // guard requires at least minRole. Routes that are not scopedOK are refused
 // to users limited to some devices (fleet-wide data and settings).
-func (s *Server) guard(minRole string, scopedOK bool, next http.HandlerFunc) http.Handler {
+// guard authenticates a request and checks the caller's role (on the whole
+// fleet unless scopedOK) and, if perm is set, that the grant giving that
+// role allows perm.
+func (s *Server) guard(minRole string, scopedOK bool, perm string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.authenticate(r)
 		if err != nil {
+			if c, cerr := r.Cookie(sessionCookie); cerr == nil && c.Value != "" {
+				clearSessionCookie(w, r) // expired or ended: don't keep sending it
+			}
 			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if p.viaCookie && !safeMethod(r.Method) && !validCSRF(r.Header.Get(csrfHeader), p.sessionHash) {
+			writeError(w, http.StatusForbidden, "missing or invalid CSRF token; reload the page")
 			return
 		}
 		if p.setupRequired && !allowedDuringSetup(r.URL.Path) {
@@ -192,6 +213,10 @@ func (s *Server) guard(minRole string, scopedOK bool, next http.HandlerFunc) htt
 		}
 		if api.RoleRank(have) < api.RoleRank(minRole) {
 			writeError(w, http.StatusForbidden, "your role ("+have+") cannot do this; it needs "+minRole)
+			return
+		}
+		if perm != "" && !p.allows(perm, minRole, !scopedOK) {
+			writeError(w, http.StatusForbidden, errPermission(perm).Error())
 			return
 		}
 		if v := r.Header.Get("X-Armada-View"); v != "" {
@@ -334,14 +359,18 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if p := principalFrom(r.Context()); p != nil && p.sessionHash != "" {
 		_ = s.store.DeleteSession(r.Context(), p.sessionHash)
 	}
+	clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	p := principalFrom(r.Context())
 	me := api.Me{User: p.user, Name: p.name, Role: p.role, Scopes: p.scopes(), Scoped: p.scoped(),
-		Grants: p.grants, FleetRole: p.fleetRole(), SignInMethod: p.method, TwoFactorSetupRequired: p.setupRequired,
-		Features: api.ServerFeatures{Screenshots: s.cfg.Screenshots}}
+		Grants: p.grants, FleetRole: p.fleetRole(), Permissions: p.permissions(), SignInMethod: p.method, TwoFactorSetupRequired: p.setupRequired,
+		Features: api.ServerFeatures{Screenshots: s.cfg.Screenshots, Tunnels: s.cfg.Tunnels, CustomerLabel: s.cfg.CustomerLabel}}
+	if p.viaCookie {
+		me.CSRFToken = csrfFor(p.sessionHash)
+	}
 	if sc := p.scopes(); len(sc) > 0 {
 		me.Scope = sc[0]
 	}
@@ -400,10 +429,16 @@ func checkGrants(gs []api.Grant) ([]api.Grant, error) {
 	if len(gs) > 100 {
 		return nil, errors.New("too many grants")
 	}
-	for _, g := range gs {
+	gs = slices.Clone(gs)
+	for i, g := range gs {
 		if err := checkUserFields(g.Role, g.Scope); err != nil {
 			return nil, err
 		}
+		perms, err := checkPermissions(g.Role, g.Permissions)
+		if err != nil {
+			return nil, err
+		}
+		gs[i].Permissions = perms
 	}
 	return normalizeGrants(gs), nil
 }

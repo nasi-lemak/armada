@@ -3,12 +3,19 @@
 | Flag | Env | Default |
 |---|---|---|
 | `-listen` | `ARMADA_LISTEN` | `:8080` |
+| `-debug-listen` | `ARMADA_DEBUG_LISTEN` | off; a loopback address such as `127.0.0.1:6060` serves Go's profiler there, to diagnose slowness (see [operations](operations.md#diagnosing-slowness)) |
 | `-data-dir` | `ARMADA_DATA_DIR` | `./data` |
 | `-admin-token` | `ARMADA_ADMIN_TOKEN` | generated into `<data-dir>/admin-token` |
 | `-tls-cert`, `-tls-key` | `ARMADA_TLS_CERT`, `ARMADA_TLS_KEY` | plain HTTP |
 | `-heartbeat-interval` | `ARMADA_HEARTBEAT_INTERVAL` | `30s` (sent to agents) |
 | `-offline-after` | `ARMADA_OFFLINE_AFTER` | `2m` |
 | `-update-timeout` | `ARMADA_UPDATE_TIMEOUT` | `1h` (stuck installs become failures) |
+| `-action-ttl` | `ARMADA_ACTION_TTL` | `168h` (remote actions not delivered by then expire; per action: `expires_in_seconds`) |
+| `-action-result-timeout` | `ARMADA_ACTION_RESULT_TIMEOUT` | `6h` (an action received with no result by then is marked `unknown`) |
+| `-notify-workers` | `ARMADA_NOTIFY_WORKERS` | `8` (alert notification channels sending at once, and separately event webhooks; see [alert delivery](alerts.md#delivery)) |
+| `-max-concurrent-updates` | `ARMADA_MAX_CONCURRENT_UPDATES` | `0` (no limit): devices updating at once across all rollouts; see [freezes and limits](#rollout-freezes-and-concurrency-limits) |
+| `-max-concurrent-updates-per` | `ARMADA_MAX_CONCURRENT_UPDATES_PER` | none; e.g. `site=2,customer=10`: devices sharing a label value updating at once |
+| `-notify-max-attempts`, `-notify-max-age` | `ARMADA_NOTIFY_MAX_ATTEMPTS`, `ARMADA_NOTIFY_MAX_AGE` | `20`, `24h` (an alert notification or [event webhook](api.md#event-webhooks) delivery is given up on after either) |
 | `-default-stages` | `ARMADA_DEFAULT_STAGES` | `5,25,50,100` |
 | `-default-stage-duration` | `ARMADA_DEFAULT_STAGE_DURATION` | `15m` |
 | `-default-max-failure-rate` | | `0.2` |
@@ -16,17 +23,30 @@
 | `-history-resolution` | `ARMADA_HISTORY_RESOLUTION` | `5m` (0 disables history) |
 | `-history-raw-retention` | `ARMADA_HISTORY_RAW_RETENTION` | `72h` |
 | `-event-retention` | `ARMADA_EVENT_RETENTION` | `720h` (30 days of activity log; `8760h` for a year) |
+| `-audit-checkpoint-every` | `ARMADA_AUDIT_CHECKPOINT_EVERY` | `1h`: sign a [checkpoint](security.md#checkpoints) of the activity log this often, if anything happened (`0`: off) |
+| `-audit-checkpoint-dir` | `ARMADA_AUDIT_CHECKPOINT_DIR` | — (append each checkpoint to `armada-checkpoints.jsonl` here; use storage the server's administrators can't rewrite) |
+| `-audit-syslog` | `ARMADA_AUDIT_SYSLOG` | — (forward every activity-log event to a [syslog collector](security.md#forwarding-to-a-siem): `tls://host:6514` or `tcp://host:514`) |
+| `-audit-syslog-ca` | `ARMADA_AUDIT_SYSLOG_CA` | — (PEM CA certificates for the collector, instead of the system's) |
+| `-audit-syslog-hostname` | `ARMADA_AUDIT_SYSLOG_HOSTNAME` | this machine's name (HOSTNAME in syslog messages) |
+| `-device-clone-action` | `ARMADA_DEVICE_CLONE_ACTION` | `alert` (when a device's key seems to be used by two machines: `alert` raises an alert; `block` also refuses the device until an admin clears it; see [copied keys](security.md#copied-keys)) |
+| `-device-hardware-keys` | `ARMADA_DEVICE_HARDWARE_KEYS` | `optional` (`required`: serve only devices [bound to a hardware key](security.md#hardware-bound-device-keys); the others can only enroll and bind) |
 | `-device-key-max-age` | `ARMADA_DEVICE_KEY_MAX_AGE` | — (give devices a new key when theirs is older than this, e.g. `2160h`; see [device keys](security.md#device-keys)) |
 | `-history-retention` | `ARMADA_HISTORY_RETENTION` | `2160h` (90 days) |
 | `-session-ttl` | `ARMADA_SESSION_TTL` | `12h` (dashboard sign-in, sliding) |
+| `-step-up-window` | `ARMADA_STEP_UP_WINDOW` | `10m`: sensitive operations need a sign-in or confirmation this recent (`0`: off) |
+| `-step-up-bulk-devices` | `ARMADA_STEP_UP_BULK_DEVICES` | `25`: bulk operations on more devices need a confirmation too |
+| `-customer-label` | `ARMADA_CUSTOMER_LABEL` | `customer`: the label that says which customer owns a device; it changes only by transfer (`""`: off; see [customers](customers.md#which-customer-owns-a-device)) |
+| `-profile` | `ARMADA_PROFILE` | `standard`; `production` refuses to start with settings unsafe for production and makes the setup check stricter (see [security](security.md)) |
 | `-rollout-approval` | `ARMADA_ROLLOUT_APPROVAL` | `second-person` (or `off`) |
 | `-unapproved-max-percent` | | `10` (largest first stage allowed before approval) |
 | `-trusted-proxies` | `ARMADA_TRUSTED_PROXIES` | none (comma-separated IPs/CIDRs) |
 | `-smtp-host`, `-smtp-port`, `-smtp-username`, `-smtp-from` | `ARMADA_SMTP_HOST`, …, `ARMADA_SMTP_PASSWORD` (environment only) | no relay |
 | `-report-brand` | `ARMADA_REPORT_BRAND` | `Armada` (name on customer reports and their emails) |
+| `-tunnels` | `ARMADA_TUNNELS` | off ([remote support tunnels](tunnels.md); devices must also list the targets) |
 | `-screenshots`, `-screenshot-retention` | `ARMADA_SCREENSHOTS`, `ARMADA_SCREENSHOT_RETENTION` | off, `168h` (remote screenshots; devices must also allow them) |
 | `-group-labels` | `ARMADA_GROUP_LABELS` | `customer,project` (label keys the dashboard's picker offers) |
 | `-attestation-status-file` | `ARMADA_ATTESTATION_STATUS_FILE` | — (offline copy of Google's attestation revocation list) |
+| `-vuln-updates`, `-vuln-updates-every`, `-vuln-updates-url` | `ARMADA_VULN_UPDATES`, `ARMADA_VULN_UPDATES_EVERY`, `ARMADA_VULN_UPDATES_URL` | off, `24h`, osv.dev's exports ([download vulnerability data](vulnerabilities.md#automatic-updates) for the distributions devices run) |
 | `-check-public-cert` | `ARMADA_CHECK_PUBLIC_CERT` | `true`: behind a reverse proxy, check hourly the certificate `-public-url` presents |
 | `-disable-admin-token` | `ARMADA_DISABLE_ADMIN_TOKEN` | `false` |
 | `-rotate-admin-token` | | replace the generated token at startup |
@@ -148,6 +168,123 @@ watches it:
   and the server logs one daily. Add an alert rule with the condition
   **Server's own certificate expiring** (`server_cert_expiry`) to be notified. It also fires if the
   public URL's certificate isn't trusted by standard roots (an incomplete chain, for example).
+
+## Rollout progression
+
+A rollout stage advances on **evidence**, never on time alone. When its soak time
+(`stage_duration_seconds`) is up, the engine checks these gates on the stage's devices; if any
+fails, the deployment stays running at the same percentage with the reason
+`blocked: <gate>: <detail>`, and a `deployment.blocked` event is logged once:
+
+| Gate | Passes when | Strategy field (default) |
+|---|---|---|
+| `soak` | the stage has run for its soak time | `stage_duration_seconds` |
+| `cohort` | at least one device in the stage can take the release (not excluded, not already on it) | — |
+| `successes` | enough devices are **verified**: reported the new version and stayed in touch through the observation period | `min_successes` (1), `observe_seconds` (0) |
+| `completion` | that share of the installable devices finished (succeeded, failed or rolled back) | `min_completion_percent` (off) |
+| `unresolved` | no more than that share of the offered devices are still downloading, installing, rebooting, observing or unaccounted for | `max_unresolved_percent` (0: wait for every offered device) |
+
+The deployment **pauses** (as before for failures) when, after `min_samples` results:
+
+- failures and rollbacks pass `max_failure_rate` (resume acknowledges the ones so far);
+- rollbacks alone pass `max_rollback_rate` (off unless set, 0–1);
+- devices that took the update and then went offline pass `max_offline_rate` (off unless set, 0–1).
+
+**Small fleets.** A stage's percentage is a slice of the hash space, so 5% of 12 devices is often
+nobody. Each stage before the last is widened to hold at least `min_stage_devices` (default 1)
+devices that are online and can take the release. A device let into a stage stays in it.
+
+**Stage devices** are sorted, on the deployment page and in `armadactl deployments get`, into:
+verified, observing, installing, rebooting (an A/B update activating), offered, waiting for a
+check-in, offline, failed, rolled back, unknown (went quiet mid-update), already on the version and
+can't take it (wrong platform, unregistered Android app, peripheral firmware for another model).
+
+**Why devices failed.** The deployment page (and `armadactl deployments get`) groups failed and
+rolled-back devices by reason: their messages with what differs per device (numbers, addresses,
+URLs, IDs, hashes) taken out, so 300 `connection refused` failures read as one line. Each group
+shows how many devices, one device's message as sent, the versions they updated from, their
+OS/architecture and customers (by `-customer-label`), and the first devices. A reason that only
+one architecture or one customer has usually points at the cause. The API returns at most 20
+groups and 20 devices per group (`failures` in `GET /api/v1/deployments/{id}`). The device table
+below it filters by status and shows the 200 most recently updated.
+
+**Advancing by hand** (`advance`) skips the soak time, not the other gates: it fails with
+`409` and the gates that are not met. An **admin** can override with a reason of at least 10
+characters (`{"override": true, "reason": "..."}`, or `armadactl deployments advance <id>
+--override --reason "..."`). The override is logged as `deployment.override` with who, the
+failed gates and the reason. It never replaces the second-person approval.
+
+## Rollout freezes and concurrency limits
+
+**Freezes** stop rollouts from offering new updates. Installs already under way finish; deployments
+keep their status, so lifting a freeze carries on where they were.
+
+- **Every rollout** (no selector) is the emergency stop: no device is offered a new update, no stage
+  advances (by the engine, or by hand: `advance` returns `409`), and no scheduled rollout starts.
+  Every deployment page shows it.
+- **Some devices** (a selector: labels such as `customer=acme` or `site=sg`, a channel, a group or
+  device IDs) holds just those devices. Unlike a [maintenance window](alerts.md#maintenance), a freeze needs
+  no end time and doesn't hold alerts.
+
+Freeze from the **Deployments** page (**Freeze…**), with `armadactl freezes create --reason "..."
+[--label site=sg] [--for 4h]`, or `POST /api/v1/freezes`. A reason is required and is shown on
+every rollout. A freeze lasts until it is lifted (`armadactl freezes lift <id>`) or until its
+`ends_at`. Operators can freeze and lift; both are logged (`rollouts.frozen`,
+`rollouts.unfrozen`). Lifted and ended freezes are listed for 100 days.
+
+**Concurrency limits** cap how many devices are updating at once:
+
+| Limit | Set with | Counts |
+|---|---|---|
+| Fleet | `-max-concurrent-updates 50` | every running or paused rollout |
+| Per label value | `-max-concurrent-updates-per site=2,customer=10` | devices sharing the value (2 per site); devices without the label aren't limited by it |
+| Per rollout | strategy `max_concurrent` | that rollout's devices |
+
+A device is "updating" from the moment it is offered an update until it reports how it ended
+(succeeded, failed, rolled back), or until the server fails it after `-update-timeout`. An offer the
+device hasn't started within 15 minutes stops holding a slot. A device over a limit simply isn't
+offered the update yet; it gets it on a later check-in, once others finish. Checking the limits
+and recording the offer happen as one step, so devices checking in at the same moment can't
+exceed them. `GET /api/v1/freezes` (and `armadactl freezes list`) shows the limits and how many
+devices are updating now; so do the metrics `armada_updates_in_flight`,
+`armada_rollout_freezes_active` and `armada_rollout_fleet_frozen`.
+
+## Deployment states
+
+Every change of a deployment's status, by an operator or by the engine, follows one table
+(`internal/rollout/statemachine.go`):
+
+```
+awaiting_approval ──approve──▶ running | scheduled
+scheduled ──start time, resume──▶ running
+running ⇄ paused            (pause, resume; the engine pauses on failures)
+running | paused ──complete──▶ completed
+anything not final ──abort──▶ aborted
+```
+
+`completed` and `aborted` are final: nothing moves a deployment out of them.
+
+A deployment completes only when an operator says so, except one with
+`"complete_when_finished": true` in its strategy. The engine completes such a deployment once its
+last stage is running and every targeted device has finished (verified, failed or rolled back),
+was already on the version, or can't take it. Restores use this
+([lifecycle.md](lifecycle.md#snapshots-and-restoring-onto-a-replacement)), so their one-device
+deployments don't stay running and keep claiming the package.
+
+- **Concurrent changes can't undo each other.** A deployment carries a `revision` that every
+  change increments; a write based on an older revision is refused. An operator's request that
+  loses such a race is re-checked against the new state (and refused if it no longer applies); the
+  engine drops its decision and decides again on the next tick. So an engine tick that read a
+  deployment just before an admin aborted it can't save over the abort.
+- **Operations are safe to repeat.** `pause` on a paused deployment, `resume` on a running one,
+  `complete` on a completed one and `abort` on an aborted one return `200` with the deployment
+  unchanged and log nothing, so a client can retry after a lost response. Operations that don't
+  apply return `409` with the reason (`deployment is already aborted`).
+- **Late device reports don't rewrite outcomes.** Progress (`downloading`, `installing`) never
+  replaces a final status; `succeeded` and `rolled_back` are final; `failed` (which the server
+  also sets when an update takes too long) can still become `succeeded` or `rolled_back`, since
+  the device's own outcome is better evidence than the timeout. `retry` resets failed devices to
+  start again.
 
 ---
 

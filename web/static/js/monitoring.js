@@ -15,6 +15,10 @@ function kvLines(text) {
 
 async function viewMonitoring(root) {
   const alertsBox = h('div', { class: 'card flush' });
+  // Incidents: firing alerts that are one problem (a site outage with its
+  // devices, the same fault on many devices). Hidden when every incident
+  // is a single alert: the table below says it all.
+  const incidentsBox = h('div', { class: 'card mb hidden', id: 'incidents' });
   const monitorsBox = h('div', { class: 'card flush' });
   const healBox = h('div', { class: 'card flush fleet-only' });
   const hName = h('input', { required: true, placeholder: 'e.g. restart kiosk app', 'aria-label': 'Self-healing rule name' });
@@ -29,6 +33,7 @@ async function viewMonitoring(root) {
   const describeHealFix = f => f.type === 'command' ? 'run ' + (f.command || []).join(' ') : 'restart ' + f.service;
   const rulesBox = h('div', { class: 'card flush' });
   const channelsBox = h('div', { class: 'card flush' });
+  const deliveryBox = h('div', { class: 'card' });
   let channels = [];
 
   // --- monitor form ---
@@ -64,12 +69,16 @@ async function viewMonitoring(root) {
   const rName = h('input', { required: true, placeholder: 'Storage failing', 'aria-label': 'Rule name' });
   const rCond = h('select', { 'aria-label': 'Condition' }, [['health', 'Health check failing'], ['device_offline', 'Device offline'], ['cert_expiry', 'Certificate expiring'],
     ['flaky_connectivity', 'Device keeps losing its connection'], ['site_outage', 'Many devices at a site offline at once'],
+    ['forecast', 'Predicted to fail soon (disk, memory, storage wear, heat)'],
+    ['service_due', 'Planned servicing overdue, or due soon'],
+    ['vulnerability', 'Serious vulnerability (CVE) that an update fixes'],
     ...(isAdmin ? [['update_failed', 'Update failed'], ['deployment_paused', 'Rollout paused'], ['server_cert_expiry', "Server's own certificate expiring"], ['site_silent', 'A site server stopped reporting'],
-      ['config', 'Configuration failed or changed on the device']] : [])].map(([v, l]) => h('option', { value: v }, l)));
+      ['config', 'Configuration failed or changed on the device'], ['device_identity', 'Two devices share one identity (copied key)']] : [])].map(([v, l]) => h('option', { value: v }, l)));
   const rSev = h('select', { 'aria-label': 'Minimum severity' }, ['critical', 'warning'].map(v => h('option', { value: v }, v)));
   const rKinds = h('input', { placeholder: 'any, or storage power temperature', 'aria-label': 'Check kinds' });
   const rOffline = h('input', { type: 'number', min: '1', value: '10', 'aria-label': 'Offline minutes' });
   const rForMin = h('input', { type: 'number', min: '1', max: '10080', value: '10', 'aria-label': 'Lasting at least minutes' });
+  const rWithin = h('input', { type: 'number', min: '1', max: '365', value: '7', 'aria-label': 'Days ahead' });
   const rExpiry = h('input', { type: 'number', min: '1', max: '365', value: '30', 'aria-label': 'Days before expiry' });
   const rDrops = h('input', { type: 'number', min: '1', value: '5', 'aria-label': 'Disconnections' });
   const rWindow = h('input', { type: 'number', min: '1', max: '720', value: '24', 'aria-label': 'Within hours' });
@@ -88,8 +97,16 @@ async function viewMonitoring(root) {
     label: h('input', { placeholder: i === 1 ? 'L2' : 'L3', 'aria-label': `Escalation step ${i}: name` }),
   }));
   const syncCond = () => {
-    rSev.closest('label').classList.toggle('hidden', rCond.value !== 'health');
-    rKinds.closest('label').classList.toggle('hidden', rCond.value !== 'health');
+    rSev.closest('label').classList.toggle('hidden', !['health', 'vulnerability'].includes(rCond.value));
+    // Vulnerabilities are critical or high, not warnings.
+    rSev.options[1].textContent = rCond.value === 'vulnerability' ? 'high' : 'warning';
+    rKinds.closest('label').classList.toggle('hidden', rCond.value !== 'health' && rCond.value !== 'forecast');
+    rKinds.placeholder = rCond.value === 'forecast' ? 'any, or disk_space memory storage temperature' : 'any, or storage power temperature';
+    rWithin.closest('label').classList.toggle('hidden', !['forecast', 'service_due'].includes(rCond.value));
+    // For servicing, 0 days ahead means only what is overdue.
+    rWithin.min = rCond.value === 'service_due' ? '0' : '1';
+    if (rCond.value === 'service_due' && rWithin.value === '7') rWithin.value = '0';
+    if (rCond.value === 'forecast' && rWithin.value === '0') rWithin.value = '7';
     rOffline.closest('label').classList.toggle('hidden', !['device_offline', 'site_outage', 'site_silent'].includes(rCond.value));
     if (rCond.value === 'site_silent' && rOffline.value === '10') rOffline.value = '30';
     if (rCond.value === 'site_outage' && rOffline.value === '10') rOffline.value = '5';
@@ -206,7 +223,7 @@ async function viewMonitoring(root) {
   h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Plan maintenance'))));
 
   append(root, pageHead('Monitoring', 'Health checks on devices, and who gets told when something goes wrong', h('a', { class: 'btn', href: '#/runbooks' }, 'Runbooks')),
-    alertsBox,
+    incidentsBox, alertsBox,
     section('Maintenance', 'Planned work: alerts for the covered devices are held and rollouts skip them. For one device, use its page.'),
     maintForm, maintBox,
     section('Health monitors', 'Program checks run by every matching device. Hardware checks (storage, temperature, power, battery) run automatically.', 'fleet-only'),
@@ -256,6 +273,7 @@ async function viewMonitoring(root) {
         min_severity: rSev.value, check_kinds: rKinds.value.split(/[\s,]+/).filter(Boolean), offline_minutes: parseInt(rOffline.value || '10', 10),
         for_minutes: rCond.value === 'config' ? parseInt(rForMin.value || '10', 10) : 0,
         expiry_days: ['cert_expiry', 'server_cert_expiry'].includes(rCond.value) ? parseInt(rExpiry.value || '30', 10) : 0,
+        within_days: rCond.value === 'forecast' ? parseInt(rWithin.value || '7', 10) : rCond.value === 'service_due' ? parseInt(rWithin.value || '0', 10) : 0,
         disconnections: parseInt(rDrops.value || '5', 10), window_hours: parseInt(rWindow.value || '24', 10),
         group_by: rCond.value === 'site_outage' ? rGroup.value.trim() : '', min_devices: parseInt(rMinDev.value || '3', 10), min_percent: parseInt(rMinPct.value || '50', 10),
         repeat_minutes: parseInt(rRepeat.value || '0', 10), notify_resolved: rResolved.checked, client_scope: clientScope,
@@ -271,6 +289,7 @@ async function viewMonitoring(root) {
       h('label', { class: 'hidden', title: 'Devices with the same value of this label count as one site, e.g. site, project or customer' }, 'Group by label', rGroup),
       h('label', { class: 'hidden' }, 'At least (devices)', rMinDev), h('label', { class: 'hidden' }, 'And at least (%)', rMinPct),
       h('label', { class: 'hidden' }, 'Days before expiry (critical within 7)', rExpiry),
+      h('label', { class: 'hidden' }, 'Within days (at the current rate)', rWithin),
       h('label', {}, 'Devices (labels)', rLabels), h('label', {}, 'Repeat every (minutes, 0 = never)', rRepeat),
       h('label', { class: 'wide' }, 'Runbook link (what to do)', rRunbook)),
     h('label', { class: 'check' }, rResolved, 'Also notify when it resolves'),
@@ -304,7 +323,7 @@ async function viewMonitoring(root) {
     h('div', { class: 'form-grid' }, cFor.label, h('label', {}, 'Name', cName), h('label', {}, 'Type', cType)),
     webhookFields, slackFields, emailFields, rotationFields, quietFields,
     h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add channel')))),
-    channelsBox);
+    channelsBox, deliveryBox);
   syncType(); syncCond(); syncKind();
   // A rule can only notify channels of the same client (or vendor channels
   // for vendor rules): offer just those.
@@ -320,13 +339,15 @@ async function viewMonitoring(root) {
   rFor.input.addEventListener(isAdmin ? 'input' : 'change', syncRuleChannels);
 
   async function refresh() {
-    const [alerts, monitors, rules, chs, maint, heals] = await Promise.all([
+    const [alerts, incidents, monitors, rules, chs, maint, heals, sends] = await Promise.all([
       api('GET', '/api/v1/alerts'),
+      api('GET', '/api/v1/incidents'),
       fleetWide() ? api('GET', '/api/v1/monitors') : [],
       api('GET', '/api/v1/alert-rules'),
       api('GET', '/api/v1/channels'),
       api('GET', '/api/v1/maintenance'),
-      fleetWide() ? api('GET', '/api/v1/self-healing') : []]);
+      fleetWide() ? api('GET', '/api/v1/self-healing') : [],
+      api('GET', '/api/v1/notifications?limit=200')]);
     channels = chs;
     const chName = Object.fromEntries(chs.map(c => [c.id, c.name]));
     const firing = alerts.filter(a => a.status === 'firing');
@@ -344,12 +365,35 @@ async function viewMonitoring(root) {
     };
     const unack = a => async () => { if (await guard(() => api('POST', `/api/v1/alerts/${a.id}/unack`))) refresh(); };
     const unacked = firing.filter(a => !a.acked_at).length;
+    const ackIncident = inc => async () => {
+      const note = prompt(`Acknowledge all ${inc.alerts} alerts of "${inc.title}"? Repeat notifications stop until they resolve or get worse.\n\nNote (optional):`, '');
+      if (note === null) return;
+      const res = await guard(() => api('POST', '/api/v1/alerts/ack', { ids: inc.alert_ids, note: note.trim() }));
+      if (!res) return;
+      toast(`Acknowledged ${res.acked.length}` + (res.skipped.length ? `; ${res.skipped.length} skipped (${res.skipped[0].reason})` : ''));
+      refresh();
+    };
+    const grouped = incidents.filter(i => i.alerts > 1);
+    incidentsBox.classList.toggle('hidden', !grouped.length);
+    replace(incidentsBox, h('h2', {}, `Incidents — ${grouped.length}`),
+      h('p', { class: 'muted' }, 'Firing alerts that are probably one problem: a site outage with its offline devices (paged once, as the site), or the same fault on several devices that started together.'),
+      grouped.map(inc => h('div', { class: 'incident' },
+        h('div', { class: 'card-head' },
+          h('div', {}, badge(inc.severity), ' ', h('strong', {}, inc.title), ' ',
+            h('span', { class: 'muted' }, `${inc.alerts} alerts, ${inc.devices} ${inc.devices === 1 ? 'device' : 'devices'}, started ${ago(inc.started_at)}`),
+            inc.acked === inc.alerts ? h('span', {}, ' ', badge('acked')) : inc.acked ? h('span', { class: 'muted' }, ` (${inc.acked} acknowledged)`) : null),
+          inc.acked < inc.alerts && (fleetSupport || ackScopes.length)
+            ? h('button', { class: 'btn small', onclick: ackIncident(inc) }, 'Acknowledge all') : null),
+        h('div', {}, inc.summary),
+        inc.device_names.length ? h('div', { class: 'muted' }, inc.device_names.join(', '),
+          inc.devices > inc.device_names.length ? ` and ${inc.devices - inc.device_names.length} more` : '') : null)));
     replace(alertsBox, h('h2', {}, `Alerts${firing.length ? ` — ${firing.length} firing` : ''}${unacked && unacked < firing.length ? `, ${unacked} not acknowledged` : ''}`),
       table(['Status', 'Severity', 'Rule', 'What', 'Since', ''],
       alerts.slice(0, 50).map(a => h('tr', {},
         h('td', {}, badge(a.status),
           a.status === 'firing' && a.acked_at ? h('div', { title: 'Acknowledged ' + ago(a.acked_at) }, badge('acked')) : null,
           a.status === 'firing' && a.in_maintenance ? h('div', { title: 'Held: the device is in maintenance' }, badge('maintenance')) : null,
+          a.status === 'firing' && a.grouped_under ? h('div', { title: 'Part of a site outage: notified with the site, not on its own' }, badge('grouped')) : null,
           a.status === 'firing' && a.escalation_level ? h('div', { title: 'Escalated ' + ago(a.escalated_at) + ': nobody acknowledged it' }, badge('escalated')) : null),
         h('td', {}, badge(a.severity)), h('td', {}, a.rule_name),
         h('td', {}, a.summary, a.count > 1 ? h('span', { class: 'muted' }, ` (×${a.count})`) : null,
@@ -411,7 +455,7 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
       'No self-healing rules yet.'));
     const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring",
-      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent' };
+      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent', device_identity: 'identity in question', forecast: 'predicted to fail', service_due: 'servicing due', vulnerability: 'serious vulnerability' };
     const forCell = sc => scopeText(sc) ? labelChips(sc.labels) : h('span', { class: 'muted' }, 'vendor-wide');
     replace(rulesBox, table(['Rule', 'For', 'When', 'Devices', 'Notify', ''],
       rules.map(r => h('tr', {},
@@ -421,6 +465,9 @@ async function viewMonitoring(root) {
           r.condition === 'health' ? h('div', { class: 'muted' }, `${r.min_severity || 'critical'}+${(r.check_kinds || []).length ? ' · ' + r.check_kinds.join(', ') : ''}`) : null,
           r.condition === 'device_offline' ? h('div', { class: 'muted' }, `${r.offline_minutes || 10} min`) : null,
           r.condition === 'cert_expiry' ? h('div', { class: 'muted' }, `${r.expiry_days || 30} days before`) : null,
+          r.condition === 'forecast' ? h('div', { class: 'muted' }, `within ${r.within_days || 7} days${(r.check_kinds || []).length ? ' · ' + r.check_kinds.join(', ') : ''}`) : null,
+          r.condition === 'service_due' ? h('div', { class: 'muted' }, r.within_days ? `overdue, or due within ${r.within_days} days` : 'overdue') : null,
+          r.condition === 'vulnerability' ? h('div', { class: 'muted' }, r.min_severity === 'warning' ? 'critical or high, with a fix' : 'critical, with a fix') : null,
           r.condition === 'site_silent' ? h('div', { class: 'muted' }, `silent ${r.offline_minutes || 30} min`) : null,
           r.condition === 'flaky_connectivity' ? h('div', { class: 'muted' }, `${r.disconnections || 5}+ drops in ${r.window_hours || 24} h`) : null,
           r.condition === 'site_outage' ? h('div', { class: 'muted' }, `${r.min_devices || 3}+ devices and ${r.min_percent || 50}%+ per ${r.group_by || 'site'}, offline ${r.offline_minutes || 5} min`) : null,
@@ -455,6 +502,32 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small', onclick: () => guard(() => api('POST', `/api/v1/channels/${c.id}/test`), 'Test notification sent') }, 'Send test'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/channels/' + c.id, `Delete channel ${c.name}?`) }, 'Delete'))))),
       'No channels yet.'));
+    renderDeliveries(sends, chs);
+  }
+  // Notification delivery: what's waiting, retrying or was given up on.
+  function renderDeliveries(sends, chs) {
+    const editable = Object.fromEntries(chs.map(c => [c.id, canEditScope(c.client_scope)]));
+    const trouble = sends.filter(d => d.status === 'dead' || (d.status === 'pending' && d.attempts > 0));
+    const waiting = sends.filter(d => d.status === 'pending' && d.attempts === 0).length;
+    const delivered = sends.filter(d => d.status === 'delivered').length;
+    const state = d => d.status === 'dead' ? badge('dead')
+      : d.status === 'pending' ? h('span', {}, badge('retrying'), h('div', { class: 'muted' }, `${d.attempts} failed, next ${d.next_attempt_at ? fmtTime(d.next_attempt_at) : 'soon'}`))
+      : badge(d.status);
+    const retry = d => async () => {
+      if (await guard(() => api('POST', `/api/v1/notifications/${d.id}/retry`), 'Sending again')) refresh();
+    };
+    replace(deliveryBox, h('h2', {}, 'Notification delivery'),
+      h('p', { class: 'muted' }, `${delivered} delivered recently, ${waiting} waiting, ${trouble.length} with problems. ` +
+        'Failed sends are retried with growing delays until they succeed or are given up on (by default after 20 attempts or a day); given-up ones are kept here for 30 days.'),
+      table(['Channel', 'Notification', 'State', 'Queued', 'Last error', ''],
+        trouble.map(d => h('tr', {},
+          h('td', {}, d.channel_name || h('span', { class: 'muted' }, 'deleted channel')),
+          h('td', {}, `${d.notification.status} — ${d.notification.rule}`, d.notification.device_name ? h('div', { class: 'muted' }, d.notification.device_name) : null),
+          h('td', {}, state(d)),
+          h('td', {}, ago(d.created_at)),
+          h('td', { class: 'mono' }, d.last_error || ''),
+          h('td', {}, editable[d.channel_id] ? h('button', { class: 'btn small', onclick: retry(d) }, d.status === 'dead' ? 'Retry' : 'Retry now') : null))),
+        'No delivery problems.'));
   }
   await guard(refresh);
   return async () => { if (!root.contains(document.activeElement) || document.activeElement === document.body) await refresh(); };

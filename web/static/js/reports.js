@@ -136,6 +136,11 @@ function renderReport(out, rep) {
       h('td', {}, m.name, m.note ? h('div', { class: 'muted' }, m.note) : null),
       h('td', { class: 'nowrap' }, when(m.starts_at), m.ends_at ? ' – ' + when(m.ends_at) : '', m.windows ? h('div', { class: 'muted' }, m.windows) : null),
       h('td', {}, m.devices))))) : null,
+    (rep.services || []).length || sm.services_overdue ? section('Servicing', [h('p', { class: 'pad' }, `${sm.services_done} done in the period, ${sm.services_overdue} overdue now.`),
+      table(['Done on', 'Device', 'Service', 'By'], (rep.services || []).map(v => h('tr', {},
+        h('td', { class: 'nowrap' }, fmtDay(v.date)), h('td', {}, h('a', { href: '#/devices/' + v.device_id }, v.device_name)),
+        h('td', {}, v.title, (v.problems || []).map(p => h('div', { class: 'bad' }, 'Problem: ' + p)), v.note ? h('div', { class: 'muted' }, v.note) : null),
+        h('td', {}, v.done_by || '—'))), 'Nothing was recorded in this period.')]) : null,
     h('div', { class: 'muted mt' }, rep.notes.map(n => h('p', {}, n))));
 }
 
@@ -231,10 +236,14 @@ function integrityLine() {
       if (r) show(r);
     } }, 'Check now');
     const head = st.head_id ? ` Newest: #${st.head_id}, ${st.head_hash.slice(0, 12)}.` : '';
+    const cp = st.last_checkpoint;
+    const signed = cp ? ` Signed checkpoint ${cp.seq} ${ago(cp.time)} (key ${cp.key_id}).` : '';
+    const warnings = (st.warnings || []).map(w => h('div', { class: 'muted' }, '⚠ ', w));
     replace(line, st.intact
       ? h('span', {}, h('span', { class: 'badge ok' }, '✓ Tamper check passed'),
-        ` ${st.checked.toLocaleString()} events checked ${ago(st.checked_at)}.${head} `, check)
-      : h('div', { class: 'callout bad-callout' }, h('strong', {}, 'The activity log was changed outside Armada. '), st.problem, ' ', check));
+        ` ${st.checked.toLocaleString()} events checked ${ago(st.checked_at)}.${head}${signed} `, check, warnings)
+      : h('div', { class: 'callout bad-callout' }, h('strong', {}, 'The activity log was changed outside Armada. '),
+        (st.problems && st.problems.length ? st.problems : [st.problem]).join(' '), ' ', check));
   };
   guard(() => api('GET', '/api/v1/events/integrity')).then(st => { if (st) show(st); });
   return line;

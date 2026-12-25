@@ -5,6 +5,8 @@
 
 async function viewWebhooks(root) {
   const list = h('div', { class: 'card flush' });
+  const detail = h('div', {});
+  let open = null; // the webhook whose deliveries are shown
   const shown = h('div', {});
   const nameIn = h('input', { required: true, placeholder: 'SIEM', 'aria-label': 'Webhook name' });
   const urlIn = h('input', { required: true, type: 'url', placeholder: 'https://hooks.example.com/armada', 'aria-label': 'Webhook URL' });
@@ -32,8 +34,8 @@ async function viewWebhooks(root) {
       shown,
       h('details', {}, h('summary', {}, 'What a delivery looks like'),
         h('pre', { class: 'out' }, 'POST <your URL>\nContent-Type: application/json\nX-Armada-Event: device.enrolled\nX-Armada-Timestamp: 1767225600\nX-Armada-Signature: sha256=…\n\n' + JSON.stringify(sample, null, 2)),
-        h('p', { class: 'muted' }, 'Deliveries are retried a few times; the event id is unique, so drop duplicates. A client\'s webhook gets only events about its own devices and must use https. After 20 failed deliveries in a row a webhook is turned off.'))),
-    h('div', { class: 'spacer' }), list);
+        h('p', { class: 'muted' }, 'Each webhook gets events in order, one at a time. Failed deliveries are retried with growing delays (by default for up to a day) and survive restarts; given-up ones are kept 30 days and can be retried. Delivery is at least once: X-Armada-Delivery and the event id are unique, so drop duplicates. A client\'s webhook gets only events about its own devices and must use https. After 20 deliveries in a row are given up on, a webhook is turned off.'))),
+    h('div', { class: 'spacer' }), list, detail);
 
   async function refresh() {
     const hooks = await api('GET', '/api/v1/event-hooks');
@@ -50,6 +52,10 @@ async function viewWebhooks(root) {
           ld.error ? h('div', { class: 'error' }, ld.error) : null, hk.failures > 1 ? h('div', { class: 'muted' }, `${hk.failures} failures in a row`) : null]
           : h('span', { class: 'muted' }, 'nothing sent yet')),
         h('td', { class: 'nowrap' }, h('div', { class: 'btn-row' },
+          h('button', { class: 'btn small', 'aria-expanded': String(open === hk.id), onclick: async () => {
+            open = open === hk.id ? null : hk.id;
+            await refresh();
+          } }, 'Deliveries'),
           h('button', { class: 'btn small', onclick: async () => {
             const r = await guard(() => api('POST', `/api/v1/event-hooks/${hk.id}/test`));
             if (r) toast(r.ok ? 'Test delivered' : 'Test failed: ' + r.error, !r.ok);
@@ -67,6 +73,34 @@ async function viewWebhooks(root) {
             if (await guard(() => api('DELETE', '/api/v1/event-hooks/' + hk.id), 'Deleted') !== undefined) refresh();
           } }, 'Delete'))));
     }), 'No event webhooks yet.'));
+    const hk = hooks.find(x => x.id === open);
+    if (!hk) { open = null; replace(detail); return; }
+    await renderDeliveries(hk);
+  }
+
+  // The webhook's outbox: what's waiting, retrying, given up on and sent.
+  async function renderDeliveries(hk) {
+    const sends = await api('GET', `/api/v1/event-hooks/${hk.id}/deliveries?limit=100`);
+    const dead = sends.filter(d => d.status === 'dead').length;
+    const state = d => d.status === 'dead' ? badge('dead')
+      : d.status === 'pending' ? (d.attempts ? h('span', {}, badge('retrying'), h('div', { class: 'muted' }, `${d.attempts} failed, next ${d.next_attempt_at ? fmtTime(d.next_attempt_at) : 'soon'}`)) : badge('waiting'))
+      : badge(d.status);
+    const retry = path => async () => {
+      if (await guard(() => api('POST', `/api/v1/event-hooks/${hk.id}/deliveries/${path}`), 'Sending again')) refresh();
+    };
+    replace(detail, h('div', { class: 'spacer' }), h('div', { class: 'card stack' },
+      h('h2', {}, `Deliveries to ${hk.name}`),
+      dead ? h('div', {}, h('button', { class: 'btn small', onclick: retry('retry') }, `Retry ${dead} given up on`)) : null,
+      hk.enabled ? null : h('p', { class: 'muted' }, 'This webhook is off: waiting deliveries are held, and new events are not queued for it.'),
+      table(['Event', 'State', 'Queued', 'Attempts', 'Last error', ''], sends.map(d => h('tr', {},
+        h('td', {}, h('span', { class: 'mono' }, d.event_type), h('div', { class: 'muted' }, `event ${d.event_id} · delivery ${d.id}`)),
+        h('td', {}, state(d)),
+        h('td', {}, ago(d.created_at)),
+        h('td', {}, String(d.attempts)),
+        h('td', { class: 'mono' }, d.last_error || ''),
+        h('td', {}, d.status !== 'delivered'
+          ? h('button', { class: 'btn small', onclick: retry(`${d.id}/retry`) }, d.status === 'dead' ? 'Retry' : 'Retry now') : null))),
+      'Nothing queued for this webhook in the last 3 days.')));
   }
   await guard(refresh);
   return refresh;

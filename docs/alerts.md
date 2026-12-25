@@ -12,12 +12,16 @@ page or with the CLI.
 | `site_outage` | at least N devices (default 3) **and** P% (default 50) of the devices sharing a label value (`group_by`, default `site`) have been offline for M minutes (default 5). One alert per site: usually its internet, power or proxy is down. | enough of them are back |
 | `update_failed` | an update fails or rolls back. All failures in one rollout fold into one alert. | after an hour |
 | `deployment_paused` | a rollout auto-paused (or was paused) | it is resumed or aborted |
+| `forecast` | at the current rate, a device's [disk fills, memory runs out, storage wears out or a sensor reaches 90 °C](health.md#trends) within `within_days` (default 7). `check_kinds` limits it to some of `disk_space`, `memory`, `storage`, `temperature`. Critical when it is close (disk and heat 7 days, memory 3, wear 30). | the trend stops (space freed, a program restarted) or the date moves out of the window |
+| `service_due` | [planned servicing](servicing.md) is overdue, or due within `within_days` (default 0: only what is overdue). One alert per plan and customer, however many devices. Maintenance doesn't hold it, as the work is often done in one | the work is recorded, or postponed, on every device it names |
+| `vulnerability` | devices have packages with known critical [vulnerabilities](vulnerabilities.md#alerts) that an update fixes; with `min_severity` `warning`, high ones too. One alert for what was found at the same time, however many devices, so new ones always notify. Not held by maintenance. | the last device it covers has the fixed packages |
 | `cert_expiry` | a managed certificate on a device is within N days of expiring (default 30; critical within 7) | it's renewed |
 | `server_cert_expiry` | the server's own TLS certificate is within N days of expiring (default 21; critical within 7), or devices may not trust it | it's renewed |
+| `device_identity` | a device's identity is [in question](security.md#copied-keys): two machines seem to use its key, it reports different hardware, or its key was used without the [hardware key](security.md#hardware-bound-device-keys) it is bound to (then for 24 hours after the last try). Not held by maintenance. Not for client rules. | an admin clears it |
 | `config` | a device's configuration has failed to apply, or was [changed on the device](configuration.md#drift), for at least `for_minutes` (default 10). Drift the server puts straight back doesn't fire; drift on a report-only profile, or that keeps coming back, does. Not for client rules. | it is applied again |
 
 Alerts notify when they fire and when their severity escalates. They can repeat every N minutes, and
-notify again when they resolve. Delivery is retried, and failures show up in the activity log.
+notify again when they resolve. Delivery is durable and retried; see [Delivery](#delivery).
 
 **Channels:**
 - **Webhook:** any URL, with custom headers. Set a secret and every request carries
@@ -49,6 +53,38 @@ armadactl rules create --name "Storage failing" --condition health --min-severit
 Set `-public-url` on the server so notifications link to the device page. Secrets aren't returned by
 the API.
 
+## Delivery
+
+Every notification is written to the database (the *outbox*) before anything is sent, so a
+restart, crash or full queue doesn't lose it. From there:
+
+- **Each channel gets its notifications in order**, one at a time, so "resolved" never arrives
+  before "firing". **Channels don't wait for each other:** a slow mail server holds up only its
+  own channel. Up to `-notify-workers` (default 8) channels send at once.
+- **Failed sends are retried** with exponential backoff (10 seconds, doubling, at most 30 minutes
+  apart, with ±20% jitter). Each attempt is kept with its time, duration and error.
+- **Given up on** after `-notify-max-attempts` (default 20) attempts or `-notify-max-age` (default
+  24h), whichever comes first. That is recorded in the activity log as `alert.delivery_failed`,
+  and the setup check warns. Given-up notifications are kept 30 days, delivered ones 7.
+- **Retry by hand** from **Monitoring → Notification delivery**, or
+  `armadactl notifications retry <id>`, once the channel is fixed. Someone who may edit the
+  channel can retry it; the retry is logged as `alert.delivery_retry`.
+- **The same notification isn't queued twice** while an identical one is still waiting.
+- **At least once:** a send cut short by a crash is repeated after the restart. Webhooks carry
+  `X-Armada-Delivery: <id>`, the same on every attempt at one notification, so a receiver can drop
+  repeats (PagerDuty does that by itself with `dedup_key`).
+
+```bash
+armadactl notifications list --status dead      # given up on
+armadactl notifications show 42                 # one notification and every attempt
+armadactl notifications retry 42
+```
+
+`armada_notification_queue_length`, `armada_notification_oldest_pending_seconds`,
+`armada_notification_dead_letters` and `armada_notification_attempts_total{result}` on `/metrics`
+show how delivery is doing. Test notifications (**Send test**) are sent straight away, not queued,
+so you see the error at once.
+
 ## Acknowledging alerts
 
 Acknowledge a firing alert to say someone is on it, from the **Monitoring** page or with
@@ -58,10 +94,38 @@ Acknowledge a firing alert to say someone is on it, from the **Monitoring** page
 - **Getting worse still notifies.** If the severity escalates (warning to critical), the alert
   notifies as usual and the acknowledgement is cleared.
 - `armadactl alerts unack <id>` brings repeats back.
-- **Who can acknowledge:** anyone with the operator role on the alert's device. A client operator can
-  acknowledge their own devices' alerts. Rollout alerts (`update_failed`, `deployment_paused`) need a
-  fleet-wide operator.
+- **Who can acknowledge:** anyone with the support role or above on the alert's device. A client's
+  support staff can acknowledge their own devices' alerts. Rollout alerts (`update_failed`,
+  `deployment_paused`) need the support role fleet-wide.
 - The activity log records who acknowledged an alert and their note.
+
+## Incidents
+
+When a site loses its internet, every device there goes offline at once. Armada pages for that
+**once**, as the site:
+
+- A `device_offline` alert whose device is one of a firing `site_outage`'s offline devices is
+  **grouped under it**. It is recorded (and shown, marked *grouped*), but not notified, repeated or
+  escalated on its own.
+- It is grouped only when that costs nobody a notification: the site rule belongs to the same client
+  (or both are vendor rules) and reaches every channel the device rule does, escalation steps
+  included. Otherwise both notify, as before.
+- When the site recovers, any of its devices **still** offline is notified then, on its own: that is
+  now its own problem. Devices that came back with the site resolve quietly: nobody was told about
+  them, so there is no "resolved" either.
+
+The **Incidents** card at the top of the Monitoring page (and `GET /api/v1/incidents`,
+`armadactl incidents`) groups firing alerts that are probably one problem:
+
+- a site outage with the device alerts grouped under it;
+- alerts from one rule with the same reason, started within 30 minutes of each other (the same disk
+  filling up on a batch of kiosks after a release). Reasons are compared with numbers, addresses
+  and IDs taken out, as for a rollout's failures (*Why devices failed* in [the server guide](server.md)).
+
+Each incident shows its severity, how many alerts and devices it has, which devices, and when it
+started. **Acknowledge all** acknowledges every alert in it at once (`armadactl incidents --ack KEY
+--note …`, or `POST /api/v1/alerts/ack` with the alert IDs); alerts you may not acknowledge are
+skipped with the reason.
 
 ## Maintenance
 
@@ -131,8 +195,8 @@ client's.
   (narrowed further by its own labels), however it was written.
 - **A client's alerts only go to that client's channels**, and vendor alerts only to vendor channels.
   No notification about one customer's devices can reach another customer.
-- Client rules can watch `device_offline`, `health`, `cert_expiry`, `flaky_connectivity` and
-  `site_outage` on their own devices. `update_failed` and `deployment_paused` summarise rollouts
+- Client rules can watch `device_offline`, `health`, `cert_expiry`, `flaky_connectivity`,
+  `site_outage`, `forecast`, `service_due` and `vulnerability` on their own devices. `update_failed` and `deployment_paused` summarise rollouts
   across customers, and `server_cert_expiry` is about the vendor's server, so those stay
   vendor-only.
 - Everyone with access to a client sees its rules and channels. Its operators can change them, and

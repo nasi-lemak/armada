@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
 import android.os.UserManager
@@ -24,13 +25,18 @@ import java.security.MessageDigest
  */
 class Agent private constructor(private val context: Context) {
     val prefs = Prefs(context)
+    private val journal = ActionJournal(prefs.actionJournalStore)
+    /** Set once this process has settled the actions an earlier one left unfinished. */
+    @Volatile private var recovered = false
     private val config = ConfigSync(context, prefs)
     private val dpm = context.getSystemService(DevicePolicyManager::class.java)
     private val admin = ComponentName(context, AdminReceiver::class.java)
 
-    private fun api(): ApiClient {
+    private val sessions = DeviceSession({ prefs.deviceId }, HardwareKey, { Log.i(TAG, it) }, SystemClock::elapsedRealtime)
+
+    fun api(): ApiClient {
         val url = prefs.serverUrl ?: throw IllegalStateException("server URL not configured; provision the device with the Armada QR code")
-        return ApiClient(url) { prefs.deviceKey }
+        return ApiClient(url, sessions) { prefs.deviceKey }
     }
 
     /**
@@ -39,6 +45,25 @@ class Agent private constructor(private val context: Context) {
      */
     fun waitForWake(holdSec: Int): Boolean =
         api().get("/api/v1/agent/wait?hold=$holdSec", readTimeoutMs = (holdSec + 25) * 1000).optBoolean("wake")
+
+    /** Decides whether an offered release may be installed. */
+    val releaseGate = ReleaseGate(
+        store = TrustStore(prefs.trustDir),
+        pin = { prefs.releaseRoot },
+        fetch = {
+            try {
+                api().get("/api/v1/agent/trust")
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                null // a server from before release trust
+            }
+        },
+        serverKey = { prefs.releaseSigningKey },
+        archs = Build.SUPPORTED_ABIS.map { goArch(it) }.toSet(),
+        log = { Log.i(TAG, it) },
+    )
+    /** Set once this process has asked the server for its release root and keys. */
+    @Volatile private var trustRefreshed = false
 
     val isDeviceOwner: Boolean get() = dpm.isDeviceOwnerApp(context.packageName)
 
@@ -75,6 +100,7 @@ class Agent private constructor(private val context: Context) {
         ensureEnrolled()
         confirmSelfUpdate()
         flushOutbox()
+        flushActions()
         val body = JSONObject()
             .put("info", info())
             .put("metrics", metrics())
@@ -82,6 +108,9 @@ class Agent private constructor(private val context: Context) {
             .put("health", Health.checks(context))
             .put("busy", false)
             .put("config", config.report())
+            // Actions are journaled and acknowledged, so the server may hand
+            // out an unacknowledged one again; the journal runs it once.
+            .put("capabilities", JSONArray().put("action-ack"))
         if (prefs.connFailedAttempts > 0) {
             // Tell the server how long it couldn't be reached, and why.
             body.put("connectivity", JSONObject()
@@ -120,8 +149,9 @@ class Agent private constructor(private val context: Context) {
         }
         applyPolicy()
         if (isDeviceOwner) r.optJSONObject("config")?.let { config.apply(it) }
+        refreshTrust()
         r.optJSONObject("update")?.let { Updater(context, this).apply(it) }
-        r.optJSONArray("actions")?.let { a -> for (i in 0 until a.length()) runAction(a.getJSONObject(i)) }
+        r.optJSONArray("actions")?.let { a -> receiveActions(List(a.length()) { a.getJSONObject(it) }) }
         // Key rotation: save the new key, then check in with it, which
         // retires the old one on the server.
         val newKey = r.optString("new_device_key")
@@ -129,6 +159,25 @@ class Agent private constructor(private val context: Context) {
             prefs.deviceKey = newKey
             Log.i(TAG, "device key replaced")
             if (followUp) checkIn(followUp = false)
+        }
+    }
+
+    /**
+     * Takes the server's release root as soon as there is one, not only when
+     * an update comes: from then on the server alone can't install anything.
+     */
+    private fun refreshTrust() {
+        if (trustRefreshed) return
+        try {
+            releaseGate.refresh()
+            trustRefreshed = true
+        } catch (e: TrustException) {
+            // It answered, with something this device refuses. Every update
+            // asks again; asking at every check-in wouldn't help.
+            trustRefreshed = true
+            Log.w(TAG, "release trust refused: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "release trust not refreshed; will retry", e)
         }
     }
 
@@ -209,11 +258,73 @@ class Agent private constructor(private val context: Context) {
 
     // ---- actions ----
 
-    private fun runAction(a: JSONObject) {
-        val id = a.getString("id")
-        fun result(status: String, output: String, code: Int = 0) = runCatching {
-            api().post("/api/v1/agent/actions/$id/result", JSONObject().put("status", status).put("output", output).put("exit_code", code))
+    /** Journals, acknowledges and runs the actions of a check-in response (see ActionJournal). */
+    private fun receiveActions(actions: List<JSONObject>) {
+        val got = journal.receive(actions)
+        if (got.ack.isNotEmpty()) {
+            try {
+                api().post("/api/v1/agent/actions/ack", ackBody(got.ack))
+            } catch (e: ApiException) {
+                if (e.status != 404) Log.w(TAG, "could not acknowledge actions; the server will hand them out again", e)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not acknowledge actions; the server will hand them out again", e)
+            }
         }
+        for (a in got.run) runJournaled(a)
+    }
+
+    /**
+     * Sends results not yet delivered; once per process, first settles what an
+     * earlier one left unfinished; forgets old entries.
+     */
+    private fun flushActions() {
+        if (!recovered) {
+            recovered = true
+            for (i in journal.interrupted()) {
+                if (i.rerun) {
+                    Log.i(TAG, "running an interrupted ${i.action.optString("type")} action again")
+                    runJournaled(i.action)
+                }
+            }
+            journal.notStarted().forEach { runJournaled(it) }
+        }
+        for ((id, r) in journal.unreported()) {
+            if (sendResult(id, r)) journal.reported(id)
+        }
+        journal.prune()
+    }
+
+    private fun runJournaled(a: JSONObject) {
+        val id = a.getString("id")
+        if (!journal.start(id)) {
+            sendResult(id, ActionJournal.Result("failed", "not run: the agent could not record it first", -1))
+            return
+        }
+        runAction(a) { r ->
+            journal.finish(id, r)
+            if (sendResult(id, r)) journal.reported(id)
+        }
+    }
+
+    /** True if the server has the result (or no longer knows the action: nobody to tell). */
+    private fun sendResult(id: String, r: ActionJournal.Result): Boolean = try {
+        api().post("/api/v1/agent/actions/$id/result",
+            JSONObject().put("status", r.status).put("output", r.output).put("exit_code", r.exitCode))
+        true
+    } catch (e: ApiException) {
+        Log.w(TAG, "action result for $id not accepted (${e.status})", e)
+        e.status == 404 || e.status == 400
+    } catch (e: Exception) {
+        Log.w(TAG, "action result for $id not delivered; will retry", e)
+        false
+    }
+
+    /**
+     * Runs one action. [done] journals and sends its result; for a reboot,
+     * restart or wipe that happens before the action takes effect.
+     */
+    private fun runAction(a: JSONObject, done: (ActionJournal.Result) -> Unit) {
+        fun result(status: String, output: String, code: Int = 0) = done(ActionJournal.Result(status, output, code))
         when (a.getString("type")) {
             "reboot" -> {
                 if (!isDeviceOwner) return run { result("rejected", "agent is not device owner", -1) }
@@ -315,7 +426,7 @@ class Agent private constructor(private val context: Context) {
 
     private fun metrics(): JSONObject {
         val mem = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        val fs = StatFs(context.filesDir.absolutePath)
+        val fs = StatFs(Environment.getDataDirectory().path)
         return JSONObject()
             .put("uptime_seconds", SystemClock.elapsedRealtime() / 1000)
             .put("num_cpu", Runtime.getRuntime().availableProcessors())

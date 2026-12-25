@@ -92,11 +92,11 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.store.GetDevice(ctx, a.DeviceID)
-	if err != nil || !principalFrom(ctx).sees(d) {
+	if err != nil || !principalFrom(ctx).sees(d) || !a.CreatedAt.After(principalFrom(ctx).historyFrom(d)) {
 		writeError(w, http.StatusNotFound, "action not found")
 		return
 	}
-	if !needDeviceRole(w, r, d, api.RoleOperator) {
+	if !needDeviceRole(w, r, d, api.RoleOperator) || !needDevicePermission(w, r, d, actionPermission(a.Type), api.RoleOperator) {
 		return
 	}
 	path, err := s.attachmentPath(a.ID)

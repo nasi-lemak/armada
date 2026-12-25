@@ -2,6 +2,7 @@ package server
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,13 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *Server) internalError(w http.ResponseWriter, err error) {
+	if errors.Is(err, context.Canceled) {
+		// The client went away mid-request (or the server is stopping):
+		// nothing is wrong here, and an ERROR line would say otherwise.
+		s.log.Debug("request cancelled", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "request cancelled")
+		return
+	}
 	s.log.Error("internal error", "err", err)
 	writeError(w, http.StatusInternalServerError, "internal error")
 }

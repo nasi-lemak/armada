@@ -88,31 +88,44 @@ func (s *Store) CompleteKeyRotation(ctx context.Context, newKeyHash string, now 
 	if newKeyHash == "" {
 		return nil, ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var id string
+	err := s.changeKeys(func() ([]string, string, error) {
+		var err error
+		id, err = s.completeKeyRotation(ctx, newKeyHash, now)
+		return []string{id}, newKeyHash, err
+	})
 	if err != nil {
 		return nil, err
+	}
+	return s.GetDevice(ctx, id)
+}
+
+func (s *Store) completeKeyRotation(ctx context.Context, newKeyHash string, now time.Time) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
 	}
 	defer tx.Rollback()
 	var id string
 	err = tx.QueryRowContext(ctx, `SELECT device_id FROM key_rotations WHERE new_key_hash = ? AND completed_at = 0`, newKeyHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
+		return "", ErrNotFound
 	} else if err != nil {
-		return nil, err
+		return "", err
 	}
 	// A retired device's key was destroyed; it doesn't come back this way.
 	res, err := tx.ExecContext(ctx, `UPDATE devices SET key_hash = ? WHERE id = ? AND lifecycle <> 'retired'`, newKeyHash, id)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, ErrNotFound
+		return "", ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE key_rotations SET new_key_hash = '', completed_at = ? WHERE device_id = ?`, ts(now), id); err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return "", err
 	}
-	return s.GetDevice(ctx, id)
+	return id, nil
 }

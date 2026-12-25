@@ -84,7 +84,12 @@ scrape_configs:
 | `armada_http_requests_total{method,route,code}` | Requests, by route pattern (`/api/v1/devices/{id}`, never an ID) |
 | `armada_http_request_duration_seconds{method,route}` | Response time histogram (agent long polls left out) |
 | `armada_engine_tick_duration_seconds`, `armada_engine_last_tick_time_seconds`, `armada_engine_tick_errors_total` | The rollout and alert engine |
-| `armada_notification_queue_length`, `armada_webhook_queue_length` | Alert notifications and event webhooks waiting to be sent |
+| `armada_notification_queue_length`, `armada_notification_oldest_pending_seconds` | Alert notifications waiting to be sent or retried, and how long the oldest has waited |
+| `armada_notification_dead_letters`, `armada_notification_attempts_total{result}` | Alert notifications given up on (kept 30 days), and send attempts by result (`delivered`, `retry`, `dead`) |
+| `armada_rollout_fleet_frozen`, `armada_rollout_freezes_active` | Whether every rollout is frozen, and how many freezes are in force |
+| `armada_updates_in_flight` | Devices updating now, as the [concurrency limits](server.md#rollout-freezes-and-concurrency-limits) count them |
+| `armada_webhook_queue_length`, `armada_webhook_oldest_pending_seconds` | Event webhook deliveries waiting to be sent or retried, and how long the oldest has waited |
+| `armada_webhook_dead_letters`, `armada_webhook_attempts_total{result}` | Event webhook deliveries given up on (kept 30 days), and send attempts by result |
 | `armada_database_size_bytes` | The database with its write-ahead log |
 | `armada_backup_enabled`, `armada_backup_last_success_time_seconds`, `armada_backup_last_failed` | Automatic backups |
 | `armada_tls_cert_expiry_time_seconds` | The `-tls-cert` certificate's expiry |
@@ -104,6 +109,8 @@ groups:
         expr: time() - armada_engine_last_tick_time_seconds > 600
       - alert: ArmadaBackupOverdue
         expr: armada_backup_enabled == 1 and (armada_backup_last_failed == 1 or time() - armada_backup_last_success_time_seconds > 2 * 86400)
+      - alert: ArmadaNotificationsStuck # a channel keeps failing: alerts aren't reaching people
+        expr: armada_notification_oldest_pending_seconds > 900
       - alert: ArmadaCheckinsStopped # devices exist but none are checking in
         expr: sum(armada_devices{lifecycle="active"}) > 0 and rate(armada_heartbeats_total[15m]) == 0
         for: 15m
@@ -114,6 +121,9 @@ groups:
         expr: armada_tls_cert_expiry_time_seconds - time() < 14 * 86400
       - alert: ArmadaActivityLogChanged # events were edited or removed outside Armada
         expr: armada_activity_log_intact == 0
+      - alert: ArmadaAuditCopyFailing # checkpoints or events aren't reaching their copy elsewhere
+        expr: armada_activity_log_checkpoint_export_ok == 0 or armada_syslog_forward_ok == 0
+        for: 30m
 ```
 
 ## Backups
@@ -136,9 +146,10 @@ Or take them from cron on another machine:
 set -e
 export ARMADA_SERVER=https://fleet.example.com
 export ARMADA_TOKEN=ut_...            # a personal API token of an admin user
-f=/backups/armada-$(date +%F).tar.gz
+f=/backups/armada-$(date +%F).tar.gz   # .tar.gz.age with -backup-encrypt-to
 armadactl backup -o "$f"
 armada-server -verify-backup "$f"     # restores it in a temporary directory and checks it
+                                      # (add -backup-identity KEYFILE if it's encrypted)
 find /backups -name 'armada-*.tar.gz' -mtime +30 -delete
 ```
 
@@ -148,8 +159,15 @@ find /backups -name 'armada-*.tar.gz' -mtime +30 -delete
 - **What it prints:** devices, releases, users, and a fingerprint of the signing key. That
   fingerprint should stay the same from one night to the next.
 - **When it fails:** it exits non-zero, so cron mails you.
-- **Encryption:** to keep backups encrypted at rest, pipe them through `age` or `gpg`. `armadactl backup
-  -o -` writes to stdout, and `armada-server -verify-backup -` reads from stdin.
+- **Encryption:** with `-backup-encrypt-to`, the server encrypts downloads too, not only automatic
+  backups. `armadactl backup` then writes `….tar.gz.age`; check it with
+  `armada-server -verify-backup FILE -backup-identity KEYFILE`. Keep the identity off the server, so
+  that whoever can take a backup still can't read the keys in it. Without `-backup-encrypt-to`, pipe
+  the download through `age` or `gpg`: `armadactl backup -o -` writes to stdout, and
+  `armada-server -verify-backup -` reads from stdin.
+- **Who can download one:** admins only. From the dashboard, a session must have signed in or
+  confirmed within `-step-up-window` (a backup holds the server's keys). Each download is in the
+  activity log.
 
 ## Restoring
 
@@ -191,6 +209,11 @@ docker compose up -d
 - **Anything after the backup is lost:** devices enrolled since the backup must be enrolled again,
   and releases uploaded since must be uploaded again. Devices check in and report their current
   versions, so the dashboard catches up by itself.
+- **The activity log's copies elsewhere show the gap:** checkpoints signed after the backup are in
+  the `-audit-checkpoint-dir` file and any `armadactl audit checkpoints --save` copy, but not on the
+  restored server. The server stops appending to that file and the setup check says so; `--save`
+  refuses too. That's the record of what was lost: keep both files, note the restore, and move them
+  aside so new ones start. `armadactl audit verify --checkpoints OLD-FILE` reports the lost events.
 
 **If `signing.key` is lost** (no backup could be restored): the server makes a new key, and every
 device rejects releases signed with it, because each agent remembers the key it saw at enrollment.
@@ -222,6 +245,55 @@ offline copy.
 - **Certificates on devices:** see [Certificates on devices](certificates.md). With a renewal policy,
   the only manual step is getting the client to sign the CSRs. If they're slow, the Certificates
   page shows what's waiting and since when, and the policy keeps reminding them.
+
+## Release signing keys
+
+Set up [release trust](security.md#release-trust) so the server alone can't make devices install
+something. Do the key steps on a machine that isn't the server, ideally one kept offline; the
+commands that sign only send signed documents to the server.
+
+**Once:**
+
+1. Make root keys, for example three, each kept by a different person or on a separate USB stick:
+   `armadactl trust keygen --out root1.key` (and `root2.key`, `root3.key`).
+2. Set the root, needing two of the three to sign:
+   `armadactl trust init --root-key root1.key --root-key root2.key --root-key root3.key --threshold 2`.
+   It prints the root's hash. Put it in the agent config you install with as `release_root`, so new
+   devices don't simply trust the server's first answer. Android setup QR codes made from now on pin
+   it by themselves.
+3. Say which keys may sign releases:
+   - Dashboard uploads keep working if you delegate the server's key:
+     `armadactl trust delegate --root-key root1.key --root-key root2.key --server`. Limit it to some
+     packages with `--server-packages myapp,config`.
+   - For the strictest setup, delegate only an offline release key (`armadactl trust keygen --out
+     release.key`, then `--key ci=release.key`) and upload with `armadactl releases upload
+     --signing-key release.key`. A build machine can sign with `armadactl trust sign` and hand the
+     manifest to whoever uploads (`--manifest`).
+4. `armadactl trust` (or **Releases** in the dashboard) shows the result. The setup check fails if
+   delegations are missing or expired.
+5. Make installers that don't trust the server: `armadactl installer --release-root sha256:… -o
+   install.sh` (and `--windows -o install.ps1`). Make new ones when you release a new agent; older
+   ones keep installing the version they pin, which then updates itself.
+
+**Every few months:** delegations expire (180 days by default; the setup check warns 14 days
+before). Renew with the same keys: `armadactl trust delegate --root-key root1.key --root-key
+root2.key --renew`. Devices refuse updates once they expire.
+
+**Fixing a security bug:** upload the fixed release with `--security-version` one higher than the
+last. Devices that install it refuse older releases of that package from then on.
+
+**A release key is lost or leaked:** run `trust delegate` again without it. The new list replaces
+the old one, and devices refuse the old list once they have seen the new one.
+
+**A root key is lost or leaked:** rotate while you still have enough root keys:
+`armadactl trust rotate-root --root-key root1.key --root-key root2.key --new-root-key new1.key
+--new-root-key new2.key --new-root-key new3.key --threshold 2`. The delegations are signed again with
+the new root. Devices follow the rotation at their next update. Update `release_root` in the config
+you install new devices with.
+
+**Too many root keys are lost to rotate:** there is no way back from the server. On each device,
+remove `trust.json` from the state directory and set `release_root` to the new root's hash. Android
+devices have no such way in: wipe them and set them up again with a new QR code.
 
 ## Access
 
@@ -295,30 +367,98 @@ on-prem server, the routine differs in a few ways:
 
 ## Capacity
 
-- **What one server handles:** one server with SQLite handles thousands of devices at a 30-second
-  heartbeat. See [scaling.md](scaling.md) for what to change beyond that.
-- **Measured** with 10,000 simulated devices on one machine
-  (`ARMADA_SCALE_DEVICES=10000 go test -run TestScale ./internal/server`):
+One server with SQLite handles **10,000 devices** at the default 30-second heartbeat with room to
+spare, and 25,000 without errors but with slow tails. See [scaling.md](scaling.md) for what to
+change beyond that.
 
-  | | |
-  |---|---|
-  | Heartbeats | about 850–950 a second (10,000 devices at 30 seconds need about 330); p99 under 40 ms |
-  | Overview, search, groupings | 10–25 ms |
-  | Device list, Needs attention, reports, certificates | 70–140 ms |
-  | One device, its timeline, the activity log, alerts | about 1 ms |
-  | The device list on the wire (gzip) | about 300 KB, from 10 MB of JSON |
-  | One engine tick | about 45 ms (every 10 seconds) |
+**Measured** with `tools/loadtest` ([development.md](development.md#load-test)): a real
+`armada-server` with simulated devices sending realistic check-ins (health checks, metrics,
+packages), each holding a push long-poll, a staged rollout to every device, and an operator
+reading the dashboard. Three minutes per size, on a 4-vCPU Intel Xeon at 2.1 GHz with 16 GB of
+RAM and a local SSD, with the load generator **on the same machine** (it used a fifth to a third
+of a core), so these numbers are on the pessimistic side.
 
-  The server keeps every device in memory, already decoded, so these pages don't read and decode
-  the whole table each time. Check-ins update their device in place; renames, relabels, lifecycle
-  changes, enrollments and deletions reload it (about 200 ms at 10,000 devices). It costs a few KB
-  per device.
+| Devices | Push | Heartbeats/s | Heartbeat p50 / p99 (max) | Errors | Device list p99 | Server CPU | Peak RSS | Database |
+|---|---|---|---|---|---|---|---|---|
+| 1,000 | yes | 33 | 1.4 / 3.9 ms (161 ms) | 0 | 24 ms | 9% | 118 MB | 6.7 MB |
+| 5,000 | yes | 166 | 1.2 / 11 ms (680 ms) | 0 | 130 ms | 35% | 402 MB | 15 MB |
+| 8,000 | yes | 266 | 1.0 / 14 ms (1.1 s) | 0 | 293 ms | 46% | 736 MB | 22 MB |
+| 10,000 | no | 333 | 1.1 / 15 ms (392 ms) | 0 | 343 ms | 49% | 409 MB | 26 MB |
+| 25,000 | no | 833 | 1.5 / 1,392 ms (2.7 s) | 0 | 648 ms | 111% | 1.4 GB | 58 MB |
 
+CPU is of one core (100% = one core busy). "Device list" is the dashboard's full device list. In
+three minutes a rollout reaches its first stages only: stages advance on evidence and soak time,
+not load.
+
+- **Up to 10,000 devices:** check-ins answer in a millisecond or two, and 99% within 15 ms.
+- **25,000 devices** (the row above is from before the P6 changes below): 99% of check-ins now
+  answer within 21–626 ms, with no errors. Check-ins still queue for the database's one writer, so
+  the slowest 1% varies from run to run; devices retry, and a 30-second heartbeat has room for
+  that. [scaling.md](scaling.md) says what comes next.
+
+**25,000 devices before and after P6** (same machine, the build before and after, alternating, three
+two-minute runs each, no push, a rollout to every device; ranges are over the three runs):
+
+| | Before | After |
+|---|---|---|
+| Heartbeat p50 | 1.4–1.9 ms | 0.9–1.0 ms |
+| Heartbeat p95 | 18–558 ms | 6–12 ms |
+| Heartbeat p99 | 655–2,615 ms | 21–626 ms |
+| Heartbeat max | 1.5–5.0 s | 0.3–1.7 s |
+| Update report p99 | 104–747 ms | 9–11 ms |
+| Dashboard device list p99 | 623–1,153 ms | 578–709 ms |
+| Server CPU | 103–119% | 88–99% |
+| Peak RSS | 0.9–2.4 GB | 411–447 MB |
+| Database (with its WAL) | 58 MB | 70 MB |
+
+What changed: device keys are checked in memory; reads run on 4 read-only connections beside the
+writer; a check-in writes its device row and health together and takes the writer for fewer steps;
+and a rollout stage that has just started is sized once instead of by every check-in arriving
+meanwhile (at 25,000 devices that was hundreds at once, each copying every device: the multi-second
+stalls and the 2.4 GB). The database is larger by the WAL left from enrollment, which the read
+connections keep SQLite from reusing at once; it is capped back to 16 MB when reused.
+- **Push connections** each hold a socket: the server needs an open-file limit well above the
+  number of devices. `deploy/armada-server.service` and `deploy/docker-compose.yml` set 65,536;
+  set it yourself elsewhere (`docker run --ulimit nofile=65536`). The test machine's limit
+  (20,000, shared with the load generator's sockets) capped push runs at 8,000 devices.
+- **Memory** grows with push connections (roughly 50 KB each, measured) and with the device list (a few KB
+  per device).
 - **Fleet-wide pages cost the most.** Each open dashboard tab refreshes its page every 10 seconds.
   *Needs attention* refreshes once a minute. With many people watching a large fleet, give the
-  server a couple of cores. Run the test above on your own hardware to see where you stand, and watch
-  `armada_http_request_duration_seconds` in [Prometheus](#prometheus).
+  server a couple of cores. Run the load test on your own hardware to see where you stand, and
+  watch `armada_http_request_duration_seconds` in [Prometheus](#prometheus).
+- **What the measurements changed:**
+  - Push long-polls used to end within the same second for every device, so a fleet that
+    connected together (after a restart) reconnected together every 50 seconds. Holds now vary
+    by up to a quarter.
+  - The in-memory device list was locked while a check-in waited for the database; now it is
+    locked only to install the change.
+  - SQLite parsed every query's SQL each time, a fifth of the CPU and all of it while holding the
+    database. Statements are now prepared once per connection.
+  - At 8,000 devices with push, these took check-in p99 from 551 ms to 14 ms and the dashboard
+    summary's p99 from 2.2 s to under 1 s.
 - **Disk growth comes from:**
   - artifacts (delete old releases you no longer deploy);
   - history (`-history-retention`, 90 days by default);
   - the activity log (`-event-retention`, 30 days by default; `8760h` keeps a year for audits).
+
+### Diagnosing slowness
+
+Start the server with `-debug-listen 127.0.0.1:6060` and reach it through an SSH tunnel. It serves
+Go's profiler, without authentication, so it refuses any address but a loopback one. It also
+records where requests wait on locks. Then, from your machine:
+
+```bash
+ssh -L 6060:127.0.0.1:6060 fleet.example.com
+```
+
+```bash
+go tool pprof -top http://127.0.0.1:6060/debug/pprof/profile?seconds=30
+```
+
+```bash
+go tool pprof -top http://127.0.0.1:6060/debug/pprof/block
+```
+
+`profile` shows where CPU time goes; `block` and `mutex` show what requests wait for. Attach the
+files (`curl -o cpu.pprof …`) to a bug report. Turn it off again when you're done.

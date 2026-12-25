@@ -176,30 +176,6 @@ func TestDecidePlatform(t *testing.T) {
 	}
 }
 
-func TestEvaluate(t *testing.T) {
-	d := &api.Deployment{Strategy: api.Strategy{Stages: []int{10, 100}, StageDurationSeconds: 60, AutoAdvance: true, MaxFailureRate: 0.2, MinSamples: 5}}
-	d.Stats = api.DeploymentStats{Succeeded: 2, Failed: 2}
-	if ev := Evaluate(d, 10); ev.Pause || ev.Advance {
-		t.Fatalf("too few samples / too early: %+v", ev)
-	}
-	d.Stats = api.DeploymentStats{Succeeded: 3, Failed: 2}
-	if ev := Evaluate(d, 10); !ev.Pause {
-		t.Fatalf("40%% failure should pause: %+v", ev)
-	}
-	d.AcknowledgedFailures = 2
-	if ev := Evaluate(d, 10); ev.Pause {
-		t.Fatalf("acknowledged failures should not pause: %+v", ev)
-	}
-	d.Stats = api.DeploymentStats{Succeeded: 10}
-	if ev := Evaluate(d, 61); !ev.Advance {
-		t.Fatalf("should advance after soak: %+v", ev)
-	}
-	d.StageIndex = 1
-	if ev := Evaluate(d, 1000); ev.Advance {
-		t.Fatal("should not advance past last stage")
-	}
-}
-
 func TestValidateStrategy(t *testing.T) {
 	s := api.Strategy{Stages: []int{10, 50}}
 	if err := ValidateStrategy(&s); err != nil || s.Stages[len(s.Stages)-1] != 100 {

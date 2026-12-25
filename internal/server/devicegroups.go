@@ -154,6 +154,12 @@ func (s *Server) groupUsers(r *http.Request, id string) ([]string, error) {
 			out = append(out, "maintenance "+m.Name)
 		}
 	}
+	plans, _ := s.store.ListServicePlans(ctx)
+	for _, p := range plans {
+		if p.Selector.Group == id {
+			out = append(out, "service plan "+p.Name)
+		}
+	}
 	return out, nil
 }
 

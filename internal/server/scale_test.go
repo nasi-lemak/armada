@@ -113,6 +113,30 @@ func TestScale(t *testing.T) {
 	beatTime := time.Since(start)
 	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
 
+	// Three service plans for every device, each serviced once.
+	for _, name := range []string{"Clean", "Inspect", "Replace the battery"} {
+		var p api.ServicePlan
+		if code := call(t, ts, admin, "POST", "/api/v1/service-plans", api.ServicePlan{Name: name, Enabled: true, Every: 6, Unit: "months"}, &p); code != 201 {
+			t.Fatalf("service plan: %d", code)
+		}
+		start = time.Now()
+		for i := 0; i < n; i += maxServiceDevices {
+			req := api.CreateServiceRecordRequest{PlanID: p.ID, Date: time.Now().UTC().AddDate(0, 0, -100-i/100).Format(time.DateOnly)}
+			for _, d := range devs[i:min(n, i+maxServiceDevices)] {
+				req.DeviceIDs = append(req.DeviceIDs, d.id)
+			}
+			if code := call(t, ts, admin, "POST", "/api/v1/service-records", req, nil); code != 201 {
+				t.Fatalf("service records: %d", code)
+			}
+		}
+		t.Logf("  %d service records in %s", n, time.Since(start).Round(time.Millisecond))
+	}
+	var chans []api.NotificationChannel
+	call(t, ts, admin, "GET", "/api/v1/channels", nil, &chans)
+	if code := call(t, ts, admin, "POST", "/api/v1/alert-rules", api.AlertRule{Name: "Servicing", Enabled: true, Condition: api.ConditionServiceDue, Channels: []string{chans[0].ID}}, nil); code != 201 {
+		t.Fatalf("service rule: %d", code)
+	}
+
 	lastSize := 0
 	time1 := func(path string, view string) time.Duration {
 		best := time.Hour
@@ -153,7 +177,8 @@ func TestScale(t *testing.T) {
 		{"/api/v1/events?limit=100", ""}, {"/api/v1/events?limit=100", "customer=acme"}, {"/api/v1/search?q=dev-0123", ""},
 		{"/api/v1/devices/" + devs[n/2].id, ""}, {"/api/v1/devices/" + devs[n/2].id + "/timeline", ""}, {"/api/v1/certificates", ""},
 		{"/api/v1/alerts", ""}, {"/api/v1/groupings", ""}, {"/api/v1/history/fleet", ""}, {"/api/v1/reports?period=last-7d", ""},
-		{"/api/v1/site/snapshot", ""},
+		{"/api/v1/site/snapshot", ""}, {"/api/v1/attention", ""}, {"/api/v1/servicing", ""}, {"/api/v1/servicing?state=all", "customer=acme"}, {"/api/v1/service-plans", ""},
+		{"/api/v1/devices/" + devs[n/2].id + "/servicing", ""},
 	} {
 		d := time1(c.path, c.view)
 		t.Logf("  %-55s %-15s %8s %8.1f KiB on the wire", c.path, c.view, d.Round(100*time.Microsecond), float64(lastSize)/1024)

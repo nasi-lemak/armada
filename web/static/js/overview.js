@@ -50,7 +50,8 @@ function insightsSection() {
     if (!force && Date.now() - loadedAt < 60_000) return;
     loadedAt = Date.now();
     const my = ++seq;
-    const ins = await api('GET', '/api/v1/insights?range=' + range).catch(() => null);
+    const [ins, fc] = await Promise.all([api('GET', '/api/v1/insights?range=' + range).catch(() => null),
+      api('GET', '/api/v1/forecasts').catch(() => null)]);
     if (!ins || my !== seq) return;
 
     // Software.
@@ -100,7 +101,57 @@ function insightsSection() {
       off.length ? [h('div', { class: 'insight-sub' }, h('strong', {}, `Offline now: ${off.length}`)),
         h('ul', { class: 'mini-list' }, off.slice(0, 6).map(o => h('li', {}, devLink(o.id, o.name), h('span', { class: 'muted' }, ' · last seen ' + ago(o.since)))),
           more(off.length - 6, '#/devices?status=offline', 'offline devices'))] : null);
-    replace(body, sw, certs, conn);
+    // Forecasts: rising toward a limit at the current rate.
+    const fs = fc ? fc.forecasts : [];
+    const soon = fs.filter(f => f.severity === 'critical').length;
+    const trends = h('div', { class: 'card insight', 'data-insight': 'forecasts' },
+      h('h3', {}, 'Predicted to fail'),
+      h('div', { class: 'insight-big ' + (soon ? 'bad' : fs.length ? 'warn' : 'ok') }, fs.length ? plural(fs.length, 'forecast') : 'Nothing heading for a limit'),
+      h('div', { class: 'muted' }, fs.length ? `at the current rate${soon ? ` · ${soon} within days` : ''}` : 'disk, memory, storage wear and temperature, from the last 14 days'),
+      fs.length ? h('ul', { class: 'mini-list' }, fs.slice(0, 8).map(f => forecastItem(f)), more(fs.length - 8, null, 'forecasts')) : null);
+    replace(body, sw, certs, conn, trends);
+  }
+  return { el, load };
+}
+
+// forecastItem is one line of a forecast list: device, check, what and when.
+function forecastItem(f, noDevice) {
+  const unit = u => u && u[0] === '%' ? '%' : ' ' + (u || '');
+  return h('li', { 'data-forecast': f.check },
+    noDevice ? null : [h('a', { href: '#/devices/' + f.device_id }, f.device_name), ' '],
+    h('span', { class: 'mono' }, f.check), ': ', h('strong', {}, f.what), ' in ', h('strong', {}, forecastDays(f.days)), ' ', badge(f.severity),
+    h('div', { class: 'muted small' }, `${f.current}${unit(f.unit)} now, rising ${f.rate_per_day}${unit(f.unit)} a day · based on ${forecastDays(f.basis_days)} · about ${new Date(f.at).toLocaleDateString()}`));
+}
+
+function forecastDays(d) { return d < 1 ? 'under a day' : Math.round(d) === 1 ? '1 day' : Math.round(d) + ' days'; }
+
+// actionList answers the overview's first questions: what is broken,
+// which customers it touches, what waits for approval and what to do next
+// (GET /api/v1/attention). Most urgent first; the severity is written out,
+// not only coloured.
+function actionList() {
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  const el = h('section', { class: 'card mb', 'aria-label': 'What needs attention', 'data-section': 'actions' });
+  async function load() {
+    const a = await api('GET', '/api/v1/attention').catch(() => null);
+    if (!a) return;
+    // Backups have their own callout with a "Back up now" button.
+    const items = a.items.filter(it => it.kind !== 'backup');
+    const head = h('div', { class: 'page-head' }, h('h2', {}, 'What needs attention'),
+      h('span', { class: 'muted small' }, 'checked ' + ago(a.checked_at)));
+    if (!items.length) {
+      replace(el, head, h('p', { class: 'attn-clear' }, badge('ok'), ' Nothing needs anyone right now: no alerts firing, every device online and healthy, no rollout waiting or stuck.'));
+      return;
+    }
+    const row = it => attentionRow(it, a.customer_label);
+    const custs = a.customers.slice(0, 8);
+    replace(el, head,
+      h('ul', { class: 'attn-list' }, items.map(row)),
+      custs.length > 1 ? h('details', { class: 'mt' }, h('summary', {}, `Affected ${a.customer_label || 'customer'}s (${a.customers.length})`),
+        table([cap(a.customer_label || 'customer'), 'Active devices', 'Offline', 'Critical health', 'Alerts firing', 'Identity in question'],
+          custs.map(c => h('tr', {},
+            h('td', {}, c.customer ? h('a', { href: '#/devices?q=' + encodeURIComponent(a.customer_label + '=' + c.customer) }, c.customer) : h('span', { class: 'muted' }, '(no customer)')),
+            h('td', {}, c.devices), h('td', {}, c.offline), h('td', {}, c.health_critical), h('td', {}, c.alerts), h('td', {}, c.identity))))) : null);
   }
   return { el, load };
 }
@@ -116,12 +167,14 @@ async function viewOverview(root) {
   const backupWarning = h('div', {});
   const setupNotice = h('div', {});
   const attention = insightsSection();
+  const actions = actionList();
   const viewName = sortedEntries(view).map(([, v]) => v).join(' · ');
   append(root,
     pageHead(viewName ? viewName : 'Fleet overview', viewName ? 'Only these devices: ' + viewText().replace(/;/g, ', ') : null),
     certWarning,
     backupWarning,
     setupNotice,
+    actions.el,
     stats,
     attention.el,
     fleetHist.el,
@@ -146,6 +199,7 @@ async function viewOverview(root) {
   async function refresh() {
     if (fleetWide()) fleetHist.load();
     attention.load();
+    actions.load();
     const [sum, active, events] = await Promise.all([
       api('GET', '/api/v1/summary'),
       fleetWide() ? api('GET', '/api/v1/deployments?status=scheduled,running,paused') : [],

@@ -132,6 +132,13 @@ func (s *Server) verifyEnrollment(ctx context.Context, req *api.EnrollRequest) (
 		policy.AllowedSigners = app.Signers
 	}
 	res, err := s.verifier.Verify(chain, policy)
+	if err != nil && !s.cfg.Android.RequireAttestation {
+		// An emulator or a development device attests with a key Google
+		// doesn't vouch for. Leaving the attestation out would be accepted
+		// here, so a failed one is worth the same: nothing.
+		s.log.Warn("Android device enrolling without a valid attestation (-android-allow-unattested); it can't get licenses", "err", err)
+		return nil, "", nil
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", errAttestation, err)
 	}
@@ -370,6 +377,7 @@ type provisioningResponse struct {
 	Payload     string   `json:"payload"`
 	QRPNG       string   `json:"qr_png"` // base64 PNG
 	DownloadURL string   `json:"download_url"`
+	ReleaseRoot string   `json:"release_root,omitempty"` // the root's hash the device pins
 	Warnings    []string `json:"warnings,omitempty"`
 }
 
@@ -409,16 +417,26 @@ func (s *Server) handleProvisioning(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(s.cfg.Android.AdminReceiver, ".") {
 		component = pkg + "/" + pkg + s.cfg.Android.AdminReceiver
 	}
+	// Pin the current release root: the device then never takes another
+	// one the server might offer it first.
+	root := ""
+	extras := map[string]string{"server_url": base, "enrollment_token": req.EnrollmentToken}
+	t, err := s.loadTrust(ctx)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	if n := len(t.bundle.Roots); n > 0 {
+		root = t.bundle.Roots[n-1].Hash()
+		extras["release_root"] = root
+	}
 	payload := map[string]any{
 		"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME":            component,
 		"android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": download,
 		"android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM":        base64.RawURLEncoding.EncodeToString(sum),
 		"android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED":          true,
 		"android.app.extra.PROVISIONING_SKIP_ENCRYPTION":                        false,
-		"android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE": map[string]string{
-			"server_url":       base,
-			"enrollment_token": req.EnrollmentToken,
-		},
+		"android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE":                    extras,
 	}
 	if req.WifiSSID != "" {
 		payload["android.app.extra.PROVISIONING_WIFI_SSID"] = req.WifiSSID
@@ -441,7 +459,7 @@ func (s *Server) handleProvisioning(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	res := provisioningResponse{Payload: string(js), QRPNG: base64.StdEncoding.EncodeToString(png), DownloadURL: download}
+	res := provisioningResponse{Payload: string(js), QRPNG: base64.StdEncoding.EncodeToString(png), DownloadURL: download, ReleaseRoot: root}
 	if !strings.HasPrefix(base, "https://") {
 		res.Warnings = append(res.Warnings, "The server URL is not HTTPS. Use HTTPS in production so the agent download and enrollment token are protected in transit.")
 	}
@@ -475,9 +493,15 @@ func (s *Server) newestRelease(r *http.Request, pkg, osName string) (*api.Releas
 	if channel == "" {
 		channel = "stable"
 	}
+	// A version picks that release whatever its channel (a pinned installer
+	// asks for the version its checksums are for).
+	version := r.URL.Query().Get("version")
 	var best *api.Release
 	for _, rel := range rels {
-		if rel.Channel != channel || !rollout.PlatformMatches(rel, dev) {
+		if !rollout.PlatformMatches(rel, dev) {
+			continue
+		}
+		if version != "" && rel.Version != version || version == "" && rel.Channel != channel {
 			continue
 		}
 		if best == nil || rollout.Compare(rel.Version, best.Version) > 0 {

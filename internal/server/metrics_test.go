@@ -106,6 +106,9 @@ func TestMetrics(t *testing.T) {
 		`armada_alerts_firing{severity="critical"} 0`,
 		`armada_backup_enabled 0`,
 		`armada_push_connections 0`,
+		`armada_rollout_freezes_active 0`,
+		`armada_rollout_fleet_frozen 0`,
+		`armada_updates_in_flight 0`,
 		`# TYPE armada_http_request_duration_seconds histogram`,
 	} {
 		if !strings.Contains(body, want+"\n") {

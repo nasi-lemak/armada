@@ -56,6 +56,9 @@ It has three parts, all in Go with no external services:
   (`02:00-05:00`, the agent's `maintenance_window`).
 - **Maintenance mode.** Put devices into planned maintenance, one-off or recurring: their alerts are
   held and rollouts skip them. Firing alerts can be **acknowledged**, which stops repeat notifications.
+- **Planned servicing.** Say which devices need cleaning, inspecting or a part replaced, and how
+  often. Armada lists what is due and overdue, alerts and reports on it, and keeps each device's
+  service history with checklist results, plus warranty dates.
 - **Device lifecycle.** Track spares and devices in repair, swap a broken device for a spare in one
   step (RMA), and retire devices for good while keeping their history.
 - **Bulk operations.** Reboot, run a command, relabel, change channel, start maintenance or change
@@ -71,14 +74,40 @@ It has three parts, all in Go with no external services:
   page, or have them emailed every week or month.
 - **Remote actions, in seconds.** Reboot, restart the agent, run a command, or ask for a check-in.
   Each agent holds a long-poll connection, so actions reach it within a second or two, even behind
-  NAT, without opening ports. `exec` is off by default and each device opts in.
+  NAT, without opening ports. `exec` is off by default and each device opts in. A dropped
+  connection neither loses an action nor runs it twice; one that can't be delivered expires
+  ([action delivery](docs/api.md#action-delivery)).
 - **Remote logs.** Fetch recent systemd journal lines (any unit) or named log files from a device,
   filtered by time and text, from the dashboard or `armadactl devices logs`. A **support bundle**
   (device → Support bundle, or `armadactl devices bundle`) puts a device's record, events, alerts,
   updates, configuration, outages, health history and recent logs into one zip to hand to support.
+- **Remote support tunnels** ([details](docs/tunnels.md)). SSH, RDP or a device's local web UI
+  through the server (`armadactl tunnel`), with no inbound port on the device. Opt-in on the
+  server and per device (`tunnel_targets`), limited in time, every one in the activity log.
+- **Vulnerability inventory** ([details](docs/vulnerabilities.md)). Linux agents report their OS
+  packages (dpkg, apk, rpm); the server matches them against OSV records
+  (Debian, Ubuntu, Alpine, AlmaLinux, Rocky Linux) and lists which devices have which known
+  vulnerabilities, and the version that fixes each. The records are imported offline, or downloaded
+  daily if you turn that on. An alert rule tells you about new serious ones.
+- **Predicted failures** ([details](docs/health.md#trends)). From the health history: which disks will
+  fill, which programs leak memory, which SSDs wear out and which devices run hotter, with a date,
+  on the overview, in alerts and in `armadactl forecasts`.
+- **Structured deployments** ([details](docs/agent.md#structured-deployments-no-scripts)). For a
+  tarball, zip or binary: unpack into a release folder, switch a link, restart, health-check, and
+  switch back on failure, with no scripts to write.
 - **Delta updates.** Devices download only the parts of a release that differ from the version they
   have (content-defined chunks), from any older version, with no diffs to prepare. Resumable full
   downloads for everything else.
+- **Configuration as a file** ([details](docs/declarative.md)). Alert rules, channels, device groups,
+  configuration profiles, monitors and other settings in a JSON file under version control:
+  `armadactl plan` shows the difference, `armadactl apply` makes it, `armadactl export` writes the
+  file from a server. Secrets come from environment variables.
+- **Site caches** ([details](docs/artifact-caches.md)). An agent at a site can keep release files for
+  the devices near it, so each file crosses a slow link once. Devices check every file against the
+  signed release and fall back to the server.
+- **Air-gapped sites** ([details](docs/sites.md#releases-for-air-gapped-sites)). `armadactl bundle`
+  carries signed releases and your release trust to a server with no connection, in one file. The
+  file is checked against the root that server trusts before anything is imported.
 - **Activity log** of enrollments, updates, failures, pauses and actions, with who did each:
   - filter by type, who did it, text and dates;
   - export as CSV;
@@ -101,7 +130,8 @@ It has three parts, all in Go with no external services:
     Nagios-style command.
 - **Alerts** to any webhook (with a body template and signature, for PagerDuty, Teams, Opsgenie and
   similar), Slack or email. They cover devices going offline, unhealthy checks, failed updates and paused
-  rollouts.
+  rollouts. Notifications are kept in the database until delivered, retried with backoff, and can be
+  retried by hand if a channel was down for long ([delivery](docs/alerts.md#delivery)).
 - **BLE and other peripherals** ([details](docs/peripherals.md)): any agent can be a
   gateway that discovers nearby devices and rolls out their firmware. Drivers exist for MCUboot/Zephyr,
   Nordic DFU, or your own tool.
@@ -193,12 +223,18 @@ writes the config and starts the agent. Without those variables, write `/etc/arm
 yourself and run `systemctl start armada-agent`.
 
 The script downloads the newest agent for the device's system and architecture (upload a release for
-each: `--os darwin`, `--os windows`), verifies its checksum, writes the config and starts the agent
+each: `--os darwin`, `--os windows`), verifies its checksum against the one the server sends, writes the config and starts the agent
 as a service that runs at boot and is restarted if it stops. The dashboard's **Enrollment** page shows
 these commands, filled in, when you create a token. Running the script again updates the agent and
 keeps the config. If a device doesn't show up, run `sudo armada-agent doctor` on it: it checks the
 config, enrollment, reaching the server, its certificate and the clock, and says what to fix
 (see [checking a device's setup](docs/agent.md#checking-a-devices-setup)).
+
+Because that script and its checksum come from the server, a compromised server could install
+something else. Once you've set up [release trust](docs/security.md#release-trust), use
+`armadactl installer --release-root sha256:… -o install.sh` instead: it checks the signed agent
+builds against your root and writes a script with the version and checksums pinned
+([installing devices](docs/security.md#installing-devices)).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -252,7 +288,10 @@ auto/manual advance, the failure threshold, and whether downgrades are allowed.
 How devices are chosen:
 
 - A device is in the current stage if `hash(deployment, device) mod 100` is below the
-  stage percentage.
+  stage percentage (widened on small fleets so each stage has at least one device).
+- A stage advances only on evidence: after its soak time, at least one device in it must have
+  installed the release and nobody it was offered to may still be mid-install. See
+  [rollout progression](docs/server.md#rollout-progression) for the gates and the admin override.
 - When several deployments target the same package, the **newest one that includes the
   device in its current stage wins**. A new canary never fights an older full rollout, and
   a rollback deployment takes precedence over the release it replaces.
@@ -264,7 +303,7 @@ Deployment lifecycle:
 ```
 scheduled ──(start time, or resume)──▶ running
 running ──(failure rate > limit)──▶ paused ──resume──▶ running
-   │  advance (soak time elapsed, or manual)                │
+   │  advance (soak time elapsed and gates pass, or manual) │
    └──────────────▶ complete / abort ◀──────────────────────┘
 ```
 
@@ -315,11 +354,16 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Android devices](docs/android.md) | Android devices you ship to customers: silent app updates, device-bound licenses, provisioning |
 | [Health monitoring](docs/health.md) | Built-in health checks and program monitors |
 | [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates, drift |
-| [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), acknowledging, maintenance, alerts for client accounts |
+| [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), delivery and retries, acknowledging, maintenance, alerts for client accounts |
+| [Planned servicing](docs/servicing.md) | Service plans, what is due, checklists, service history, warranties |
 | [Device inventory](docs/inventory.md) | Serials, asset tags, locations, device groups, pre-registration, CSV import and export, QR labels |
 | [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |
 | [Device lifecycle](docs/lifecycle.md) | Spares, repair, RMA replacement, retirement |
+| [Remote support tunnels](docs/tunnels.md) | SSH, RDP or a local web UI on a device through the server, opt-in and audited |
+| [Configuration as a file](docs/declarative.md) | Plan, apply and export alert rules, channels, groups, profiles and other settings as JSON |
+| [Site caches](docs/artifact-caches.md) | Release files kept at a site for the devices there |
+| [Vulnerability inventory](docs/vulnerabilities.md) | OS packages on Linux devices matched against OSV data, downloaded automatically or imported offline; alerts for new serious ones |
 | [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |
 | [Certificates on devices](docs/certificates.md) | Certificates on devices: inventory, renewal, policies |
 | [Customer reports](docs/reports.md) | Customer reports: availability, software, certificates, disconnections |
@@ -334,6 +378,8 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Operations runbook](docs/operations.md) | Runbook: monitoring, the setup check, backups, restoring, upgrades, incidents, capacity |
 | [Pilot checklist](docs/pilot.md) | Checklist for a pilot on real devices |
 | [Scaling and high availability (design)](docs/scaling.md) | Beyond one server |
+| [Production readiness](docs/production-readiness.md) | An honest verdict per area, and the deployment checklist |
+| [Final audit (December 2026)](docs/final-audit.md) | Where the hardening programme left Armada: scenarios, evidence, risks, decisions for the owner |
 
 ## Limitations and next steps
 

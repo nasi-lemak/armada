@@ -3,30 +3,149 @@ name: Platforms
 # Installs the agent on real Windows, macOS and Linux machines with the
 # installers customers use (install.ps1 + Windows service, install.sh +
 # launchd, install.sh + systemd), then checks it enrolls, restarts from the
-# dashboard and updates itself (internal/platformtest).
+# dashboard and updates itself (internal/platformtest). On Linux it does it
+# again with the hardened systemd profile and checks the sandbox holds, and
+# with an agent that runs as an ordinary user (alone and with the sandbox).
 #
-# It runs only when started by hand (Actions -> Platforms -> Run workflow),
-# e.g. before a release: macOS and Windows minutes cost more.
+# A release that crashes on start is also rolled out, and must be rolled back
+# by the supervisor. Each machine also runs the whole Go test suite, so the
+# agent's tests run natively on macOS, Windows and arm64. With legacy_ref,
+# the first agent is built from that commit, to check an older agent updates
+# into the current one.
+#
+# It runs for every change to the code on main, weekly (the machines and
+# emulators change under us), and by hand for a branch or before a release
+# (Actions -> Platforms -> Run workflow). It takes up to an hour, so it isn't
+# a check on every pull request; CI is.
+#
+# The Android jobs run the Android agent on an emulator, on the oldest
+# Android it supports up to a current one (scripts/android-emulator.sh).
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "web/static/**", "web/e2e/**"]
+  schedule:
+    - cron: "43 3 * * 3"
   workflow_dispatch:
+    inputs:
+      legacy_ref:
+        description: Build the first agent from this commit (e.g. the last release) to test upgrading from it
+        required: false
+        default: ""
+      only:
+        description: What to run
+        type: choice
+        options: [everything, machines, android]
+        default: everything
 
 permissions:
   contents: read
 
+# A newer change on main replaces the run for the one before. Runs started by
+# hand never cancel each other.
+concurrency:
+  group: platforms-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   install:
-    name: Install on ${{ matrix.os }}
+    name: Install on ${{ matrix.os }}${{ matrix.profile == 'hardened' && ' (hardened profile)' || '' }}${{ matrix.agent_user && ' (agent not root)' || '' }}
+    if: inputs.only != 'android'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        profile: [full]
+        # Named here so that the entries below with a user are jobs of their
+        # own: otherwise they are merged into the ones above.
+        agent_user: [""]
+        include:
+          # Linux on ARM (Raspberry Pi class devices, gateways).
+          - os: ubuntu-24.04-arm
+            profile: full
+          # The same checks with the agent in the hardened systemd sandbox,
+          # plus checks that the sandbox holds.
+          - os: ubuntu-latest
+            profile: hardened
+          # An agent that runs as an ordinary user, and goes back to root.
+          - os: ubuntu-latest
+            profile: full
+            agent_user: armada-agent
+          - os: ubuntu-latest
+            profile: hardened
+            agent_user: armada-agent
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # legacy_ref may be any commit
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Hardware keys (docs/security.md): on Linux a software TPM behind the
+      # kernel's driver if the machine has none; on Windows only what is there.
+      - name: Give the machine a TPM
+        if: runner.os == 'Linux' && !inputs.legacy_ref
+        run: scripts/vtpm.sh && echo ARMADA_PLATFORM_HARDWARE_KEY=1 >> "$GITHUB_ENV"
+      - name: Look for a TPM
+        if: runner.os == 'Windows' && !inputs.legacy_ref
+        shell: pwsh
+        run: |
+          Get-Tpm | Format-List
+          if ((Get-Tpm).TpmReady) { 'ARMADA_PLATFORM_HARDWARE_KEY=1' >> $env:GITHUB_ENV }
+          else { '::notice::this Windows machine has no TPM: hardware keys were not tested on it' }
       - name: Install, restart and update the agent
         env:
           ARMADA_PLATFORM_TEST: install
+          ARMADA_PLATFORM_LEGACY_REF: ${{ inputs.legacy_ref }}
+          ARMADA_PLATFORM_PROFILE: ${{ matrix.profile }}
+          ARMADA_PLATFORM_AGENT_USER: ${{ matrix.agent_user }}
         run: go test -count=1 -v -timeout 20m -run TestPlatform ./internal/platformtest
+      - name: All Go tests on this machine
+        if: always() && matrix.profile == 'full' && !matrix.agent_user
+        shell: bash
+        run: go test -count=1 -timeout 30m ./...
+      - name: Windows checks, an exe installer and tunnels
+        if: always() && runner.os == 'Windows'
+        shell: bash # stops at the first failing command (pwsh would report only the last)
+        run: |
+          go test -count=1 -v -run 'TestWindowsChecksLive|TestExeInstallerLive|TestTunnelEndToEnd|TestTunnelRefusedByDevice' ./internal/agent
+          go test -count=1 -v -run TestTunnelCommand ./cmd/armadactl
+
+  android:
+    name: Android emulator (API ${{ matrix.api }})
+    if: inputs.only != 'machines'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 31, 33, 35, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build the agent and test apps
+        run: scripts/android-emulator.sh build
+      - name: Let the emulator use KVM
+        run: sudo chmod 666 /dev/kvm
+      - name: Start the emulator
+        run: scripts/android-emulator.sh start ${{ matrix.api }}
+      - name: Enroll, install, refuse, update and restart
+        run: scripts/android-emulator.sh test
+      - name: Device log
+        if: failure()
+        run: scripts/android-emulator.sh log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-emulator-${{ matrix.api }}
+          path: |
+            bin/android-test/logcat.txt
+            bin/android-test/emulator.log

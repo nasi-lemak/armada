@@ -2,6 +2,7 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 )
@@ -87,5 +88,23 @@ func TestLogsActionValidation(t *testing.T) {
 	var wr api.WakeResponse
 	if code := call(t, ts, admin, "POST", "/api/v1/devices/"+er.DeviceID+"/wake", nil, &wr); code != 200 || wr.Connected {
 		t.Fatalf("wake offline device: %d %+v", code, wr)
+	}
+}
+
+// Long-polls end at different times, so devices that reconnected together
+// (after a restart or an outage) spread out instead of reconnecting in the
+// same second every hold.
+func TestHoldJitter(t *testing.T) {
+	const hold = 50 * time.Second
+	lo, hi := hold, time.Duration(0)
+	for range 2000 {
+		h := holdJitter(hold)
+		if h < hold*3/4 || h > hold {
+			t.Fatalf("hold %s outside [%s, %s]", h, hold*3/4, hold)
+		}
+		lo, hi = min(lo, h), max(hi, h)
+	}
+	if hi-lo < 10*time.Second {
+		t.Fatalf("holds span only %s–%s", lo, hi)
 	}
 }

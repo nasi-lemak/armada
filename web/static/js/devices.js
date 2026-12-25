@@ -35,10 +35,10 @@ async function viewDevices(root, query) {
       if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; // not a formula in spreadsheets
       return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
     };
-    const head = ['id', 'name', 'serial', 'asset_tag', 'location', 'contact', 'status', 'lifecycle', 'health', 'channel', 'platform', 'labels', 'packages', 'ips', 'last_seen', 'enrolled'];
+    const head = ['id', 'name', 'serial', 'asset_tag', 'location', 'contact', 'status', 'lifecycle', 'health', 'channel', 'platform', 'labels', 'packages', 'ips', 'last_seen', 'enrolled', 'purchased_on', 'warranty_until'];
     const rows = shownDevices.map(d => { const inv = d.inventory || {}; return [d.id, d.name, d.info.serial, inv.asset_tag, inv.location, inv.contact, d.status, d.lifecycle, d.health || 'ok',
       d.channel, d.parent_id ? 'ble/' + d.info.model : `${d.info.os}/${d.info.arch}`, sortedEntries(d.labels).map(([k, v]) => k + '=' + v).join(' '),
-      sortedEntries(d.packages).map(([k, v]) => k + '=' + v).join(' '), (d.info.ips || []).join(' '), d.last_seen_at, d.enrolled_at]; });
+      sortedEntries(d.packages).map(([k, v]) => k + '=' + v).join(' '), (d.info.ips || []).join(' '), d.last_seen_at, d.enrolled_at, inv.purchased_on, inv.warranty_until]; });
     saveText(`devices-${new Date().toISOString().slice(0, 10)}.csv`, [head, ...rows].map(r => r.map(cell).join(',')).join('\n') + '\n', 'text/csv');
   };
   const recent = h('div', { class: 'need-operator mt' });
@@ -109,7 +109,8 @@ async function viewDevices(root, query) {
 
 function inventoryRows(inv) {
   if (!inv) return [];
-  return [['Asset tag', inv.asset_tag], ['Location', inv.location], ['On-site contact', inv.contact], ['Notes', inv.notes]]
+  return [['Asset tag', inv.asset_tag], ['Location', inv.location], ['On-site contact', inv.contact],
+    ['Purchased', inv.purchased_on && fmtDay(inv.purchased_on)], ['Warranty until', inv.warranty_until && fmtDay(inv.warranty_until)], ['Notes', inv.notes]]
     .filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', { class: k === 'Notes' ? 'pre-wrap' : '' }, v)]);
 }
 
@@ -407,7 +408,7 @@ async function viewBulk(root, id) {
 // timelineCard is a device's history: activity, alerts, updates and
 // maintenance in one feed, newest first, grouped by day.
 const TIMELINE_KINDS = [['', 'Everything'], ['alert', 'Alerts'], ['update', 'Updates'], ['action', 'Actions'], ['self-healing', 'Self-healing'], ['lifecycle', 'Lifecycle'], ['connectivity', 'Connectivity'],
-  ['cert', 'Certificates'], ['health', 'Health'], ['config', 'Config'], ['maintenance', 'Maintenance'], ['other', 'Other']];
+  ['cert', 'Certificates'], ['health', 'Health'], ['config', 'Config'], ['maintenance', 'Maintenance'], ['service', 'Servicing'], ['other', 'Other']];
 function timelineCard(id) {
   const PAGE = 30;
   const kindSel = h('select', { 'aria-label': 'Show', class: 'small' }, TIMELINE_KINDS.map(([v, l]) => h('option', { value: v }, l)));
@@ -477,6 +478,12 @@ function timelineCard(id) {
   return { el, refresh: () => load(Math.min(200, Math.max(PAGE, entries.length))) };
 }
 
+// What holds a device's hardware key, in words.
+function hardwareKeyHolder(k) {
+  const name = k.kind === 'android-keystore' ? 'Android Keystore' : k.kind === 'tpm' ? 'TPM' : k.kind;
+  return name + (k.detail ? ` (${k.detail})` : '') + (k.attested ? ', attested' : '');
+}
+
 async function viewDevice(root, id) {
   const head = h('div', {});
   // Screenshots (when the server allows them): loaded images are kept here
@@ -492,15 +499,51 @@ async function viewDevice(root, id) {
   const actionLog = h('div', { class: 'card flush' });
   const timeline = timelineCard(id);
   const healthCard = h('div', { class: 'card flush' });
+  // Forecasts: what this device is heading for at the current rate.
+  const forecastCard = h('section', { class: 'card hidden', 'aria-label': 'Predicted to fail', 'data-section': 'device-forecasts' });
+  let forecastsAt = 0;
+  async function refreshForecasts() {
+    if (Date.now() - forecastsAt < 60_000) return;
+    forecastsAt = Date.now();
+    const fc = await api('GET', `/api/v1/devices/${id}/forecasts`).catch(() => null);
+    const fs = fc ? fc.forecasts : [];
+    forecastCard.classList.toggle('hidden', fs.length === 0);
+    replace(forecastCard, h('h2', {}, 'Predicted to fail'),
+      h('p', { class: 'muted' }, 'At the rate these have risen recently. Short spikes are ignored; a cleanup or restart starts the count again.'),
+      h('ul', { class: 'mini-list' }, fs.map(f => forecastItem(f, true))));
+  }
   const periphCard = h('div', { class: 'card flush hidden' });
   const logs = logsCard(id, () => dev);
   const configCard = h('div', { class: 'card flush hidden fleet-only' });
   const certCard = h('div', { class: 'card flush hidden' });
+  const tunnels = tunnelsCard(id);
+  const servicing = deviceServicing(id, () => dev, () => refresh());
+  const vulns = vulnsCard(id);
+  const snapshots = snapshotsCard(id);
   const hist = historySection(id);
-  append(root, head,
+  // Identity alert: two copies of this device's key seem to be in use.
+  const idBanner = h('div', { class: 'banner hidden', role: 'alert' });
+  // What needs doing on this device, most urgent first (the identity
+  // question has its own banner, with the form to clear it).
+  const attnCard = h('section', { class: 'card mb', 'aria-label': 'Needs attention on this device', 'data-section': 'device-attention' });
+  const idWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. kiosk re-imaged from this one; copy wiped', 'aria-label': 'What you found' });
+  const idKeep = h('input', { type: 'checkbox', 'aria-label': 'Keep the current key' });
+  const idForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
+    e.preventDefault();
+    const r = await guard(() => api('POST', `/api/v1/devices/${id}/identity/clear`, { reason: idWhy.value.trim(), rotate_key: !idKeep.checked }));
+    if (!r) return;
+    toast(r.rotate_key ? `Cleared; ${dev.name} gets a new key at its next check-in` : 'Cleared');
+    idWhy.value = ''; idForm.classList.add('hidden');
+    refresh();
+  } },
+  h('label', {}, 'What you found (kept in the activity log)', idWhy),
+  h('label', { class: 'check' }, idKeep, ' Keep the current key (only if no copy can still be running)'),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Clear alert'),
+    h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
+  append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
-      h('div', { class: 'stack' }, info, healthCard, periphCard, configCard, certCard, logs.el, updates, actionLog),
-      h('div', { class: 'stack' }, meta, actions, lifeCard, timeline.el)),
+      h('div', { class: 'stack' }, info, healthCard, forecastCard, periphCard, configCard, certCard, servicing.el, vulns.el, logs.el, updates, actionLog),
+      h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, snapshots.el, timeline.el)),
     hist.el);
   let dev;
 
@@ -513,6 +556,8 @@ async function viewDevice(root, id) {
   const invLoc = h('input', { placeholder: 'e.g. Orchard store, till 3', 'aria-label': 'Location' });
   const invContact = h('input', { placeholder: 'name, phone', 'aria-label': 'On-site contact' });
   const invNotes = h('textarea', { rows: 2, placeholder: 'anything worth knowing on site', 'aria-label': 'Notes' });
+  const invBought = h('input', { type: 'date', 'aria-label': 'Purchased on' });
+  const invWarranty = h('input', { type: 'date', 'aria-label': 'Warranty until' });
   append(meta, h('h2', {}, 'Settings'),
     h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
@@ -523,13 +568,15 @@ async function viewDevice(root, id) {
     h('h2', { class: 'mt' }, 'Inventory'),
     h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
-      const inventory = { asset_tag: invTag.value.trim(), location: invLoc.value.trim(), contact: invContact.value.trim(), notes: invNotes.value.trim() };
+      const inventory = { asset_tag: invTag.value.trim(), location: invLoc.value.trim(), contact: invContact.value.trim(), notes: invNotes.value.trim(),
+        purchased_on: invBought.value, warranty_until: invWarranty.value };
       if (await guard(() => api('PATCH', '/api/v1/devices/' + id, { inventory }), 'Saved')) {
-        for (const el of [invTag, invLoc, invContact, invNotes]) el.dataset.loaded = el.value.trim();
+        for (const el of [invTag, invLoc, invContact, invNotes, invBought, invWarranty]) el.dataset.loaded = el.value.trim();
         refresh();
       }
     } },
-    h('div', { class: 'form-grid' }, h('label', {}, 'Asset tag', invTag), h('label', {}, 'Location', invLoc), h('label', {}, 'On-site contact', invContact)),
+    h('div', { class: 'form-grid' }, h('label', {}, 'Asset tag', invTag), h('label', {}, 'Location', invLoc), h('label', {}, 'On-site contact', invContact),
+      h('label', {}, 'Purchased on', invBought), h('label', {}, 'Warranty until', invWarranty)),
     h('label', {}, 'Notes', invNotes),
     h('button', { class: 'btn', type: 'submit' }, 'Save inventory')),
     h('h2', { class: 'mt' }, 'Labels'), h('div', { class: 'mb' }, labelBox),
@@ -581,8 +628,33 @@ async function viewDevice(root, id) {
     h('label', {}, 'This device becomes', replOld), h('label', {}, 'Note', replNote)),
   h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Replace'),
     h('button', { class: 'btn', type: 'button', onclick: () => replForm.classList.add('hidden') }, 'Cancel')));
+  // Customer: the protected customer label changes only by a transfer
+  // (admins with the access permission), which cancels waiting actions and
+  // hides the device's earlier history from the new customer's accounts.
+  const custKey = me && me.features && me.features.customer_label;
+  const custNow = h('div', {});
+  const custTo = h('input', { placeholder: 'e.g. globex (empty = no customer)', 'aria-label': 'New customer' });
+  const custWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. sold to Globex, contract 2291', 'aria-label': 'Reason for the move' });
+  const custForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
+    e.preventDefault();
+    const to = custTo.value.trim();
+    if (!confirm(`Move ${dev.name} ${to ? 'to ' + custKey + '=' + to : 'out of its customer'}? Waiting actions are cancelled, and the new customer's accounts see only what happens from now on.`)) return;
+    const r = await guard(() => api('POST', `/api/v1/devices/${id}/transfer`, { customer: to, reason: custWhy.value.trim() }));
+    if (!r) return;
+    toast(`${dev.name} moved${r.cancelled_actions ? ` (${r.cancelled_actions} waiting action${r.cancelled_actions === 1 ? '' : 's'} cancelled)` : ''}`);
+    custTo.value = ''; custWhy.value = ''; custForm.classList.add('hidden');
+    refresh();
+  } },
+  h('div', { class: 'form-grid' }, h('label', {}, 'New customer', custTo), h('label', { class: 'wide' }, 'Reason (kept in the activity log)', custWhy)),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Move device'),
+    h('button', { class: 'btn', type: 'button', onclick: () => custForm.classList.add('hidden') }, 'Cancel')));
+  const custBox = h('div', { class: custKey ? '' : 'hidden' }, h('h2', { class: 'mt' }, 'Customer'), custNow,
+    h('div', { class: 'btn-row need-admin' + (can('access') ? '' : ' hidden') },
+      h('button', { class: 'btn', onclick: () => { custForm.classList.remove('hidden'); custTo.focus(); } }, 'Move to another customer…')),
+    custForm);
   append(lifeCard, h('h2', {}, 'Lifecycle'), lifeNow, lifeButtons, replForm,
-    h('p', { class: 'muted' }, 'Spares get updates but no alerts. Devices in repair get neither. Retiring is final: the key is destroyed, licenses are revoked, and the record and history are kept.'));
+    h('p', { class: 'muted' }, 'Spares get updates but no alerts. Devices in repair get neither. Retiring is final: the key is destroyed, licenses are revoked, and the record and history are kept.'),
+    custBox);
   const setLife = async (state, ask) => {
     const note = prompt(ask + '\n\nNote (optional):', '');
     if (note === null) return;
@@ -622,6 +694,11 @@ async function viewDevice(root, id) {
       retired: [],
     };
     replace(lifeButtons, byState[d.lifecycle || 'active']);
+    if (custKey) {
+      const c = (d.labels || {})[custKey];
+      replace(custNow, h('p', { class: 'mb' }, c ? [h('strong', {}, c)] : h('span', { class: 'muted' }, 'No customer'),
+        d.customer_since ? h('span', { class: 'muted' }, ` since ${ago(d.customer_since)}`) : null));
+    }
     if (d.lifecycle !== 'active') replForm.classList.add('hidden');
   }
 
@@ -644,6 +721,22 @@ async function viewDevice(root, id) {
       if (!confirm('Give this device a new key at its next check-in? Its old key stops working as soon as it uses the new one. Use this if the key may have been copied (a cloned disk, a leaked backup).')) return;
       if (await guard(() => api('POST', `/api/v1/devices/${id}/rotate-key`), 'The device gets a new key at its next check-in')) refresh();
     } }, 'Rotate key'));
+  // The hardware key a device is bound to, and unbinding it.
+  const hwNow = h('div', {});
+  const hwWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. mainboard replaced, ticket 4471', 'aria-label': 'Why unbind it' });
+  const hwForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
+    e.preventDefault();
+    if (!await guard(() => api('POST', `/api/v1/devices/${id}/hardware-key/reset`, { reason: hwWhy.value.trim() }), `${dev.name} can bind to a new hardware key`)) return;
+    hwWhy.value = ''; hwForm.classList.add('hidden');
+    refresh();
+  } },
+  h('label', {}, 'Why (kept in the activity log)', hwWhy),
+  h('p', { class: 'muted' }, 'Until the device binds itself again, its device key alone is enough to pass for it, and the first hardware key offered is taken. Do this only once you know why the device can\'t use its hardware key.'),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn danger', type: 'submit' }, 'Unbind'),
+    h('button', { class: 'btn', type: 'button', onclick: () => hwForm.classList.add('hidden') }, 'Cancel')));
+  const hwOpen = h('button', { class: 'btn', onclick: () => { hwForm.classList.remove('hidden'); hwWhy.focus(); } }, 'Unbind hardware key…');
+  const hwBox = h('div', { class: 'mt', 'data-section': 'hardware-key' }, hwNow, hwOpen, hwForm);
+  append(keyBox, hwBox);
   // The support bundle: fresh agent logs first when the device is connected
   // (up to 20 s), then the zip.
   const supportBundle = async btn => {
@@ -658,7 +751,7 @@ async function viewDevice(root, id) {
           for (const started = Date.now(); Date.now() - started < 20000;) {
             await new Promise(r => setTimeout(r, 700));
             const a = (await api('GET', `/api/v1/devices/${id}/actions`)).find(x => x.id === act.id);
-            if (a && a.status !== 'queued' && a.status !== 'sent') break;
+            if (a && !actionPending(a.status)) break;
           }
         }
       }
@@ -698,11 +791,32 @@ async function viewDevice(root, id) {
   async function refresh() {
     const det = await api('GET', '/api/v1/devices/' + id);
     dev = det.device;
+    const attn = (det.attention || []).filter(it => it.kind !== 'identity');
+    replace(attnCard, attn.length
+      ? [h('h2', {}, 'Needs attention'), h('ul', { class: 'attn-list' }, attn.map(it => attentionRow(it)))]
+      : h('p', { class: 'attn-clear' }, badge('ok'), ' Nothing needs doing here: no alerts firing, no failing checks, failed updates, configuration or certificate problems.'));
     const kr = det.key_rotation;
+    const ida = det.identity;
+    idBanner.classList.toggle('hidden', !ida);
+    if (ida && idForm.classList.contains('hidden')) {
+      replace(idBanner, h('strong', {}, 'Identity in question'), ` since ${ago(ida.since)}: ${ida.reason}.`,
+        h('div', { class: 'muted' }, dev.hardware_key && dev.hardware_key.refused
+          ? 'This device is bound to a key in its hardware, so whoever tried was turned away. If this device itself is offline, its board may have been replaced or its TPM cleared: unbind its hardware key below, under Device key. If it checks in as usual, look for a copy of its agent state, and rotate its key.'
+          : 'Find the other machine using this device\'s key (a cloned disk or a copied state directory) and turn it off or wipe its agent state. Clearing the alert gives this device a new key; the copy that doesn\'t get it is locked out.'),
+        h('div', { class: 'btn-row need-admin' + (can('access') ? '' : ' hidden') },
+          h('button', { class: 'btn', onclick: () => { idForm.classList.remove('hidden'); idWhy.focus(); } }, 'Clear the alert…')),
+        idForm);
+    }
     keyBox.classList.toggle('hidden', !!dev.parent_id); // peripherals have no key
     replace(keyNow, !kr ? 'The key it was given when it enrolled.'
       : kr.pending ? `Rotation requested ${ago(kr.requested_at)}${kr.requested_by ? ' by ' + kr.requested_by : ''}: ` + (kr.issued_at ? 'new key sent, waiting for the device to use it (agents before this version keep their key).' : 'waiting for its next check-in.')
       : `Last replaced ${ago(kr.completed_at)}.`);
+    const hk = dev.hardware_key;
+    hwOpen.classList.toggle('hidden', !hk || !can('access') || !hwForm.classList.contains('hidden'));
+    if (!hk) hwForm.classList.add('hidden');
+    replace(hwNow, hk ? h('p', { class: 'muted' }, `Works only together with a key held by this device's ${hardwareKeyHolder(hk)}: a copy of the agent's state can't check in. Bound ${ago(hk.bound_at)}, last proved ${ago(hk.proved_at)}.`)
+      : h('p', { class: 'muted' }, 'Not bound to the device\'s hardware: whoever copies the agent\'s state can pass for this device. ',
+        'On Linux and Windows with a TPM 2.0, set ', h('code', {}, '"hardware_key": true'), ' in the agent\'s config.'));
     certCard.classList.toggle('hidden', !(det.certificates || []).length);
     replace(certCard, h('h2', {}, 'Certificates ', h('a', { href: '#/certificates', class: 'muted' }, '(manage)')),
       table(['Service', 'Certificate', 'Expires', 'Renewal'], (det.certificates || []).map(c => h('tr', {},
@@ -711,11 +825,13 @@ async function viewDevice(root, id) {
         h('td', { class: 'nowrap' }, expiryBadge(c)),
         h('td', {}, c.renewal ? renewalBadge(c.renewal) : '—')))));
     hist.load();
+    servicing.load().catch(() => {});
     const d = dev, m = d.metrics;
     if (document.activeElement !== nameIn) nameIn.value = d.name;
     const inv = d.inventory || {};
     // Refresh a field only if nobody has typed in it since it was loaded.
-    for (const [el, v] of [[invTag, inv.asset_tag], [invLoc, inv.location], [invContact, inv.contact], [invNotes, inv.notes]]) {
+    for (const [el, v] of [[invTag, inv.asset_tag], [invLoc, inv.location], [invContact, inv.contact], [invNotes, inv.notes],
+      [invBought, inv.purchased_on], [invWarranty, inv.warranty_until]]) {
       if (document.activeElement !== el && (el.dataset.loaded === undefined || el.value === el.dataset.loaded)) {
         el.value = el.dataset.loaded = v || '';
       }
@@ -787,11 +903,11 @@ async function viewDevice(root, id) {
           h('dt', {}, 'Platform'), h('dd', {}, `${d.info.os}/${d.info.arch}`, d.info.kernel ? ` · ${d.info.kernel}` : ''),
           h('dt', {}, 'IP addresses'), h('dd', { class: 'mono' }, (d.info.ips || []).join(', ') || '—'),
           h('dt', {}, 'Packages'), h('dd', {}, pkgChips(d.packages)),
-          h('dt', {}, 'Hardware key'), h('dd', {}, d.attestation
+          h('dt', {}, 'Hardware key'), h('dd', {}, d.hardware_key ? [badge('bound'), ` ${hardwareKeyHolder(d.hardware_key)}`, d.attestation ? h('br') : null] : null, d.attestation
             ? [badge(d.attestation.boot_state === 'verified' && d.attestation.device_locked ? 'attested' : 'attested (unlocked)'),
               ` ${d.attestation.security_level.toUpperCase()}, boot ${d.attestation.boot_state}`,
               d.attestation.os_patch_level ? `, patch ${String(d.attestation.os_patch_level).replace(/^(\d{4})(\d{2}).*/, '$1-$2')}` : '']
-            : h('span', { class: 'muted' }, 'none')),
+            : d.hardware_key ? null : h('span', { class: 'muted' }, 'none')),
           h('dt', {}, 'Enrolled'), h('dd', {}, new Date(d.enrolled_at).toLocaleString())),
         h('dl', { class: 'kv' },
           h('dt', {}, 'Uptime'), h('dd', {}, duration(m.uptime_seconds)),
@@ -841,10 +957,14 @@ async function viewDevice(root, id) {
         h('td', { class: 'mono' }, a.type, a.args && a.args.length ? ' ' + a.args.join(' ') : ''),
         h('td', {}, badge(a.status)),
         h('td', { class: 'nowrap' }, ago(a.updated_at)),
-        h('td', {}, a.output ? h('pre', { class: 'out' }, a.output) : h('span', { class: 'muted' }, a.status === 'queued' || a.status === 'sent' ? 'waiting for device' : '—'),
+        h('td', {}, a.output ? h('pre', { class: 'out' }, a.output) : h('span', { class: 'muted' }, actionPending(a.status) ? (a.status === 'running' ? 'running on the device' : 'waiting for device') : '—'),
           a.type === 'screenshot' && a.status === 'succeeded' ? screenshotCell(a) : null))),
       'No actions yet.'));
     await timeline.refresh();
+    await tunnels.refresh(dev);
+    await vulns.refresh(dev);
+    await snapshots.refresh(dev);
+    await refreshForecasts();
     shotBtn.classList.toggle('hidden', !(me.features && me.features.screenshots) || (dev.info.os || '').toLowerCase() === 'android');
   }
   // A screenshot: fetched with the token (an <img> can't send it), shown as a data: URL.
@@ -860,6 +980,38 @@ async function viewDevice(root, id) {
   }
   if (await guard(refresh) === undefined && !dev) replace(root, h('div', { class: 'empty' }, 'Device not found. ', h('a', { href: '#/devices' }, 'Back to devices')));
   return refresh;
+}
+
+// Remote support tunnels (when the server runs with -tunnels): who has one
+// open to this device, to what, and why, with a Close button. They are
+// opened with armadactl (a browser can't serve a local port), so the card
+// shows the command.
+function tunnelsCard(id) {
+  const el = h('section', { class: 'card flush hidden', 'aria-label': 'Remote support tunnels', 'data-section': 'tunnels' });
+  async function refresh(d) {
+    const on = me && me.features && me.features.tunnels && d && !d.parent_id && (d.info.os || '').toLowerCase() !== 'android';
+    el.classList.toggle('hidden', !on);
+    if (!on) return;
+    const list = await api('GET', '/api/v1/tunnels?device_id=' + encodeURIComponent(id));
+    const cmd = `armadactl tunnel ${id} --to 127.0.0.1:22 --reason "…"`;
+    replace(el, h('h2', {}, 'Remote support'),
+      table(['Target', 'Opened by', 'State', ''], list.map(t => h('tr', {},
+        h('td', { class: 'mono' }, t.target),
+        h('td', {}, t.opened_by, h('div', { class: 'muted' }, t.reason), h('div', { class: 'muted' }, ago(t.created_at))),
+        h('td', {}, badge(t.status),
+          t.status === 'open' ? h('div', { class: 'muted' }, `${t.connections} connected · ${bytes(t.bytes_to_device)} sent · ${bytes(t.bytes_from_device)} received`) : null,
+          t.status === 'closed' && t.message ? h('div', { class: 'muted' }, t.message) : null,
+          t.status !== 'closed' ? h('div', { class: 'muted' }, 'until ' + fmtTime(t.expires_at)) : null),
+        h('td', {}, t.status === 'closed' ? null : h('button', { class: 'btn small danger need-operator', type: 'button', onclick: async () => {
+          if (await guard(() => api('DELETE', '/api/v1/tunnels/' + t.id)) === undefined) return;
+          toast('Tunnel closed');
+          refresh(d);
+        } }, 'Close')))), 'No tunnels in the last hour.'),
+      h('p', { class: 'muted pad' }, 'Open one from your computer (an operator API token; the device must list the target in tunnel_targets):'),
+      h('div', { class: 'pad btn-row' }, h('code', { class: 'mono' }, cmd),
+        h('button', { class: 'btn small', type: 'button', onclick: () => navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Copy failed', true)) }, 'Copy')));
+  }
+  return { el, refresh };
 }
 
 // Remote logs: queue a "logs" action and show the result as soon as the
@@ -909,7 +1061,7 @@ function logsCard(id, getDevice) {
         await new Promise(r => setTimeout(r, 700));
         const acts = await api('GET', `/api/v1/devices/${id}/actions`);
         const a = acts.find(x => x.id === act.id);
-        if (a && a.status !== 'queued' && a.status !== 'sent') {
+        if (a && !actionPending(a.status)) {
           text = a.output || '';
           replace(out, text);
           out.classList.remove('hidden');

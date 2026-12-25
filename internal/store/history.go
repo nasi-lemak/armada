@@ -316,7 +316,7 @@ func (s *Store) FleetHistory(ctx context.Context, from time.Time, bucket int64) 
 }
 
 // DB exposes the database handle to tests.
-func (s *Store) DB() *sql.DB { return s.db }
+func (s *Store) DB() *sql.DB { return s.db.DB }
 
 // Snapshot writes a consistent copy of the database to path while the
 // server keeps running (SQLite VACUUM INTO).

@@ -62,6 +62,14 @@ func (rv *hookReceiver) types() []string {
 	return out
 }
 
+// fastHookRetries makes deliveries retry within milliseconds, giving up
+// after attempts tries.
+func fastHookRetries(attempts int) func(*Config) {
+	return func(c *Config) {
+		c.NotifyRetryBase, c.NotifyRetryMax, c.NotifyMaxAttempts = 2*time.Millisecond, 5*time.Millisecond, attempts
+	}
+}
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -73,9 +81,8 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestEventHooks(t *testing.T) {
-	s, ts := setup(t)
+	s, ts := setupWith(t, fastHookRetries(4))
 	s.allowPrivateClientTargets = true
-	s.hooks.retryDelay = func(int) time.Duration { return 5 * time.Millisecond }
 	vendor := newHookReceiver(t, "topsecret", false)
 	var created api.EventHook
 	if code := call(t, ts, admin, "POST", "/api/v1/event-hooks", api.EventHook{Name: "SIEM", URL: vendor.ts.URL, Types: []string{"device.*"},
@@ -170,13 +177,21 @@ func TestEventHooks(t *testing.T) {
 		return err == nil && !h.Enabled
 	})
 	h, _ := s.store.GetEventHook(ctx, ch.ID)
-	if h.LastDelivery == nil || h.LastDelivery.OK || h.LastDelivery.Attempts != hookAttempts || !strings.Contains(h.DisabledReason, "HTTP 500") {
+	if h.LastDelivery == nil || h.LastDelivery.OK || h.LastDelivery.Attempts != 4 || !strings.Contains(h.DisabledReason, "HTTP 500") {
 		t.Fatalf("disabled hook: %+v %+v", h, h.LastDelivery)
 	}
 	var evs []api.Event
 	call(t, ts, admin, "GET", "/api/v1/events?type=hook.disabled", nil, &evs)
 	if len(evs) != 1 {
 		t.Fatalf("hook.disabled events: %+v", evs)
+	}
+	// The client sees its own webhook's deliveries, not the vendor's.
+	var dl []api.EventHookDelivery
+	if code := call(t, ts, lr.Token, "GET", "/api/v1/event-hooks/"+ch.ID+"/deliveries?status=dead", nil, &dl); code != 200 || len(dl) != hookMaxFailures {
+		t.Fatalf("client's dead letters: %d %d", code, len(dl))
+	}
+	if code := call(t, ts, lr.Token, "GET", "/api/v1/event-hooks/"+created.ID+"/deliveries", nil, nil); code != 404 {
+		t.Fatalf("client listed vendor deliveries: %d", code)
 	}
 	// Turning it back on clears the failure count.
 	h.Enabled, h.Secret = true, ""

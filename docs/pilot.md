@@ -12,7 +12,7 @@ parts have only been exercised in simulation, so the pilot should prove them fir
 | Health data during outages | It needs an agent cut off for a while |
 | Network check on Android | It has been built, but not run on a phone or kiosk |
 | Screenshots | grim, ImageMagick, scrot, macOS and Windows capture need a real display |
-| Backups to real S3 or MinIO | The signing matches AWS's published examples, but nothing has been uploaded to a real bucket |
+| Backups to your S3 provider | CI uploads to a real S3 gateway (VersityGW), but not yet to AWS S3, MinIO, Wasabi or B2 themselves |
 | Sites (central + on-prem server) | It needs two real networks and their firewalls and proxies |
 | Updates and rollback on your own images | It needs your packages and hooks |
 
@@ -61,7 +61,8 @@ Tick each one off, and note anything surprising.
   - its health charts have no gap.
 - [ ] Power a device off for 5 minutes. Expect a *restart* disconnection.
 - [ ] Block the server at a site's firewall for 10 minutes. Expect:
-  - the `site_outage` alert fires once, for that site;
+  - the `site_outage` alert fires once, for that site, and its devices' `device_offline` alerts are
+    grouped under it (one incident on the Monitoring page, no page per device);
   - it resolves when the firewall opens.
 - [ ] Run **Network check** on a healthy device, then on one whose DNS you've broken. The second
   report should stop at DNS and say so.

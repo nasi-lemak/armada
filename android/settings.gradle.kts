@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "armada-android"
-include(":agent", ":client")
+include(":agent", ":client", ":testapp")

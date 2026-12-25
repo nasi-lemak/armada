@@ -213,6 +213,16 @@ func TestMigrationsAreFrozen(t *testing.T) {
 		"21 held notifications 58f921cd0eac",
 		"22 device groups 4ee1448c5805",
 		"23 config profile history 5731bf171346",
+		"24 durable action delivery 37cee73df06f",
+		"25 notification outbox 8c11e96e801b",
+		"26 deployment revision c4f01075cfad",
+		"27 rollout freezes 671b96570e00",
+		"28 event webhook outbox a2f5c156b9d2",
+		"29 session step-up e7bd693b9a9e",
+		"30 device customer transfer f6241c56dfa3",
+		"31 release manifests 178cf55469b3",
+		"32 device identity ebc2ebbfa0f5",
+		"33 activity log checkpoints 06d2ce268f19",
 	}
 	var got []string
 	for i, m := range migrations {

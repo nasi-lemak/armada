@@ -42,6 +42,24 @@ The CI jobs:
 | Vulnerability scan | `govulncheck` with the latest Go release |
 | Dashboard | JavaScript syntax, then a browser smoke test (`web/e2e/smoke.cjs`): signs in, opens every page as an admin, and checks a client account sees only its customer's devices and no fleet pages. It fails on any JavaScript error. |
 | Android | agent APK and client library build, unit tests, Android lint |
+| S3-compatible storage | the backup S3 client against a real S3 gateway (VersityGW in a container): upload, list, delete, a corrupted body and a wrong key refused (`TestAgainstS3`; set `ARMADA_S3_TEST_URL` and keys to run it against any S3 service) |
+
+The **Platforms** workflow (every code change on `main`, weekly, and by hand) installs the agent with the real installers on Linux amd64 (full and
+hardened systemd profiles), Linux arm64, macOS and Windows, and runs the whole Go test suite on each
+of them; see `internal/platformtest`. It also runs the Android agent on emulators (below).
+
+## Load test
+
+`tools/loadtest` starts a real `armada-server` for each fleet size, enrolls simulated devices and
+runs them: heartbeats with realistic payloads, a push connection each, a staged rollout to every
+device and an operator's dashboard reads. It prints latencies, errors, the server's CPU and memory
+(on Linux only: it reads them from `/proc`) and the database size:
+
+```bash
+go run ./tools/loadtest -devices 1000,5000 -duration 3m
+```
+
+Results on recorded hardware are in [operations.md](operations.md#capacity).
 
 Run the dashboard smoke test against a local server with:
 
@@ -56,7 +74,8 @@ Dependabot (`.github/dependabot.yml`) opens one grouped pull request a month per
 modules, GitHub Actions, the Android build (Gradle), the browser test (npm) and the Docker base
 images. Turn on **Dependabot security updates** in the repository's settings so fixes for published
 advisories arrive straight away rather than at the next monthly run. CI checks each pull request
-like any other; the vulnerability scan (`govulncheck`) also runs on every change.
+like any other; the vulnerability scan (`govulncheck`) also runs on every change, and every Tuesday on
+`main`, to find advisories published while nobody is changing the code.
 
 ## Releasing
 
@@ -84,8 +103,9 @@ Pushing a tag such as `v1.4.0` runs `.github/workflows/release.yml`: the Go chec
 published as a GitHub release with all the files (marked a pre-release when the version has a `-`),
 and the server's Docker image for linux/amd64 and arm64, pushed to
 `ghcr.io/<owner>/armada-server` as `1.4.0` and `1.4` (and `latest`, except for pre-releases). The
-Dockerfile cross-compiles with Go, so the arm64 image builds without emulation. It runs only for
-tags.
+Dockerfile cross-compiles with Go, so the arm64 image builds without emulation. It publishes
+only for tags. Before tagging, run it by hand (**Actions → Release → Run workflow**): the same checks
+and builds, as version `0.0.0-rehearsal`, with nothing attested, published or pushed.
 
 There are no `.rpm` packages yet.
 
@@ -127,7 +147,8 @@ android/agent       Android Device Owner agent (Kotlin)
 android/client      Android client library for your app
 web/static          the dashboard: index.html, style.css, charts.js, and js/ (one file per area,
                     plain scripts loaded in order: core.js first, main.js with routing and startup last)
-web/                embedded dashboard and the install scripts (install.sh, install.ps1)
+web/                embedded dashboard and alert runbooks
+web/installer       the install scripts (install.sh, install.ps1) and pinned copies for armadactl installer
 deploy/, examples/  service units, compose file, sample agent config and hooks
 docs/               documentation (go test ./docs checks every link)
 ```
@@ -159,8 +180,8 @@ process), updates itself to a new release, and (on Windows) uninstalls with `-un
 - Linux: `install.sh` and systemd.
 
 It changes the machine it runs on, so it only runs when asked. The **Platforms** workflow
-(Actions → Platforms → Run workflow) runs it on GitHub's Windows, macOS and Linux machines; run it
-before a release. On a spare machine of your own, as a user with password-less `sudo` (or as
+(Actions → Platforms → Run workflow) runs it on GitHub's Windows, macOS and Linux (amd64 and arm64) machines; run it
+by hand for a branch that touches the agent or the installers, and before a release. On a spare machine of your own, as a user with password-less `sudo` (or as
 Administrator on Windows):
 
 ```bash
@@ -169,6 +190,35 @@ ARMADA_PLATFORM_TEST=install go test -v -run TestPlatform ./internal/platformtes
 
 `ARMADA_PLATFORM_TEST=direct` runs the same checks with the agent as a plain process, changing
 nothing (Linux and macOS).
+
+## Testing on Android
+
+`TestAndroid` runs the Android agent on an emulator against a real server with a release root. It makes
+the agent device owner, hands it what the setup QR code holds, and checks that it:
+
+- enrolls, and installs and updates an app without anybody touching the device;
+- refuses a release only the server signed, and an APK signed with an unregistered certificate;
+- restarts from the dashboard and updates itself;
+- after a restart with a screen lock, checks in and installs an update before the first unlock.
+
+It uses the `emulator` build of the agent: the shrunk release build, plus plain HTTP to localhost and
+a receiver that stands in for the QR code (`android/agent/src/emulator`). Never ship that build. The
+Platforms workflow runs the test on five Android versions; choose `android` under "What to run" for
+only these. With the Android SDK on a machine with KVM:
+
+```bash
+scripts/android-emulator.sh build
+```
+
+```bash
+scripts/android-emulator.sh start 35
+```
+
+```bash
+scripts/android-emulator.sh test
+```
+
+An emulator has no attested hardware key, so licenses can't be tested this way.
 
 ## Fuzz testing
 

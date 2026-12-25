@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/hwkey"
 )
 
 // Doctor checks what the agent needs on this device, for whoever installs
@@ -79,6 +81,12 @@ func Doctor(ctx context.Context, cfg *Config, configPath string) []DoctorCheck {
 	// State directory: holds the device key.
 	st, stateOK := doctorStateDir(cfg.StateDir, add)
 
+	if cfg.RunAs != "" {
+		doctorSplit(cfg, add)
+	}
+	doctorSelfUpdate(cfg.rootDir(), time.Now(), add)
+	doctorTrust(cfg, time.Now(), add)
+
 	// Enrollment.
 	enrolled := st.DeviceID != "" && st.DeviceKey != ""
 	switch {
@@ -100,10 +108,26 @@ func Doctor(ctx context.Context, cfg *Config, configPath string) []DoctorCheck {
 	if proxy, err := http.ProxyFromEnvironment(&http.Request{URL: srv}); err == nil && proxy != nil {
 		add(DoctorInfo, "Proxy", "Connects through "+redactURL(proxy)+" (HTTPS_PROXY).", "")
 	}
+	cl.prover = newProver(cfg, cl, func() rootOps { return &localOps{cfg: cfg} }, func() string { return st.DeviceID }, slog.New(slog.DiscardHandler))
+	cl.prover.quiet = true
+	if stateOK {
+		doctorHardwareKey(cfg, cl.prover, add)
+	}
 	reachable := doctorServer(ctx, cl, cfg, add)
 	if reachable && enrolled {
 		var who api.AgentWhoami
+		var hk *hardwareKeyError
 		switch err := cl.do(ctx, "GET", "/api/v1/agent/whoami", nil, &who); {
+		case errors.As(err, &hk), proofWanted(err) == "required":
+			why := "there is no " + hardwareKeyFile + " in " + cfg.StateDir
+			if hk != nil {
+				why = hk.err.Error()
+			}
+			add(DoctorFail, "Device key", "The server has bound this device to a hardware key, which this machine can't use: "+why+".",
+				"If this is the right device (its board was replaced, its TPM cleared), an administrator can unbind it on its page in the dashboard, or with armadactl devices reset-hardware-key.")
+		case proofWanted(err) == "bind":
+			add(DoctorFail, "Device key", "The server only serves devices bound to a hardware key, and this one isn't.",
+				"Set \"hardware_key\": true in the agent's config and restart it. The device needs a TPM 2.0.")
 		case err == nil:
 			detail := fmt.Sprintf("The server knows this device as %s (%s).", who.Name, who.DeviceID)
 			if who.Lifecycle != "" && who.Lifecycle != api.LifecycleActive {
@@ -148,8 +172,16 @@ func doctorStateDir(dir string, add func(status, title, detail, fix string)) (St
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "state.json")); err == nil {
 		if err := json.Unmarshal(b, &st); err != nil {
-			add(DoctorFail, title, "state.json is damaged: "+err.Error()+".", "Restore it from a backup, or move it aside and enroll again.")
-			return st, false
+			bak, berr := os.ReadFile(filepath.Join(dir, "state.json.bak"))
+			if berr == nil && json.Unmarshal(bak, &st) == nil {
+				add(DoctorWarn, title, "state.json is damaged ("+err.Error()+"); the agent restores it from state.json.bak when it starts.",
+					"Restart the agent. If this keeps happening, check the disk.")
+				return st, true
+			} else {
+				add(DoctorFail, title, "state.json and its backup are damaged: "+err.Error()+". The agent starts fresh (keeping the device identity if it can be read) and keeps the damaged files as state.json.corrupt-*.",
+					"Restart the agent; if it can't recover its identity, start it with an enrollment token.")
+				return st, false
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		add(DoctorFail, title, "Can't read state.json: "+err.Error()+".", "Run the agent (and this check) as the directory's owner.")
@@ -263,7 +295,7 @@ func explainConnError(err error, cfg *Config) (status, detail, fix string) {
 // doctorLocal checks what the config needs on this device: managed-config
 // folders and the programs packages run.
 func doctorLocal(cfg *Config) []DoctorCheck {
-	var out []DoctorCheck
+	out := doctorSandbox(cfg, serviceSandbox())
 	names := sortedKeysOf(cfg.ManagedConfig)
 	for _, name := range names {
 		dir := cfg.ManagedConfig[name].Dir
@@ -281,7 +313,17 @@ func doctorLocal(cfg *Config) []DoctorCheck {
 	for _, name := range sortedKeysOf(cfg.Packages) {
 		p := cfg.Packages[name]
 		var missing []string
-		for _, cmd := range [][]string{p.InstallCommand, p.HealthCommand, p.RollbackCommand, p.VersionCommand, p.ConfirmCommand} {
+		cmds := [][]string{p.InstallCommand, p.HealthCommand, p.RollbackCommand, p.VersionCommand, p.ConfirmCommand}
+		if p.Installer == "msi" {
+			cmds = append(cmds, []string{"msiexec.exe"})
+		}
+		if d := p.Deploy; d != nil {
+			cmds = append(cmds, d.RestartCommand)
+			if d.Service != "" && len(d.RestartCommand) == 0 {
+				cmds = append(cmds, serviceCommand("restart", d.Service))
+			}
+		}
+		for _, cmd := range cmds {
 			if len(cmd) == 0 {
 				continue
 			}
@@ -290,6 +332,23 @@ func doctorLocal(cfg *Config) []DoctorCheck {
 			}
 		}
 		title := "Package " + name
+		if d := p.Deploy; d != nil && len(missing) == 0 {
+			if err := d.checkCurrent(); err != nil {
+				out = append(out, DoctorCheck{DoctorFail, title, "Deploy can't switch releases: " + err.Error() + ".", "Move it into the releases folder and make current a link to it."})
+				continue
+			}
+			parent := d.Dir
+			for {
+				if _, err := os.Stat(parent); err == nil || filepath.Dir(parent) == parent {
+					break
+				}
+				parent = filepath.Dir(parent) // created on the first install
+			}
+			if err := writableDir(parent); err != nil {
+				out = append(out, DoctorCheck{DoctorFail, title, "Can't write to " + parent + " for deploy: " + err.Error() + ".", "Make " + d.Dir + " writable by the agent's user."})
+				continue
+			}
+		}
 		if len(missing) > 0 {
 			out = append(out, DoctorCheck{DoctorFail, title, "Can't find " + strings.Join(missing, ", ") + ".", "Install it, or use its full path in the config."})
 		} else {
@@ -334,4 +393,72 @@ func loopbackHost(host string) bool {
 // redactURL drops a password from a proxy URL.
 func redactURL(u *url.URL) string {
 	return u.Redacted()
+}
+
+// doctorSelfUpdate reports which agent binary the supervisor runs and how
+// the last self-update went.
+func doctorSelfUpdate(stateDir string, now time.Time, add func(status, title, detail, fix string)) {
+	const title = "Self-update"
+	st, err := ReadSlotState(stateDir)
+	switch {
+	case err != nil:
+		add(DoctorWarn, title, err.Error()+".", "The supervisor sets it aside and runs the installed agent when it next starts.")
+		return
+	case st == nil:
+		add(DoctorInfo, title, "The supervisor hasn't run here yet (or the agent runs with -no-supervisor): self-updates replace the binary in place.", "")
+		return
+	}
+	running := "the installed agent"
+	if st.Active != slotBase {
+		running = fmt.Sprintf("agent %s from slot %s (in %s)", st.ActiveVersion, st.Active, filepath.Join(supervisorDir(stateDir), "slots"))
+	}
+	if st.Pending != nil {
+		add(DoctorInfo, title, fmt.Sprintf("Trying agent %s (boot %d); otherwise running %s.", st.Pending.Version, st.Pending.Boots, running), "")
+		return
+	}
+	if l := st.Last; l != nil && l.Status == "rolled_back" && now.Sub(l.At) < 7*24*time.Hour {
+		add(DoctorWarn, title, fmt.Sprintf("Running %s. The update to %s was rolled back %s: %s.", running, l.Version, l.At.Local().Format(time.DateTime), l.Message),
+			"Check that release on a test device; the agent's log has its output.")
+		return
+	}
+	add(DoctorOK, title, "Running "+running+"; a failed self-update goes back to it.", "")
+}
+
+// doctorHardwareKey checks the TPM and the key in it.
+func doctorHardwareKey(cfg *Config, p *prover, add func(status, title, detail, fix string)) {
+	const title = "Hardware key"
+	bound := p.boundLocked()
+	maker, err := hwkey.Probe(cfg.TPMDevice)
+	if maker != "" {
+		maker = " (" + maker + ")"
+	}
+	switch {
+	case !cfg.HardwareKey && !bound:
+		if err == nil {
+			add(DoctorInfo, title, "Not used. This device has a TPM"+maker+": with it, a copy of the agent's state can't pass for this device.",
+				"To use it, set \"hardware_key\": true in the agent's config and restart it (docs/security.md, Hardware-bound device keys).")
+		}
+	case err != nil && bound:
+		add(DoctorFail, title, "This device is bound to a key in its TPM, and the TPM can't be used: "+err.Error()+".",
+			"Check the TPM in the firmware settings, and that the agent's service may open "+tpmName(cfg)+". Until then the device can't check in.")
+	case err != nil:
+		add(DoctorWarn, title, "hardware_key is set, but there is no TPM to use: "+err.Error()+". The device key alone identifies this device.",
+			"Turn the TPM on in the firmware settings (Intel PTT, AMD fTPM), or give the virtual machine one.")
+	case !bound:
+		add(DoctorInfo, title, "The TPM"+maker+" works. The agent binds this device to a key in it when it next checks in.", "")
+	default:
+		if _, err := p.key.Sign(cfg.TPMDevice, []byte(api.HardwareKeyInputPrefix+"doctor\n")); err != nil {
+			add(DoctorFail, title, "This device is bound to a key it can't use: "+err.Error()+".",
+				"If the board was replaced or the TPM cleared, an administrator can unbind the device on its page in the dashboard; the agent then makes a new key.")
+			return
+		}
+		add(DoctorOK, title, "Bound to a key in the TPM"+maker+": a copy of the agent's state can't check in.", "")
+	}
+}
+
+func tpmName(cfg *Config) string {
+	if cfg.TPMDevice != "" {
+		return cfg.TPMDevice
+	}
+	return hwkey.SystemDevice
 }

@@ -142,6 +142,9 @@ func (s *Store) CreateSession(ctx context.Context, id, tokenHash, userID, method
 type SessionInfo struct {
 	Method    string
 	CreatedAt time.Time
+	// VerifiedAt is when the user last proved who they are in this
+	// session: signing in, or a step-up since.
+	VerifiedAt time.Time
 }
 
 // SessionUser resolves a session token hash to its user, extending the
@@ -149,14 +152,14 @@ type SessionInfo struct {
 func (s *Store) SessionUser(ctx context.Context, tokenHash string, now time.Time, ttl time.Duration) (*api.User, SessionInfo, error) {
 	var userID string
 	var info SessionInfo
-	var exp, created int64
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, method, expires_at, created_at FROM sessions WHERE token_hash=?`, tokenHash).Scan(&userID, &info.Method, &exp, &created)
+	var exp, created, verified int64
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, method, expires_at, created_at, verified_at FROM sessions WHERE token_hash=?`, tokenHash).Scan(&userID, &info.Method, &exp, &created, &verified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, info, ErrNotFound
 	} else if err != nil {
 		return nil, info, err
 	}
-	info.CreatedAt = fromTS(created)
+	info.CreatedAt, info.VerifiedAt = fromTS(created), fromTS(max(created, verified))
 	if now.After(fromTS(exp)) {
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, tokenHash)
 		return nil, info, ErrNotFound
@@ -179,6 +182,45 @@ func (s *Store) DeleteUserSessionsExcept(ctx context.Context, userID, keepHash s
 func (s *Store) DeleteUserSessions(ctx context.Context, userID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, userID)
 	return err
+}
+
+// UserSession is one of a user's dashboard sessions.
+type UserSession struct {
+	ID        string
+	TokenHash string
+	Method    string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+// ListUserSessions returns a user's unexpired sessions, newest first.
+func (s *Store) ListUserSessions(ctx context.Context, userID string, now time.Time) ([]UserSession, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, token_hash, method, created_at, expires_at FROM sessions
+		WHERE user_id=? AND expires_at >= ? ORDER BY created_at DESC, id`, userID, ts(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserSession
+	for rows.Next() {
+		var u UserSession
+		var c, e int64
+		if err := rows.Scan(&u.ID, &u.TokenHash, &u.Method, &c, &e); err != nil {
+			return nil, err
+		}
+		u.CreatedAt, u.ExpiresAt = fromTS(c), fromTS(e)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// DeleteUserSession ends one of a user's sessions by its ID.
+func (s *Store) DeleteUserSession(ctx context.Context, userID, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=? AND id=?`, userID, id)
+	if err != nil {
+		return err
+	}
+	return expectOne(res)
 }
 
 // DeleteSession ends a session.
@@ -247,4 +289,17 @@ func (s *Store) DeleteUserToken(ctx context.Context, userID, id string) error {
 		return err
 	}
 	return expectOne(res)
+}
+
+// MarkSessionVerified records a step-up: the user proved who they are again
+// in this session at at.
+func (s *Store) MarkSessionVerified(ctx context.Context, tokenHash string, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET verified_at=? WHERE token_hash=?`, ts(at), tokenHash)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

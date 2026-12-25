@@ -29,6 +29,8 @@ type candidate struct {
 	summary  string
 	device   *api.Device
 	depID    string
+	// members are the offline devices of a site outage.
+	members []string
 }
 
 // evaluateAlerts fires and resolves state-based alerts. Called every engine tick.
@@ -38,7 +40,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		return err
 	}
 	ruleByID := map[string]*api.AlertRule{}
-	needDevices, needDeployments, needCerts, needOutages, needConfig := false, false, false, false, false
+	needDevices, needDeployments, needCerts, needOutages, needConfig, needIdentity, needForecasts, needServicing := false, false, false, false, false, false, false, false
 	var outageWindow time.Duration
 	for _, r := range rules {
 		ruleByID[r.ID] = r
@@ -57,6 +59,14 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			needDevices, needCerts = true, true
 		case api.ConditionConfig:
 			needDevices, needConfig = true, true
+		case api.ConditionDeviceIdentity:
+			needDevices, needIdentity = true, true
+		case api.ConditionForecast:
+			needDevices, needForecasts = true, true
+		case api.ConditionServiceDue:
+			needDevices, needServicing = true, true
+		case api.ConditionVulnerability:
+			needDevices = true
 		case api.ConditionDeploymentPaused:
 			needDeployments = true
 		}
@@ -93,6 +103,24 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
+	var identity map[string]*api.IdentityAlert
+	if needIdentity {
+		if identity, err = s.identityAlerts(ctx, devices); err != nil {
+			return err
+		}
+	}
+	var forecasts map[string][]api.Forecast
+	if needForecasts {
+		if forecasts, _, err = s.fleetForecasts(ctx); err != nil {
+			return err
+		}
+	}
+	var services []serviceDue
+	if needServicing {
+		if services, err = s.serviceDues(ctx, devices, now); err != nil {
+			return err
+		}
+	}
 	configSeen := map[string]bool{}
 	var deps []*api.Deployment
 	if needDeployments {
@@ -120,6 +148,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		}
 	}
 
+	vscan := s.lastVulnScan()
 	want := map[string]candidate{}
 	for _, r := range rules {
 		if !r.Enabled {
@@ -135,6 +164,38 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		case api.ConditionSiteSilent:
 			if err := s.siteSilentCandidates(ctx, r, now, want); err != nil {
 				return err
+			}
+		case api.ConditionDeviceIdentity:
+			// Not held by maintenance or a spare's quiet: a copied identity
+			// matters whatever the device is doing.
+			for _, d := range devices {
+				if a := identity[d.ID]; a != nil && ruleCovers(r, d) && d.Lifecycle != api.LifecycleRetired {
+					want[r.ID+"/"+d.ID] = candidate{rule: r, key: r.ID + "/" + d.ID, severity: api.HealthCritical, device: d,
+						summary: fmt.Sprintf("%s: identity in question: %s", d.Name, a.Reason)}
+				}
+			}
+		case api.ConditionServiceDue:
+			s.serviceCandidates(r, services, want)
+		case api.ConditionVulnerability:
+			if vscan != nil {
+				s.vulnCandidates(r, devices, vscan, want)
+			}
+		case api.ConditionForecast:
+			within := float64(r.WithinDays)
+			if within == 0 {
+				within = 7
+			}
+			for _, d := range devices {
+				if !ruleCovers(r, d) || held[d.ID] || !d.Alerting() {
+					continue
+				}
+				for _, f := range forecasts[d.ID] {
+					if f.Days > within || (len(r.CheckKinds) > 0 && !containsStr(r.CheckKinds, f.Kind)) {
+						continue
+					}
+					k := r.ID + "/" + d.ID + "/" + f.Check
+					want[k] = candidate{rule: r, key: k, severity: f.Severity, device: d, summary: d.Name + ": " + f.Summary}
+				}
 			}
 		case api.ConditionDeviceOffline:
 			limit := time.Duration(max(r.OfflineMinutes, 1)) * time.Minute
@@ -265,16 +326,46 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	parentOf := siteOutageParents(want, keys)
 	for _, k := range keys {
 		c := want[k]
 		a := activeByKey[k]
+		parent := parentOf[k]
 		if a == nil {
 			a = &api.Alert{ID: newID("alr"), RuleID: c.rule.ID, RuleName: c.rule.Name, Condition: c.rule.Condition, Key: k,
 				Status: api.AlertFiring, Severity: c.severity, Summary: c.summary, DeploymentID: c.depID,
-				StartedAt: now, UpdatedAt: now, Count: 1}
+				StartedAt: now, UpdatedAt: now, Count: 1, GroupedUnder: parent}
 			if c.device != nil {
 				a.DeviceID, a.DeviceName = c.device.ID, c.device.Name
 			}
+			if parent != "" {
+				// The site outage alert notifies for it.
+				if err := s.store.PutAlert(ctx, a); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := s.fire(ctx, c.rule, a, c.device, now); err != nil {
+				return err
+			}
+			continue
+		}
+		if coversSeveral(a.Condition) && c.device != nil {
+			a.DeviceID, a.DeviceName = c.device.ID, c.device.Name // the one now first
+		}
+		wasGrouped := a.GroupedUnder != ""
+		a.GroupedUnder = parent
+		if parent != "" {
+			a.Severity, a.Summary, a.UpdatedAt = c.severity, c.summary, now
+			if err := s.store.PutAlert(ctx, a); err != nil {
+				return err
+			}
+			continue
+		}
+		if wasGrouped {
+			// Its site recovered but this device did not: now it is its
+			// own problem.
+			a.Severity, a.Summary, a.UpdatedAt = c.severity, c.summary, now
 			if err := s.fire(ctx, c.rule, a, c.device, now); err != nil {
 				return err
 			}
@@ -322,8 +413,11 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		if _, still := want[a.Key]; still {
 			continue
 		}
-		if held[a.DeviceID] && a.DeploymentID == "" {
+		if held[a.DeviceID] && a.DeploymentID == "" && !coversSeveral(a.Condition) {
 			continue // in maintenance: neither repeats nor resolves until it ends
+		}
+		if r := ruleByID[a.RuleID]; a.Condition == api.ConditionVulnerability && vscan == nil && r != nil && r.Enabled {
+			continue // the server just started: not known yet
 		}
 		if a.Condition == api.ConditionUpdateFailed && now.Sub(a.UpdatedAt) < eventAlertWindow {
 			continue // event-based: stays open for the folding window
@@ -339,7 +433,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			s.logEvent(ctx, "alert.closed", a.DeviceID, "", "closed (device out of service): "+a.RuleName+" — "+a.Summary)
 			continue
 		}
-		if r != nil && r.Enabled && r.NotifyResolved && a.Condition != api.ConditionUpdateFailed {
+		if r != nil && r.Enabled && r.NotifyResolved && a.Condition != api.ConditionUpdateFailed && !a.LastNotifiedAt.IsZero() {
 			s.logEvent(ctx, "alert.resolved", a.DeviceID, a.DeploymentID, "resolved: "+a.RuleName+" — "+a.Summary)
 			s.dispatch(ctx, r, a, nil)
 		}
@@ -451,6 +545,8 @@ func (s *Server) dispatchTo(ctx context.Context, r *api.AlertRule, a *api.Alert,
 			n.URL = base + "/#/devices/" + a.DeviceID
 		case a.DeploymentID != "":
 			n.URL = base + "/#/deployments/" + a.DeploymentID
+		case a.Condition == api.ConditionVulnerability:
+			n.URL = base + "/#/vulnerabilities"
 		}
 	}
 	n.RunbookURL = runbookURL(r, s.cfg.Android.PublicURL)
@@ -887,6 +983,9 @@ func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request) {
 	case rule.ExpiryDays < 0 || rule.ExpiryDays > 365:
 		writeError(w, http.StatusBadRequest, "expiry_days must be between 1 and 365")
 		return
+	case rule.WithinDays < 0 || rule.WithinDays > 365:
+		writeError(w, http.StatusBadRequest, "within_days must be between 1 and 365")
+		return
 	case rule.MinSeverity != "" && rule.MinSeverity != api.HealthWarning && rule.MinSeverity != api.HealthCritical:
 		writeError(w, http.StatusBadRequest, "min_severity must be warning or critical")
 		return
@@ -1081,10 +1180,18 @@ func (s *Server) validateClientChannel(c *api.NotificationChannel) error {
 
 var (
 	allConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity,
-		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig}
+		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig,
+		api.ConditionDeviceIdentity, api.ConditionForecast, api.ConditionServiceDue, api.ConditionVulnerability}
 	// clientConditions are about a client's own devices.
-	clientConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity, api.ConditionSiteOutage}
+	clientConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity, api.ConditionSiteOutage,
+		api.ConditionForecast, api.ConditionServiceDue, api.ConditionVulnerability}
 )
+
+// coversSeveral: one alert stands for several devices. It names one of
+// them only so that a client's users can see it, whichever is first now.
+func coversSeveral(condition string) bool {
+	return condition == api.ConditionServiceDue || condition == api.ConditionVulnerability
+}
 
 func ruleWindow(r *api.AlertRule) time.Duration {
 	if r.WindowHours > 0 {
@@ -1155,6 +1262,7 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 		total, offline int
 		since          time.Time
 		first          *api.Device // the first to go offline; the alert hangs off it so clients see it
+		members        []string
 	}
 	groups := map[string]*group{}
 	for _, d := range devices {
@@ -1170,6 +1278,7 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 		g.total++
 		if now.Sub(d.LastSeenAt) >= limit {
 			g.offline++
+			g.members = append(g.members, d.ID)
 			if g.since.IsZero() || d.LastSeenAt.Before(g.since) {
 				g.since, g.first = d.LastSeenAt, d
 			}
@@ -1186,8 +1295,122 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 			// (and its counts) off one client's device.
 			dev = nil
 		}
-		want[k] = candidate{rule: r, key: k, severity: api.HealthCritical, device: dev,
+		want[k] = candidate{rule: r, key: k, severity: api.HealthCritical, device: dev, members: g.members,
 			summary: fmt.Sprintf("%d of %d devices at %s=%s are offline (the first since %s): the site's internet, power or proxy may be down",
 				g.offline, g.total, key, v, g.since.UTC().Format("15:04 MST"))}
+	}
+}
+
+// siteOutageParents finds, for each device_offline candidate, a site
+// outage candidate that explains it: the device is one of the site's
+// offline devices, both rules belong to the same client (or both are
+// vendor rules), and the site rule reaches every channel the device rule
+// would (escalation steps included), so grouping costs nobody a
+// notification. It returns the parent's key by child key.
+func siteOutageParents(want map[string]candidate, keys []string) map[string]string {
+	sites := map[string][]string{} // device ID -> site outage candidate keys
+	for _, k := range keys {
+		c := want[k]
+		if c.rule.Condition != api.ConditionSiteOutage {
+			continue
+		}
+		for _, id := range c.members {
+			sites[id] = append(sites[id], k)
+		}
+	}
+	if len(sites) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for _, k := range keys {
+		c := want[k]
+		if c.rule.Condition != api.ConditionDeviceOffline || c.device == nil {
+			continue
+		}
+		for _, sk := range sites[c.device.ID] {
+			if covers(want[sk].rule, c.rule) {
+				out[k] = sk
+				break
+			}
+		}
+	}
+	return out
+}
+
+// covers reports whether alerts of rule site reach everyone alerts of rule
+// dev would.
+func covers(site, dev *api.AlertRule) bool {
+	if !sameScope(site.ClientScope, dev.ClientScope) {
+		return false
+	}
+	all := func(r *api.AlertRule) []string {
+		return reachedChannels(r, &api.Alert{EscalationLevel: len(r.Escalation)})
+	}
+	have := all(site)
+	for _, ch := range all(dev) {
+		if !slices.Contains(have, ch) {
+			return false
+		}
+	}
+	return true
+}
+
+// serviceCandidates: servicing that is overdue, or due within the rule's
+// within_days. One alert per plan and customer: a plan's devices often fall
+// due on the same day, and one visit does them. Maintenance doesn't hold it:
+// the work is often done in one, and that doesn't make the service done.
+func (s *Server) serviceCandidates(r *api.AlertRule, services []serviceDue, want map[string]candidate) {
+	type group struct {
+		plan    *api.ServicePlan
+		due     []serviceDue
+		overdue int
+	}
+	groups := map[string]*group{}
+	for _, x := range services {
+		late := x.state == api.ServiceOverdue
+		if !late && (r.WithinDays == 0 || x.days > r.WithinDays) || !ruleCovers(r, x.device) {
+			continue
+		}
+		k := r.ID + "/" + x.plan.ID + "/" + s.customerOfDevice(x.device)
+		g := groups[k]
+		if g == nil {
+			g = &group{plan: x.plan}
+			groups[k] = g
+		}
+		g.due = append(g.due, x)
+		if late {
+			g.overdue++
+		}
+	}
+	for k, g := range groups {
+		slices.SortFunc(g.due, serviceDue.before)
+		first := g.due[0]
+		names := make([]string, len(g.due))
+		for i, x := range g.due {
+			names[i] = x.device.Name
+		}
+		when := "due"
+		switch {
+		case g.overdue == len(g.due):
+			when = "overdue"
+		case g.overdue > 0:
+			when = fmt.Sprintf("due (%d overdue)", g.overdue)
+		}
+		summary := fmt.Sprintf("%q is %s on %s: %s", g.plan.Name, when, plural(len(g.due), "device"), listSome(names, 5))
+		if c := s.customerOfDevice(first.device); c != "" && scopeEmpty(r.ClientScope) {
+			summary += " (" + c + ")"
+		}
+		verb := "is"
+		if first.state == api.ServiceOverdue {
+			verb = "was"
+		}
+		summary += fmt.Sprintf("; the earliest %s due on %s", verb, first.due.Format("2 Jan 2006"))
+		// Like a site outage, a vendor rule's alert isn't hung off one
+		// device: its counts may take in sites an account can't see.
+		dev := first.device
+		if scopeEmpty(r.ClientScope) {
+			dev = nil
+		}
+		want[k] = candidate{rule: r, key: k, severity: api.HealthWarning, device: dev, summary: summary}
 	}
 }

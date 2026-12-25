@@ -64,7 +64,7 @@ func TestGzipCheckIns(t *testing.T) {
 		t.Errorf("garbage gzip: %d", res.StatusCode)
 	}
 	// A small body that expands past the limit is refused.
-	bomb := gz([]byte(`{"info":{"hostname":"` + strings.Repeat("a", int(maxJSONBody)+10) + `"}}`))
+	bomb := gz([]byte(`{"info":{"hostname":"` + strings.Repeat("a", int(heartbeatMaxBody)+10) + `"}}`))
 	if len(bomb) > 100<<10 {
 		t.Fatalf("bomb is %d bytes compressed", len(bomb))
 	}

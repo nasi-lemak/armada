@@ -123,6 +123,14 @@ func (s *Server) handleSaveSelfHealing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// A command fix runs code on every matching device when a check fails.
+	if req.Fix.Type == api.FixCommand {
+		if !needPermission(w, r, api.PermExec, api.RoleOperator, true) || !s.requireStepUp(w, r, "set up a command fix") {
+			return
+		}
+	} else if !needPermission(w, r, api.PermActions, api.RoleOperator, true) {
+		return
+	}
 	now := s.now()
 	req.UpdatedAt = now
 	created := false

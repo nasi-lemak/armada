@@ -29,12 +29,10 @@ import (
 // Credentials are bound to the relying-party ID, the host name of the
 // server's public URL, so a phishing site can't use them.
 
-const (
-	passkeyCeremonyTTL = 5 * time.Minute
-	// passkeyReauthWindow is how recent a sign-in must be to add a passkey,
-	// so a stolen session can't quietly plant a permanent way in.
-	passkeyReauthWindow = 15 * time.Minute
-)
+// passkeyCeremonyTTL bounds a registration or sign-in ceremony. Adding a
+// passkey needs a step-up, so a stolen session can't quietly plant a
+// permanent way in.
+const passkeyCeremonyTTL = 5 * time.Minute
 
 type passkeyState struct {
 	mu         sync.Mutex
@@ -223,8 +221,11 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "you sign in with single sign-on; add passkeys at your sign-in provider")
 		return
 	}
-	if s.now().Sub(p.signedInAt) > passkeyReauthWindow {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "sign in again to add a passkey (for your safety this needs a sign-in from the last 15 minutes)", "reauth_required": true})
+	window := s.cfg.StepUpWindow
+	if window <= 0 || window > passkeyStepUpWindow {
+		window = passkeyStepUpWindow
+	}
+	if !s.requireStepUpWithin(w, r, "add a passkey", window) {
 		return
 	}
 	wa, origin, err := s.webauthnFor(r)

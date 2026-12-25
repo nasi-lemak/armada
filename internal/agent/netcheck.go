@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -39,13 +40,8 @@ func (a *Agent) netCheck(ctx context.Context) (report string, ok bool) {
 		port = map[string]string{"https": "443", "http": "80"}[server.Scheme]
 	}
 
-	tr, _ := a.client.api.Transport.(*http.Transport)
-	var tlsConf *tls.Config
-	if tr != nil && tr.TLSClientConfig != nil {
-		tlsConf = tr.TLSClientConfig.Clone()
-	} else {
-		tlsConf = &tls.Config{MinVersion: tls.VersionTLS12}
-	}
+	tr := a.client.tr
+	tlsConf := a.client.tls.Clone()
 	tlsConf.ServerName = server.Hostname()
 
 	// Interfaces and gateway first: they explain a lot when the rest fails.
@@ -174,12 +170,22 @@ func errText(err error) string {
 		return "DNS timeout"
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "i/o timeout"):
 		return "timed out"
-	case strings.Contains(err.Error(), "connection refused"):
+	case errors.Is(err, syscall.ECONNREFUSED), containsAny(err.Error(), "connection refused", "actively refused"): // Unix, Windows
 		return "connection refused"
-	case strings.Contains(err.Error(), "no route to host"), strings.Contains(err.Error(), "network is unreachable"):
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH),
+		containsAny(err.Error(), "no route to host", "network is unreachable", "unreachable host", "unreachable network"):
 		return "no route to the network"
 	}
 	return err.Error()
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func ms(d time.Duration) string {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,7 +92,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *api.Device) {
 	var req api.HeartbeatRequest
-	if !readJSON(w, r, &req) {
+	if !readJSONLimit(w, r, &req, heartbeatMaxBody) {
 		return
 	}
 	ctx := r.Context()
@@ -103,8 +104,22 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	if req.Info.AgentVersion != "" {
 		req.Packages[s.agentPackageFor(req.Info)] = req.Info.AgentVersion
 	}
+	// Before recording it: compare with what the device reported last time.
+	if blocked, err := s.checkIdentity(ctx, dev, &req, now); err != nil {
+		s.internalError(w, err)
+		return
+	} else if blocked != "" {
+		refuseIdentity(w, blocked)
+		return
+	}
 	wasOffline := now.Sub(dev.LastSeenAt) > s.cfg.OfflineAfter
-	if err := s.store.RecordHeartbeat(ctx, dev.ID, req.Info, req.Metrics, req.Packages, truncate(req.Status, 512), now); err != nil {
+	var checks []api.CheckResult // nil: not reported, keep the last
+	if req.Health != nil {
+		checks = cleanChecks(req.Health)
+	}
+	// The device row, health included, in one write.
+	if err := s.store.RecordCheckIn(ctx, dev.ID, store.CheckIn{Info: req.Info, Metrics: req.Metrics, Packages: req.Packages,
+		Status: truncate(req.Status, 512), At: now, Health: checks}); err != nil {
 		s.internalError(w, err)
 		return
 	}
@@ -121,11 +136,9 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		}
 	}
 	dev.Info, dev.Metrics, dev.Packages = req.Info, req.Metrics, req.Packages
-	if req.Health != nil {
-		if err := s.recordHealth(ctx, dev, req.Health); err != nil {
-			s.internalError(w, err)
-			return
-		}
+	if checks != nil {
+		s.healthEvents(ctx, dev, checks)
+		dev.Checks, dev.Health = checks, api.WorstHealth(checks)
 	}
 
 	s.recordHistory(ctx, dev, now)
@@ -134,15 +147,24 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	}
 
 	resp := api.HeartbeatResponse{HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds())}
+	if req.SoftwareHash != "" {
+		resp.SoftwareHash = s.syncSoftware(ctx, dev, &req, now)
+	}
 
 	update, err := s.decideUpdate(ctx, dev, req.Busy)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
+	if update != nil {
+		update.Caches = s.cachesFor(ctx, dev)
+	}
 	resp.Update = update
+	if req.Cache != nil {
+		s.recordCacheReport(ctx, dev, req.Cache, now)
+	}
 
-	actions, err := s.store.ClaimQueuedActions(ctx, dev.ID, now)
+	actions, err := s.store.ClaimActions(ctx, dev.ID, now, store.ActionDelivery{Acks: slices.Contains(req.Capabilities, api.CapActionAck), Lease: s.cfg.ActionLease})
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -176,6 +198,12 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		if resp.PeripheralUpdates, err = s.handlePeripherals(ctx, dev, req.Peripherals); err != nil {
 			s.internalError(w, err)
 			return
+		}
+		if len(resp.PeripheralUpdates) > 0 {
+			caches := s.cachesFor(ctx, dev) // the gateway downloads the firmware
+			for i := range resp.PeripheralUpdates {
+				resp.PeripheralUpdates[i].Caches = caches
+			}
 		}
 	}
 	if req.Config != nil {
@@ -245,6 +273,13 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		if err != nil {
 			return nil, err
 		}
+		if !s.applyCutoff(d) {
+			// First look at this stage since it started (or since a
+			// restart): size its canary now rather than at the next tick.
+			if err := s.sizeStage(ctx, d, rel, now); err != nil {
+				return nil, err
+			}
+		}
 		if releaseUnfit(rel, dev, androidApps) != "" {
 			continue
 		}
@@ -271,6 +306,16 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 			dec.Offer = nil
 		}
 	}
+	if dec.Offer != nil && dec.Offer.Progress == nil {
+		// So does a rollout freeze.
+		fz, err := s.activeFreezes(ctx, now)
+		if err != nil {
+			return nil, err
+		}
+		if fz.covering(dev) != nil {
+			dec.Offer = nil
+		}
+	}
 	for _, c := range dec.Confirmed {
 		c.Progress.Status = api.UpdateSucceeded
 		c.Progress.Message = "device reports version " + c.Release.Version
@@ -285,6 +330,19 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 	}
 	c := dec.Offer
 	if c.Progress == nil {
+		if s.limitsOn(c.Deployment) {
+			// Check the limits and record the offer as one step.
+			s.offerMu.Lock()
+			defer s.offerMu.Unlock()
+			reason, err := s.overLimit(ctx, dev, c.Deployment, now)
+			if err != nil {
+				return nil, err
+			}
+			if reason != "" {
+				s.log.Debug("update held by a concurrency limit", "device", dev.ID, "deployment", c.Deployment.ID, "limit", reason)
+				return nil, nil
+			}
+		}
 		u := &api.DeviceUpdate{
 			DeploymentID: c.Deployment.ID,
 			DeviceID:     dev.ID,
@@ -304,6 +362,9 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 	if app, err := s.store.GetApp(ctx, c.Release.Package); err == nil {
 		signers = app.Signers
 	}
+	if err := s.ensureManifest(ctx, c.Release); err != nil {
+		s.log.Warn("sign release manifest", "release", c.Release.ID, "err", err)
+	}
 	return &api.UpdateInstruction{
 		VersionCode:  c.Release.VersionCode,
 		Signers:      signers,
@@ -314,6 +375,7 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 		SHA256:       c.Release.SHA256,
 		Size:         c.Release.Size,
 		Signature:    c.Release.Signature,
+		Manifest:     c.Release.Manifest,
 		ArtifactPath: "/api/v1/agent/releases/" + c.Release.ID + "/artifact",
 	}, nil
 }
@@ -347,8 +409,8 @@ func (s *Server) handleUpdateReport(w http.ResponseWriter, r *http.Request, dev 
 		s.internalError(w, err)
 		return
 	}
-	if u.Status == api.UpdateSucceeded && rep.Status != api.UpdateSucceeded {
-		// A late progress report must not undo a confirmed success.
+	if !rollout.AcceptUpdateReport(u.Status, rep.Status) {
+		// A late or repeated report must not undo how the update ended.
 		writeJSON(w, http.StatusOK, u)
 		return
 	}
@@ -420,18 +482,23 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 		return
 	}
 	switch res.Status {
-	case api.ActionSucceeded, api.ActionFailed, api.ActionRejected:
+	case api.ActionSucceeded, api.ActionFailed, api.ActionRejected, api.ActionUnknown:
 	default:
 		writeError(w, http.StatusBadRequest, "invalid status")
 		return
 	}
 	res.Output = truncateHead(res.Output, 256*1024) // keep the newest output
 	id := r.PathValue("id")
-	if err := s.store.CompleteAction(r.Context(), id, dev.ID, res, s.now()); errors.Is(err, store.ErrNotFound) {
+	changed, err := s.store.CompleteAction(r.Context(), id, dev.ID, res, s.now())
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "action not found")
 		return
 	} else if err != nil {
 		s.internalError(w, err)
+		return
+	}
+	if !changed { // a repeat of a result already recorded
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	a, _ := s.store.GetAction(r.Context(), id)
@@ -440,8 +507,49 @@ func (s *Server) handleActionResult(w http.ResponseWriter, r *http.Request, dev 
 		if a.Type == api.ActionCertCSR || a.Type == api.ActionCertInstall {
 			s.certActionResult(r.Context(), dev, a, res)
 		}
+		if a.Type == api.ActionTunnel {
+			s.tunnelActionResult(r.Context(), a, res)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleActionAck: the agent has journaled these actions (sent → running).
+func (s *Server) handleActionAck(w http.ResponseWriter, r *http.Request, dev *api.Device) {
+	var req api.ActionAckRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if len(req.IDs) > 1000 {
+		writeError(w, http.StatusBadRequest, "too many IDs")
+		return
+	}
+	if _, err := s.store.AckActions(r.Context(), dev.ID, req.IDs, s.now()); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sweepActions expires undelivered actions and marks unanswered ones
+// unknown.
+func (s *Server) sweepActions(ctx context.Context, now time.Time) error {
+	changed, err := s.store.SweepActions(ctx, now, store.ActionTimeouts{Legacy: s.cfg.ActionResultTimeout, Running: s.cfg.ActionResultTimeout})
+	if err != nil {
+		return err
+	}
+	for _, a := range changed {
+		d, err := s.store.GetDevice(ctx, a.DeviceID)
+		if err != nil {
+			continue // deleted meanwhile
+		}
+		s.event(ctx, "action."+a.Status, a.DeviceID, "", fmt.Sprintf("%s: action %s %s: %s", d.Name, a.Type, a.Status, a.Output))
+		if a.Type == api.ActionCertCSR || a.Type == api.ActionCertInstall {
+			// The renewal waiting on it fails visibly instead of hanging.
+			s.certActionResult(ctx, d, a, api.ActionResult{Status: a.Status, ExitCode: -1, Output: a.Output})
+		}
+	}
+	return nil
 }
 
 // handleAgentDownload serves the newest agent release for a platform, so new

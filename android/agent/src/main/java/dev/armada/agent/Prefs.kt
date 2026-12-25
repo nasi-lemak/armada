@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Agent state. Stored in device-protected storage so the agent can check in
@@ -12,8 +13,8 @@ import org.json.JSONObject
  * the manifest, so this never leaves the device.
  */
 class Prefs(context: Context) {
-    private val sp: SharedPreferences =
-        context.createDeviceProtectedStorageContext().getSharedPreferences("armada", Context.MODE_PRIVATE)
+    private val storage = context.createDeviceProtectedStorageContext()
+    private val sp: SharedPreferences = storage.getSharedPreferences("armada", Context.MODE_PRIVATE)
 
     var serverUrl: String?
         get() = sp.getString("server_url", null)
@@ -36,7 +37,12 @@ class Prefs(context: Context) {
             sp.edit().putString("device_key", v).commit()
         }
 
-    /** Base64 Ed25519 key that signs releases; trusted from enrollment onwards. */
+    /** The release root's hash from the setup QR code ("" if it had none): the only root to start from. */
+    var releaseRoot: String
+        get() = sp.getString("release_root", "") ?: ""
+        set(v) = sp.edit().putString("release_root", v).apply()
+
+    /** The server's own release key (base64 Ed25519), learned at enrollment. Used only while the device has no release root. */
     var releaseSigningKey: String?
         get() = sp.getString("release_signing_key", null)
         set(v) = sp.edit().putString("release_signing_key", v).apply()
@@ -112,5 +118,18 @@ class Prefs(context: Context) {
         return List(a.length()) { a.getJSONObject(it) }
     }
 
+    /** Where the release trust is kept: with this state, but in files of its own. */
+    val trustDir = File(storage.noBackupFilesDir, "trust")
+
+    /** Where APKs are downloaded: updates install before the first unlock too. */
+    val downloadDir = File(storage.noBackupFilesDir, "downloads")
+
     val isEnrolled: Boolean get() = !deviceKey.isNullOrEmpty() && !deviceId.isNullOrEmpty()
+
+    /** The remote action journal, written with commit(): an action is on disk before it is acknowledged or run. */
+    val actionJournalStore = object : JournalStore {
+        override fun read(): String = sp.getString("action_journal", "") ?: ""
+        @SuppressLint("ApplySharedPref")
+        override fun write(json: String): Boolean = sp.edit().putString("action_journal", json).commit()
+    }
 }

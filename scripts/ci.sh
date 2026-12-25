@@ -43,6 +43,17 @@ job_go() {
 	if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; rc=1; fi
 	endgroup
 
+	group "no compiled programs committed"
+	local built
+	built=$(git ls-files -z 2>/dev/null | while IFS= read -r -d '' f; do
+		[ -f "$f" ] || continue
+		case $(head -c 4 "$f" | od -An -tx1 | tr -d ' \n') in
+		7f454c46 | cffaedfe | cefaedfe | 4d5a*) echo "$f" ;;
+		esac
+	done)
+	if [ -n "$built" ]; then echo "Build output is tracked by git (git rm it):"; echo "$built"; rc=1; fi
+	endgroup
+
 	group "go vet"
 	go vet ./... || rc=1
 	endgroup
@@ -71,8 +82,35 @@ job_go() {
 	fi
 
 	group "Tests (race detector)"
-	CGO_ENABLED=1 go test -race -count=1 ./... || rc=1
+	CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./... || rc=1
 	endgroup
+
+	# Tests that start the agent as another user need root (as root, the
+	# step above ran them).
+	if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then
+		group "Tests of an agent that isn't root (sudo)"
+		if sudo -n true 2>/dev/null; then
+			test_split || rc=1
+		elif [ "${CI_STRICT:-}" = 1 ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+			fail "these tests need sudo without a password"; rc=1
+		else
+			echo "SKIPPED: they need root (or sudo without a password)"
+		fi
+		endgroup
+	fi
+
+	# The TPM code against a TPM implementation that isn't ours.
+	if [ "$(uname -s)" = Linux ]; then
+		group "Hardware keys in a software TPM (swtpm)"
+		if command -v swtpm >/dev/null; then
+			test_tpm || rc=1
+		elif [ "${CI_STRICT:-}" = 1 ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+			fail "this test needs swtpm"; rc=1
+		else
+			echo "SKIPPED: it needs swtpm (apt install swtpm)"
+		fi
+		endgroup
+	fi
 
 	group "Cross-compile agents"
 	make --no-print-directory agents GO=go || rc=1
@@ -85,6 +123,51 @@ job_go() {
 		GOOS=${p%/*} GOARCH=${p#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/... || { fail "build for $p"; rc=1; }
 	done
 	endgroup
+	return $rc
+}
+
+# Everything is built here, so root leaves nothing in the build cache.
+test_split() {
+	local d v rc
+	d=$(mktemp -d) && chmod 755 "$d" || return 1
+	for v in 1.0.0 2.0.0; do
+		CGO_ENABLED=0 go build -ldflags "-X github.com/nasi-lemak/armada/internal/agent.Version=$v" -o "$d/armada-agent-$v" ./cmd/armada-agent || return 1
+	done
+	CGO_ENABLED=1 go test -race -c -o "$d/agent.test" ./internal/agent || return 1
+	(cd internal/agent && sudo -n env ARMADA_TEST_AGENTS="$d" "$d/agent.test" -test.v -test.count=1 -test.timeout 5m -test.run Split) >"$d/out" 2>&1
+	rc=$?
+	grep -E '^\s*--- |^(ok|FAIL|PASS|panic)' "$d/out"
+	if [ $rc != 0 ]; then cat "$d/out"; fi
+	if ! grep -q -- '--- PASS: TestSplitEndToEnd' "$d/out" || grep -q -- '--- SKIP' "$d/out"; then
+		fail "tests of an agent that isn't root didn't all run"; rc=1
+	fi
+	rm -rf "$d"
+	return $rc
+}
+
+# Two software TPMs: a key made in one must not work in the other.
+test_tpm() {
+	local d n rc pids=()
+	d=$(mktemp -d) || return 1
+	for n in 1 2; do
+		mkdir "$d/state$n"
+		swtpm socket --tpm2 --tpmstate dir="$d/state$n" --server type=unixio,path="$d/tpm$n" --flags not-need-init >"$d/log$n" 2>&1 &
+		pids+=($!)
+	done
+	for n in $(seq 1 50); do
+		[ -S "$d/tpm1" ] && [ -S "$d/tpm2" ] && break
+		sleep 0.1
+	done
+	ARMADA_TEST_TPM=$d/tpm1 ARMADA_TEST_TPM2=$d/tpm2 go test -count=1 -v -run TestRealTPM ./internal/hwkey >"$d/out" 2>&1
+	rc=$?
+	cat "$d/out"
+	if ! grep -q -- '--- PASS: TestRealTPM' "$d/out"; then
+		cat "$d"/log*
+		fail "the test with a software TPM didn't run"; rc=1
+	fi
+	kill "${pids[@]}" 2>/dev/null
+	wait "${pids[@]}" 2>/dev/null
+	rm -rf "$d"
 	return $rc
 }
 
@@ -117,7 +200,7 @@ job_dashboard() {
 	tmp=$(mktemp -d)
 	go build -o "$tmp/armada-server" ./cmd/armada-server || return 1
 	"$tmp/armada-server" -data-dir "$tmp/data" -admin-token ci-admin-token \
-		-listen 127.0.0.1:8080 -public-url http://localhost:8080 >"$tmp/server.log" 2>&1 &
+		-listen 127.0.0.1:8080 -public-url http://localhost:8080 -step-up-window 3s -tunnels >"$tmp/server.log" 2>&1 &
 	pid=$!
 	local up=no
 	for _ in $(seq 1 30); do

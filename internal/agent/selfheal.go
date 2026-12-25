@@ -216,9 +216,13 @@ func applyFix(ctx context.Context, a api.SelfHealingAct) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown fix %q", a.Type)
 	}
+	return runFix(ctx, argv, (*localOps)(nil).exec)
+}
+
+func runFix(ctx context.Context, argv []string, command commandRunner) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	out, code, err := runCommand(cctx, argv, nil)
+	out, code, err := command(cctx, argv)
 	if err == nil && code != 0 {
 		err = fmt.Errorf("exit code %d", code)
 	}

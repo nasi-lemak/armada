@@ -4,14 +4,20 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/rollout"
 )
 
@@ -47,8 +53,25 @@ func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()
 //	ARMADA_PACKAGE, ARMADA_VERSION, ARMADA_ARTIFACT,
 //	ARMADA_PREVIOUS_VERSION, ARMADA_PREVIOUS_ARTIFACT
 type PackageConfig struct {
-	// InstallCommand installs the downloaded artifact. Required.
+	// InstallCommand installs the downloaded artifact. Required unless
+	// Installer is set.
 	InstallCommand []string `json:"install_command"`
+	// Installer installs a Windows installer without an install_command:
+	// "msi" runs msiexec /i ARTIFACT /qn /norestart (logging next to the
+	// artifact), "exe" runs the artifact itself with InstallerArgs. The
+	// artifact is kept with that extension.
+	Installer string `json:"installer,omitempty"`
+	// InstallerArgs are extra arguments: MSI properties (e.g. ALLUSERS=1)
+	// or an exe installer's silent-install flags (required, e.g. /S,
+	// /VERYSILENT, /quiet: without them it waits for a click nobody sees).
+	InstallerArgs []string `json:"installer_args,omitempty"`
+	// SuccessExitCodes are install exit codes, besides 0, that mean it worked.
+	SuccessExitCodes []int `json:"success_exit_codes,omitempty"`
+	// RestartExitCodes mean it installed and needs a restart to finish
+	// (default with an installer: 3010 and 1641, the Windows convention).
+	// The update is reported as succeeded with that note; with
+	// reboot_required the agent restarts the device as usual.
+	RestartExitCodes []int `json:"restart_exit_codes,omitempty"`
 	// HealthCommand verifies the new version works; non-zero exit means unhealthy.
 	HealthCommand []string `json:"health_command,omitempty"`
 	// HealthRetries is how many times to try the health check (default 3).
@@ -68,7 +91,12 @@ type PackageConfig struct {
 	RebootRequired bool `json:"reboot_required,omitempty"`
 	// ConfirmCommand marks a rebooted update good, e.g. ["rauc", "status", "mark-good"].
 	ConfirmCommand []string `json:"confirm_command,omitempty"`
+	// Deploy installs without scripts: unpack into a release folder, switch
+	// a link, restart, check, and switch back on failure (see DeployConfig).
+	Deploy *DeployConfig `json:"deploy,omitempty"`
 }
+
+var userNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // Config is the agent configuration file (JSON).
 type Config struct {
@@ -77,9 +105,24 @@ type Config struct {
 	// Name is the device name shown in the dashboard (default: hostname).
 	Name     string `json:"name,omitempty"`
 	StateDir string `json:"state_dir"`
+	// RunAs is the user the agent runs as (Linux). The supervisor stays
+	// root and does the jobs that need it, checked against this config.
+	// Empty: the agent runs as the user that started it, usually root.
+	RunAs string `json:"run_as,omitempty"`
+	// HardwareKey binds this device to a key held by its TPM 2.0 (Linux,
+	// Windows): its device key then works only together with it, so a copy
+	// of the state directory or the disk can't pass for this device.
+	HardwareKey bool `json:"hardware_key,omitempty"`
+	// TPMDevice is the TPM to use, if not the system's: a device file, or
+	// the socket of a software TPM.
+	TPMDevice string `json:"tpm_device,omitempty"`
 	// SigningPublicKey pins the server's release-signing key (base64 ed25519).
 	// If empty, the key received at enrollment is trusted from then on.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
+	// ReleaseRoot pins the release root ("sha256:…", from armadactl trust
+	// status). With it, releases must be signed under that root from the
+	// start. Without it, the agent takes the root the server first offers.
+	ReleaseRoot string `json:"release_root,omitempty"`
 	// CACert is an optional PEM bundle for a private CA.
 	CACert string `json:"ca_cert,omitempty"`
 
@@ -96,6 +139,14 @@ type Config struct {
 	// AllowScreenshots permits the "screenshot" action (default false):
 	// whoever runs this device agrees to remote screenshots by setting it.
 	AllowScreenshots bool `json:"allow_screenshots,omitempty"`
+	// TunnelTargets are the host:port addresses remote support tunnels may
+	// reach from this device, e.g. ["127.0.0.1:22", "127.0.0.1:3389"]
+	// (default none: no tunnels). The server must allow tunnels too.
+	TunnelTargets []string `json:"tunnel_targets,omitempty"`
+	// SoftwareInventory reports the OS packages installed (dpkg, apk or
+	// rpm) for vulnerability matching; default true. The list is sent only
+	// when it changes.
+	SoftwareInventory *bool `json:"software_inventory,omitempty"`
 	// ScreenshotCommand, if set, captures the screen and writes a PNG to
 	// stdout, e.g. ["sudo","-u","kiosk","env","DISPLAY=:0","import","-window","root","png:-"].
 	// Without it the agent tries grim, import, scrot (Linux), screencapture
@@ -118,6 +169,10 @@ type Config struct {
 	RebootCommand []string `json:"reboot_command,omitempty"`
 	// CommandTimeout bounds install, health, rollback and exec commands (default 10m).
 	CommandTimeout Duration `json:"command_timeout,omitempty"`
+	// SelfUpdateHealthTimeout is how long a self-updated agent has to
+	// complete a heartbeat before the supervisor goes back to the previous
+	// one (default 10m).
+	SelfUpdateHealthTimeout Duration `json:"self_update_health_timeout,omitempty"`
 
 	// Packages maps package names to install instructions. The agent always
 	// manages its own package ("armada-agent") without configuration.
@@ -136,9 +191,28 @@ type Config struct {
 	// ManagedCerts names certificates the server may renew (with a CSR made
 	// on the device and the signed certificate sent back).
 	ManagedCerts map[string]ManagedCert `json:"managed_certs,omitempty"`
+	// ArtifactCache makes this agent a site cache: it keeps release files
+	// for the devices near it. Register it on the server too
+	// (docs/artifact-caches.md).
+	ArtifactCache *ArtifactCacheConfig `json:"artifact_cache,omitempty"`
 	// AllowRemoteSettings lets config profiles override maintenance_window
 	// and auto_update (default true).
 	AllowRemoteSettings *bool `json:"allow_remote_settings,omitempty"`
+
+	// Set in an agent that runs as RunAs: who does its root jobs, and the
+	// contents of ca_cert (which RunAs may not be able to read).
+	helper *helperClient
+	caPEM  []byte
+}
+
+// rootDir is where the supervisor's records, package artifacts and the
+// release trust that counts are kept: the state directory, or a folder of
+// the supervisor's own when the agent runs as another user.
+func (c *Config) rootDir() string {
+	if c.RunAs != "" {
+		return helperDir(c.StateDir)
+	}
+	return c.StateDir
 }
 
 // ManagedConfigTarget is a directory the server manages files in.
@@ -159,12 +233,31 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, err
 		}
 		if err == nil {
-			dec := json.NewDecoder(strings.NewReader(string(b)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(cfg); err != nil {
+			if cfg, err = ParseConfig(b); err != nil {
 				return nil, fmt.Errorf("parse %s: %w", path, err)
 			}
 		}
+	}
+	return cfg, nil
+}
+
+// ParseConfig reads a config file's contents (empty: an empty config). The
+// state directory gets its default here, not only in Validate: the
+// supervisor uses it before the agent validates the config, and self-updates
+// are never tried if the two look in different places.
+func ParseConfig(b []byte) (*Config, error) {
+	cfg := &Config{}
+	if len(b) == 0 {
+		cfg.StateDir = DefaultStateDir()
+		return cfg, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return nil, err
+	}
+	if cfg.StateDir == "" {
+		cfg.StateDir = DefaultStateDir()
 	}
 	return cfg, nil
 }
@@ -180,6 +273,34 @@ func (c *Config) Validate() error {
 	}
 	if c.StateDir == "" {
 		c.StateDir = DefaultStateDir()
+	}
+	if c.RunAs != "" {
+		if runtime.GOOS != "linux" {
+			return errors.New("run_as works on Linux only")
+		}
+		if !userNameRe.MatchString(c.RunAs) || c.RunAs == "root" {
+			return fmt.Errorf("run_as must name an ordinary user, not %q", c.RunAs)
+		}
+		if !filepath.IsAbs(c.StateDir) || filepath.Clean(c.StateDir) == "/" {
+			return errors.New("run_as needs state_dir to be an absolute path other than /")
+		}
+	}
+	if c.HardwareKey && c.TPMDevice == "" && hwkey.SystemDevice == "" {
+		return errors.New("hardware_key needs a TPM, on Linux or Windows")
+	}
+	if ac := c.ArtifactCache; ac != nil {
+		if ac.Listen == "" {
+			return errors.New("artifact_cache.listen is required, e.g. \":8089\"")
+		}
+		if (ac.TLSCert == "") != (ac.TLSKey == "") {
+			return errors.New("artifact_cache needs both tls_cert and tls_key, or neither")
+		}
+		if ac.MaxSizeMB < 0 {
+			return errors.New("artifact_cache.max_size_mb can't be negative")
+		}
+	}
+	if c.ReleaseRoot != "" && !rootPinRe.MatchString(c.ReleaseRoot) {
+		return errors.New(`release_root must look like "sha256:" followed by 64 hex digits (armadactl trust status shows it)`)
 	}
 	if c.AutoUpdate == nil {
 		t := true
@@ -224,9 +345,38 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
+	for _, t := range c.TunnelTargets {
+		if host, port, err := net.SplitHostPort(t); err != nil || host == "" || port == "" {
+			return fmt.Errorf("tunnel_targets: %q must be host:port, e.g. 127.0.0.1:22", t)
+		}
+	}
 	for name, p := range c.Packages {
-		if len(p.InstallCommand) == 0 {
-			return fmt.Errorf("package %q: install_command is required", name)
+		switch {
+		case p.Deploy != nil:
+			if len(p.InstallCommand) > 0 || p.Installer != "" || len(p.RollbackCommand) > 0 || p.RebootRequired {
+				return fmt.Errorf("package %q: deploy does the install and rollback itself: leave out install_command, installer, rollback_command and reboot_required", name)
+			}
+			d := *p.Deploy
+			if err := d.validate(name); err != nil {
+				return err
+			}
+			p.Deploy = &d
+		case p.Installer == "":
+			if len(p.InstallCommand) == 0 {
+				return fmt.Errorf("package %q: install_command (or installer) is required", name)
+			}
+		case p.Installer == "msi" || p.Installer == "exe":
+			if len(p.InstallCommand) > 0 {
+				return fmt.Errorf("package %q: use install_command or installer, not both", name)
+			}
+			if p.Installer == "exe" && len(p.InstallerArgs) == 0 {
+				return fmt.Errorf("package %q: an exe installer needs installer_args with its silent-install flags (e.g. /S or /VERYSILENT)", name)
+			}
+			if p.RestartExitCodes == nil {
+				p.RestartExitCodes = []int{3010, 1641}
+			}
+		default:
+			return fmt.Errorf("package %q: installer must be msi or exe, not %q", name, p.Installer)
 		}
 		if p.RebootRequired && len(p.VersionCommand) == 0 {
 			return fmt.Errorf("package %q: reboot_required needs version_command, to tell which version booted", name)
@@ -251,3 +401,74 @@ func ParseWindows(s string) ([]Window, error) { return rollout.ParseWindows(s) }
 
 // InWindow reports whether t falls in any window. No windows means always.
 func InWindow(ws []Window, t time.Time) bool { return rollout.InWindow(ws, t) }
+
+// artifactExt is the extension a package's artifacts are kept with:
+// msiexec and Windows need .msi and .exe.
+func (p PackageConfig) artifactExt() string {
+	switch p.Installer {
+	case "msi":
+		return ".msi"
+	case "exe":
+		return ".exe"
+	}
+	return ""
+}
+
+// installArgv is the command that installs artifact.
+func (p PackageConfig) installArgv(artifact string) []string {
+	switch p.Installer {
+	case "msi":
+		return append([]string{"msiexec.exe", "/i", artifact, "/qn", "/norestart", "/l*v", artifact + ".log"}, p.InstallerArgs...)
+	case "exe":
+		return append([]string{artifact}, p.InstallerArgs...)
+	}
+	return p.InstallCommand
+}
+
+// installOutcome classifies a non-zero install exit code.
+func (p PackageConfig) installOutcome(code int) (ok, restart bool) {
+	if slices.Contains(p.RestartExitCodes, code) {
+		return true, true
+	}
+	return slices.Contains(p.SuccessExitCodes, code), false
+}
+
+// msiExitCodes explains msiexec's common failures.
+var msiExitCodes = map[int]string{
+	1602: "the installation was cancelled",
+	1603: "fatal error during installation",
+	1618: "another installation is already in progress; try again when it has finished",
+	1619: "the installation package could not be opened",
+	1620: "the installation package could not be opened (not a valid package)",
+	1625: "installation is forbidden by system policy",
+	1633: "this package is not supported on this platform",
+	1638: "another version of this product is already installed",
+	1639: "invalid command line argument",
+}
+
+// describeInstallFailure is describeRun with what an installer's exit code means.
+func (p PackageConfig) describeInstallFailure(artifact, out string, code int, err error) string {
+	s := describeRun(out, code, err)
+	if err == nil && p.Installer == "msi" {
+		if m, ok := msiExitCodes[code]; ok {
+			s += " (" + m + ")"
+		}
+		s += "; the msiexec log is " + artifact + ".log"
+	}
+	return s
+}
+
+// ArtifactCacheConfig sets up a site cache.
+type ArtifactCacheConfig struct {
+	// Listen is the address devices reach it on, e.g. ":8089".
+	Listen string `json:"listen"`
+	// Dir holds the files (default: <state_dir>/cache).
+	Dir string `json:"dir,omitempty"`
+	// MaxSizeMB bounds the files kept (default 20480); the least recently
+	// used go first.
+	MaxSizeMB int64 `json:"max_size_mb,omitempty"`
+	// TLSCert and TLSKey serve HTTPS (devices must trust the certificate:
+	// a public CA, or their ca_cert).
+	TLSCert string `json:"tls_cert,omitempty"`
+	TLSKey  string `json:"tls_key,omitempty"`
+}

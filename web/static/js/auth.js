@@ -5,12 +5,13 @@
 
 async function loadMe() {
   me = await api('GET', '/api/v1/me');
+  if (me.csrf_token) csrf = me.csrf_token;
   document.body.dataset.role = me.role;
   document.body.dataset.scoped = String(!!me.scoped);
   document.body.dataset.fleetRole = me.fleet_role || '';
   const who = me.user ? (me.user.name || me.user.email) : me.name;
-  replace($('#whoami'), who, h('span', { class: 'role muted', title: me.grants && me.grants.length > 1 ? grantsText(me.grants) : '' },
-    ' · ' + (me.grants && me.grants.length > 1 ? 'per-client access' : me.role + (me.scoped ? ' · ' + scopesText(me) : ''))));
+  replace($('#whoami'), who, h('span', { class: 'role muted', title: detailedGrants(me) ? grantsText(me.grants) : '' },
+    ' · ' + (detailedGrants(me) ? 'per-client access' : me.role + (me.scoped ? ' · ' + scopesText(me) : ''))));
   return me;
 }
 
@@ -26,10 +27,11 @@ function accessEditor(u, save, close) {
     roleSel.value = g.role;
     const labels = h('input', { placeholder: 'empty = whole fleet, or customer=acme', 'aria-label': 'Devices (labels)',
       value: sortedEntries((g.scope && g.scope.labels) || {}).map(([k, v]) => k + '=' + v).join(' ') });
+    const perms = permissionsInput(g.permissions, 'Permissions');
     const sync = () => { labels.disabled = roleSel.value === 'admin'; if (labels.disabled) labels.value = ''; };
     roleSel.addEventListener('change', sync);
-    const row = h('div', { class: 'inline' }, roleSel, labels, h('button', { class: 'btn small ghost', type: 'button', onclick: () => row.remove() }, 'Remove'));
-    row.read = () => ({ role: roleSel.value, scope: { labels: parseLabels(labels.value) } });
+    const row = h('div', { class: 'inline' }, roleSel, labels, perms, h('button', { class: 'btn small ghost', type: 'button', onclick: () => row.remove() }, 'Remove'));
+    row.read = () => ({ role: roleSel.value, scope: { labels: parseLabels(labels.value) }, permissions: parsePermissions(perms.value) });
     sync();
     rowsBox.append(row);
   };
@@ -40,10 +42,10 @@ function accessEditor(u, save, close) {
     let gs;
     try { gs = [...rowsBox.children].map(r => r.read()); } catch (err) { return toast(err.message, true); }
     if (!gs.length) return toast('Give at least one grant', true);
-    save(gs.length === 1 ? { grants: [], role: gs[0].role, scope: gs[0].scope } : { grants: gs });
+    save(gs.length === 1 && !gs[0].permissions.length ? { grants: [], role: gs[0].role, scope: gs[0].scope } : { grants: gs });
     close();
   } },
-  h('div', { class: 'muted' }, `Access for ${u.email}: a role on each set of devices. On a device, the highest matching role applies; a row with no labels covers the whole fleet (and fleet-wide pages such as releases and rollouts).`),
+  h('div', { class: 'muted' }, `Access for ${u.email}: a role on each set of devices. On a device, the highest matching role applies; a row with no labels covers the whole fleet (and fleet-wide pages such as releases and rollouts). Leave permissions empty for everything the role allows, or list some to allow only those (${PERMISSIONS.join(', ')}).`),
   rowsBox,
   h('div', { class: 'btn-row' }, h('button', { class: 'btn small', type: 'button', onclick: () => addRow() }, 'Add client'),
     h('button', { class: 'btn small primary', type: 'submit' }, 'Save access'),
@@ -63,8 +65,32 @@ function roleForDevice(d) {
   }
   return best;
 }
+// detailedGrants: the user's access needs more than a role and scope to describe.
+function detailedGrants(m) {
+  const gs = (m && m.grants) || [];
+  return gs.length > 1 || (gs.length === 1 && (gs[0].permissions || []).length > 0);
+}
 function grantsText(gs) {
-  return gs.map(g => g.role + ' on ' + (scopeText(g.scope) || 'the whole fleet')).join(' · ');
+  return gs.map(g => g.role + ' on ' + (scopeText(g.scope) || 'the whole fleet') + permissionsNote(g.permissions)).join(' · ');
+}
+// Permissions narrow what a grant's role allows (empty: all of them).
+const PERMISSIONS = ['actions', 'logs', 'screenshots', 'exec', 'wipe', 'releases', 'deploy', 'approve', 'certs', 'config', 'audit', 'access'];
+function permissionsInput(current, label) {
+  return h('input', { placeholder: 'all permissions, or e.g. actions logs', 'aria-label': label, value: (current || []).join(' ') });
+}
+function parsePermissions(v) {
+  const ps = v.split(/[\s,+]+/).filter(Boolean);
+  const bad = ps.find(p => !PERMISSIONS.includes(p));
+  if (bad) throw new Error(`Unknown permission "${bad}": use ${PERMISSIONS.join(', ')}`);
+  return ps;
+}
+function permissionsNote(ps) {
+  return ps && ps.length ? ' (only ' + ps.join(', ') + ')' : '';
+}
+// can reports whether the signed-in user has a permission on some devices
+// (for hiding controls; the server checks every request).
+function can(perm) {
+  return !me || !me.permissions || me.permissions.includes(perm);
 }
 // scopesText describes several scopes (a device in any of them is visible).
 function scopesText(m) {
@@ -116,14 +142,18 @@ function showLogin(msg) {
   (challenge ? $('#login-code') : tokenMode ? $('#login-token') : $('#login-email')).focus();
 }
 
-// Finish signing in with a session or API token.
-async function signedIn(candidate) {
-  const res = await fetch('/api/v1/me', { headers: { Authorization: 'Bearer ' + candidate } }).catch(() => null);
+// Finish signing in: lr is a sign-in response (a cookie session's CSRF
+// token) or {token} typed in by hand.
+async function signedIn(lr) {
+  const t = lr.token || '';
+  const res = await fetch('/api/v1/me', { headers: t ? { Authorization: 'Bearer ' + t } : {} }).catch(() => null);
   if (!res || !res.ok) return showLogin(res ? 'That token was not accepted.' : 'Could not reach the server.');
-  token = candidate;
+  const m = await res.json().catch(() => ({}));
+  token = t;
+  csrf = t ? '' : (m.csrf_token || lr.csrf_token || '');
   challenge = '';
   challengeMethods = [];
-  store.set('armada.token', token);
+  if (token) tabStore.set('armada.token', token); else tabStore.del('armada.token');
   $('#login-token').value = $('#login-password').value = $('#login-code').value = '';
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -134,7 +164,7 @@ async function signedIn(candidate) {
 
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
-  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Armada-Session': 'cookie' }, body: JSON.stringify(body) }).catch(() => null);
   if (challenge) {
     const code = $('#login-code').value.trim();
     if (!code) return showLogin('Enter the code from your authenticator app.');
@@ -146,12 +176,12 @@ $('#login-form').addEventListener('submit', async e => {
       $('#login-code').value = '';
       return showLogin('That code is not valid. Codes change every 30 seconds.');
     }
-    return signedIn((await res.json()).token);
+    return signedIn(await res.json());
   }
   if (tokenMode) {
     const t = $('#login-token').value.trim();
     if (!t) return showLogin('Enter a token.');
-    return signedIn(t);
+    return signedIn({ token: t });
   }
   const email = $('#login-email').value.trim(), password = $('#login-password').value;
   if (!email || !password) return showLogin('Enter your email and password.');
@@ -167,7 +197,7 @@ $('#login-form').addEventListener('submit', async e => {
     $('#login-password').value = '';
     return showLogin();
   }
-  signedIn(lr.token);
+  signedIn(lr);
 });
 
 // ---------- passkeys (WebAuthn) ----------
@@ -207,7 +237,7 @@ function passkeyError(e) {
   return (e && e.message) || String(e);
 }
 async function postJSON(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Armada-Session': 'cookie' }, body: JSON.stringify(body || {}) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new APIError(res.status, data.error || res.statusText);
   return data;
@@ -217,7 +247,7 @@ $('#login-passkey').addEventListener('click', async () => {
     const cr = await postJSON('/api/v1/auth/passkey/begin');
     const cred = await navigator.credentials.get(requestOptions(cr.options));
     const lr = await postJSON('/api/v1/auth/passkey/finish', { ceremony: cr.ceremony, credential: credentialJSON(cred) });
-    signedIn(lr.token);
+    signedIn(lr);
   } catch (e) { showLogin(e instanceof APIError ? e.message : passkeyError(e)); }
 });
 $('#login-2fa-passkey').addEventListener('click', async () => {
@@ -225,7 +255,7 @@ $('#login-2fa-passkey').addEventListener('click', async () => {
     const cr = await postJSON('/api/v1/auth/2fa/passkey/begin', { challenge });
     const cred = await navigator.credentials.get(requestOptions(cr.options));
     const lr = await postJSON('/api/v1/auth/2fa/passkey/finish', { challenge, ceremony: cr.ceremony, credential: credentialJSON(cred) });
-    signedIn(lr.token);
+    signedIn(lr);
   } catch (e) {
     if (e instanceof APIError && e.message.includes('expired')) { challenge = ''; challengeMethods = []; }
     showLogin(e instanceof APIError ? e.message : passkeyError(e));
@@ -277,12 +307,10 @@ function passkeysCard() {
   guard(refresh);
   return card;
 }
-// postJSONAuth is postJSON with the session token (for account changes).
+// postJSONAuth posts as the signed-in user (through api, so a step-up is
+// asked for when needed).
 async function postJSONAuth(path, body) {
-  const res = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new APIError(res.status, data.error || res.statusText);
-  return data;
+  return (await api('POST', path, body || {})) || {};
 }
 
 // Single sign-on comes back to #/sso?ticket=… (or ?error=…).
@@ -290,18 +318,78 @@ async function finishSSO() {
   const q = new URLSearchParams(location.hash.replace(/^#\/sso\??/, ''));
   history.replaceState(null, '', location.pathname + '#/');
   if (q.get('error')) return showLogin(q.get('error'));
-  const res = await fetch('/api/v1/auth/sso/exchange', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket: q.get('ticket') || '' }) }).catch(() => null);
+  const res = await fetch('/api/v1/auth/sso/exchange', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Armada-Session': 'cookie' }, body: JSON.stringify({ ticket: q.get('ticket') || '' }) }).catch(() => null);
   if (!res || !res.ok) return showLogin('Single sign-on did not complete. Try again.');
-  signedIn((await res.json()).token);
+  signedIn(await res.json());
 }
 
 $('#logout').addEventListener('click', () => {
   challenge = '';
-  // Sessions are ended server-side too; tokens just stop being remembered here.
-  if (token.startsWith('st_')) fetch('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
+  // Sessions are ended server-side (which also clears the cookie); other
+  // tokens just stop being remembered here.
+  if (csrf || token.startsWith('st_')) fetch('/api/v1/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
   token = '';
+  csrf = '';
   me = null;
   groupings = null;
-  store.del('armada.token');
+  tabStore.del('armada.token');
   showLogin();
 });
+
+// Step-up: some operations (wiping, commands across devices, changing who
+// has access) need you to have signed in or confirmed it's you in the last
+// few minutes. confirmItsYou asks, and resolves true once confirmed.
+function confirmItsYou(req) {
+  return new Promise(resolve => {
+    const methods = req.methods || [];
+    const note = h('div', { role: 'alert' });
+    const dlg = h('dialog', { class: 'stepup', 'aria-labelledby': 'stepup-title' });
+    let done = false;
+    const finish = ok => { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(ok); };
+    const verify = async (path, body) => {
+      const res = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new APIError(res.status, data.error || res.statusText);
+      return data;
+    };
+    const attempt = fn => async e => {
+      if (e) e.preventDefault();
+      replace(note);
+      try { await fn(); toast('Confirmed'); finish(true); }
+      catch (err) { replace(note, h('p', { class: 'error' }, err instanceof APIError ? err.message : passkeyError(err))); }
+    };
+    const parts = [];
+    if (methods.includes('password')) {
+      const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+      parts.push(h('form', { class: 'stack', onsubmit: attempt(() => verify('/api/v1/auth/step-up', { password: pw.value })) },
+        h('label', {}, 'Password', pw), h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Confirm'))));
+    }
+    if (methods.includes('totp')) {
+      const code = h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9 ]{6,7}', required: true });
+      parts.push(h('form', { class: 'stack', onsubmit: attempt(() => verify('/api/v1/auth/step-up', { code: code.value })) },
+        h('label', {}, 'Code from your authenticator app', code), h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Confirm with code'))));
+    }
+    if (methods.includes('passkey')) {
+      parts.push(h('div', {}, h('button', { class: 'btn', type: 'button', onclick: attempt(async () => {
+        const cr = await verify('/api/v1/auth/step-up/passkey/begin');
+        const cred = await navigator.credentials.get(requestOptions(cr.options));
+        await verify('/api/v1/auth/step-up/passkey/finish', { ceremony: cr.ceremony, credential: credentialJSON(cred) });
+      }) }, 'Use a passkey')));
+    }
+    if (methods.includes('sso')) {
+      parts.push(h('div', {}, h('a', { class: 'btn', href: '/api/v1/auth/sso/login?reauth=1' }, 'Sign in again with single sign-on'),
+        h('p', { class: 'muted' }, 'You come back here signed in afresh; then do it again.')));
+    }
+    if (!parts.length) parts.push(h('p', {}, 'Sign out and sign in again, then try again.'));
+    append(dlg, h('div', { class: 'stack' },
+      h('h2', { id: 'stepup-title' }, 'Confirm it\'s you'),
+      h('p', {}, `To ${req.action || 'do this'}, confirm who you are. It stays confirmed for a few minutes.`),
+      ...parts, note,
+      h('div', {}, h('button', { class: 'btn ghost', type: 'button', onclick: () => finish(false) }, 'Cancel'))));
+    dlg.addEventListener('cancel', () => finish(false));
+    document.body.append(dlg);
+    dlg.showModal();
+    const first = dlg.querySelector('input, button.btn:not(.ghost)');
+    if (first) first.focus();
+  });
+}

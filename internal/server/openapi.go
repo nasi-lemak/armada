@@ -19,7 +19,9 @@ type apiRoute struct {
 	pattern string // "GET /api/v1/devices/{id}"
 	minRole string
 	clients bool // client (device-scoped) accounts may call it
-	handler string
+	// permission is what the route needs besides the role ("" if nothing).
+	permission string
+	handler    string
 }
 
 // handlerName is a handler method's name ("handleListEvents").
@@ -31,14 +33,38 @@ func handlerName(h http.HandlerFunc) string {
 
 // summaryOverrides fix summaries the handler name doesn't say well.
 var summaryOverrides = map[string]string{
-	"GET /api/v1/events":                "List activity-log events (filters: type, actor, q, since, until, device_id; format=csv)",
-	"GET /api/v1/devices/{id}":          "Get a device with its updates, actions and events",
-	"POST /api/v1/bulk":                 "Preview (dry_run) or run a bulk operation on devices",
-	"GET /api/v1/reports":               "Availability report (format=json, csv or html)",
-	"POST /api/v1/registrations/import": "Import a CSV: update enrolled devices, pre-register serials (dry_run=1 to preview)",
-	"GET /api/v1/openapi.json":          "This document",
-	"GET /api/v1/me":                    "Who you are: your account, role and access",
-	"GET /api/v1/search":                "Quick search: devices, releases, rollouts, users (q=...)",
+	"GET /api/v1/events":                          "List activity-log events (filters: type, actor, q, since, until, device_id; format=csv)",
+	"GET /api/v1/devices/{id}":                    "Get a device with its updates, actions and events",
+	"POST /api/v1/bulk":                           "Preview (dry_run) or run a bulk operation on devices",
+	"GET /api/v1/reports":                         "Availability report (format=json, csv or html)",
+	"POST /api/v1/registrations/import":           "Import a CSV: update enrolled devices, pre-register serials (dry_run=1 to preview)",
+	"GET /api/v1/openapi.json":                    "This document",
+	"GET /api/v1/me":                              "Who you are: your account, role and access",
+	"GET /api/v1/search":                          "Quick search: devices, releases, rollouts, users (q=...)",
+	"POST /api/v1/devices/{id}/tunnels":           "Open a remote support tunnel to a TCP port the device allows (needs -tunnels)",
+	"GET /api/v1/tunnels/{id}/connect":            "Connect through a tunnel: a WebSocket carrying one TCP connection (API token of the tunnel's opener only)",
+	"GET /api/v1/devices/{id}/snapshots":          "A device's saved snapshots (newest first): what it was set up with at the time",
+	"GET /api/v1/devices/{id}/snapshots/{sid}":    "One snapshot: name, labels, package versions, managed certificates, configuration, OS packages",
+	"POST /api/v1/devices/{id}/snapshots":         "Save a snapshot of a device now (replacing a device saves one automatically)",
+	"DELETE /api/v1/devices/{id}/snapshots/{sid}": "Delete a snapshot",
+	"GET /api/v1/forecasts":                       "Predictive maintenance: devices whose disk, memory, storage wear or temperature is rising toward a limit, soonest first",
+	"GET /api/v1/servicing":                       "Planned servicing due across the devices you can see, soonest first, and warranties ending (?state=due|overdue|all, ?plan=, ?limit=)",
+	"GET /api/v1/devices/{id}/servicing":          "One device's servicing: what is due under each plan and what was done",
+	"GET /api/v1/service-plans":                   "Service plans: which devices need what work and how often, with how many are due",
+	"POST /api/v1/service-records":                "Record servicing done on devices, or postpone it (all of the devices or none)",
+	"DELETE /api/v1/service-records/{id}":         "Delete a service record entered by mistake",
+	"GET /api/v1/devices/{id}/forecasts":          "One device's forecasts (disk full, out of memory, storage worn out, too hot)",
+	"GET /api/v1/artifact-caches":                 "Site caches: agents that keep release files for the devices near them, with what each reported",
+	"POST /api/v1/artifact-caches":                "Register a site cache: the device running it, its URL and the labels of the devices it serves",
+	"DELETE /api/v1/artifact-caches/{id}":         "Remove a site cache (devices download from the server again)",
+	"GET /api/v1/agent/cache/artifacts/{sha256}":  "Site cache: a release file by SHA-256, if offered to a device the cache serves",
+	"POST /api/v1/devices/{id}/restore":           "Bring a device to a snapshot's state: package versions, certificates, location (dry_run=true shows the plan)",
+	"GET /api/v1/devices/{id}/software":           "The OS packages a Linux device reported (dpkg, apk or rpm)",
+	"GET /api/v1/devices/{id}/vulnerabilities":    "Known vulnerabilities in a device's OS packages (?severity=high, ?fixable=1)",
+	"GET /api/v1/vulnerabilities":                 "Vulnerabilities across the devices you can see, worst and most widespread first (?severity=, ?fixable=1, ?limit=)",
+	"GET /api/v1/vulnerabilities/status":          "The imported vulnerability data: records per distribution release, recent imports",
+	"POST /api/v1/vulnerabilities/update":         "Check osv.dev for new vulnerability data now (with -vuln-updates); it runs in the background",
+	"POST /api/v1/vulnerabilities/import":         "Import OSV vulnerability records: a zip as osv.dev publishes per ecosystem, a JSON array or one record (?file=name)",
 }
 
 // splitCamel splits "CreateSCIMToken" into Create, SCIM, Token.
@@ -135,6 +161,9 @@ func (s *Server) openAPI(base string) map[string]any {
 		if params != nil {
 			op["parameters"] = params
 		}
+		if rt.permission != "" {
+			op["x-armada-permission"] = rt.permission
+		}
 		if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch {
 			op["requestBody"] = map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]string{"type": "object"}}}}
 		}
@@ -151,7 +180,8 @@ func (s *Server) openAPI(base string) map[string]any {
 			"description": "The Armada fleet management API. Authenticate with `Authorization: Bearer <token>`: a personal API token " +
 				"(My account → API tokens), the server's admin token, or a dashboard session. Each operation states the least role it " +
 				"needs (x-armada-min-role: viewer < operator < admin) and whether client accounts, limited to some devices, may use it " +
-				"(x-armada-client-accounts); they only ever see and change their own devices. Bodies are JSON; errors are " +
+				"(x-armada-client-accounts); they only ever see and change their own devices. Some also need a permission " +
+				"(x-armada-permission), which a user's grant can leave out. Bodies are JSON; errors are " +
 				"{\"error\": \"...\"}. Sign-in (/api/v1/auth/*), SCIM (/scim/v2/*) and the agent protocol (/api/v1/agent/*) are not listed.",
 		},
 		"servers":    []map[string]string{{"url": base}},

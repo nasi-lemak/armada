@@ -28,6 +28,10 @@ func TestRolloutNeedsSecondPerson(t *testing.T) {
 		return lr.Token
 	}
 	ana, ben := login("ana@vendor.com"), login("ben@vendor.com")
+	var tok api.EnrollmentToken
+	call(t, ts, admin, "POST", "/api/v1/tokens", api.CreateTokenRequest{}, &tok)
+	var canary api.EnrollResponse
+	call(t, ts, "", "POST", "/api/v1/agent/enroll", api.EnrollRequest{Token: tok.Token, Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}}, &canary)
 	rel := upload(t, ts, "app", "2.0.0")
 	var d api.Deployment
 	call(t, ts, ana, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: rel.ID, Strategy: &api.Strategy{
@@ -35,11 +39,18 @@ func TestRolloutNeedsSecondPerson(t *testing.T) {
 	if d.Status != api.DeploymentRunning || !d.NeedsApproval || d.CreatedBy != "ana@vendor.com" {
 		t.Fatalf("created: %+v", d)
 	}
-	// The canary runs, but the engine won't go further without approval.
+	// The canary runs (the 5% stage widens to take the only device) and
+	// installs the release, but the engine won't go further without approval.
+	var hr api.HeartbeatResponse
+	call(t, ts, canary.DeviceKey, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"app": "1.0"}}, &hr)
+	if hr.Update == nil || hr.Update.Version != "2.0.0" {
+		t.Fatalf("canary not offered the release: %+v", hr.Update)
+	}
+	call(t, ts, canary.DeviceKey, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"app": "2.0.0"}}, nil)
 	clock = clock.Add(time.Hour)
 	s.Tick(context.Background())
 	call(t, ts, ana, "GET", "/api/v1/deployments/"+d.ID, nil, &struct{ Deployment *api.Deployment }{&d})
-	if d.StageIndex != 0 || d.StatusReason == "" {
+	if d.StageIndex != 0 || !strings.HasPrefix(d.StatusReason, "waiting for approval") {
 		t.Fatalf("advanced without approval: %+v", d)
 	}
 	if c := call(t, ts, ana, "POST", "/api/v1/deployments/"+d.ID+"/advance", nil, nil); c != 409 {
@@ -59,8 +70,6 @@ func TestRolloutNeedsSecondPerson(t *testing.T) {
 	}
 
 	// A rollout whose first stage is already large waits before offering anything.
-	var tok api.EnrollmentToken
-	call(t, ts, admin, "POST", "/api/v1/tokens", api.CreateTokenRequest{}, &tok)
 	var er api.EnrollResponse
 	call(t, ts, "", "POST", "/api/v1/agent/enroll", api.EnrollRequest{Token: tok.Token, Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}}, &er)
 	rel3 := upload(t, ts, "tool", "3.0.0")
@@ -69,7 +78,7 @@ func TestRolloutNeedsSecondPerson(t *testing.T) {
 	if big.Status != api.DeploymentAwaitingApproval {
 		t.Fatalf("100%% first stage: %s", big.Status)
 	}
-	var hr api.HeartbeatResponse
+	hr = api.HeartbeatResponse{}
 	call(t, ts, er.DeviceKey, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"tool": "1.0", "app": "2.0.0"}}, &hr)
 	if hr.Update != nil {
 		t.Fatalf("offered before approval: %+v", hr.Update)

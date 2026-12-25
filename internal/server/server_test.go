@@ -10,6 +10,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +28,29 @@ func setup(t *testing.T) (*Server, *httptest.Server) {
 func setupWith(t *testing.T, mod func(*Config)) (*Server, *httptest.Server) {
 	t.Helper()
 	cfg := DefaultConfig()
+	// Registered before TempDir, so it runs after TempDir's removal: if
+	// that failed because something wrote into the data directory after
+	// the server closed, say what was left.
+	// Each file's modification time is given relative to the server's
+	// close: written after it means something outlived the server; before
+	// it, that the removal itself failed.
+	var dataDir string
+	var closedAt time.Time
+	t.Cleanup(func() {
+		if entries, err := os.ReadDir(dataDir); err == nil {
+			var left []string
+			for _, e := range entries {
+				desc := e.Name()
+				if info, err := e.Info(); err == nil {
+					desc += fmt.Sprintf(" (modified %+v from close)", info.ModTime().Sub(closedAt).Round(time.Millisecond))
+				}
+				left = append(left, desc)
+			}
+			t.Logf("data directory not removed; it holds %v", left)
+		}
+	})
 	cfg.DataDir = t.TempDir()
+	dataDir = cfg.DataDir
 	cfg.AdminTokens = []string{admin}
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	if mod != nil {
@@ -37,7 +61,7 @@ func setupWith(t *testing.T, mod func(*Config)) (*Server, *httptest.Server) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(func() { ts.Close(); s.Close() })
+	t.Cleanup(func() { ts.Close(); s.Close(); closedAt = time.Now() })
 	return s, ts
 }
 
@@ -167,17 +191,44 @@ func TestStagedRolloutAcrossFleet(t *testing.T) {
 		t.Fatalf("download non-offered artifact: %d", code)
 	}
 
-	// Soak time elapses: the engine advances to 100%.
+	// Soak time alone doesn't advance: nobody in the canary has installed it.
 	s.now = func() time.Time { return time.Now().UTC().Add(2 * time.Hour) }
 	if err := s.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	var det deploymentDetail
+	call(t, ts, admin, "GET", "/api/v1/deployments/"+dep.ID, nil, &det)
+	if det.Deployment.CurrentPercent() != 10 || !strings.HasPrefix(det.Deployment.StatusReason, "blocked: successes: 0 of 1") {
+		t.Fatalf("advanced or not blocked on soak time alone: %d%% %q", det.Deployment.CurrentPercent(), det.Deployment.StatusReason)
+	}
+	if p := det.Progression; p == nil || p.CanAdvance || p.Cohort.Size < 8 || p.Cohort.Verified != 0 {
+		t.Fatalf("progression: %+v", det.Progression)
+	}
+	// Nor does an operator advancing by hand without an override.
+	if c := call(t, ts, admin, "POST", "/api/v1/deployments/"+dep.ID+"/advance", nil, nil); c != 409 {
+		t.Fatalf("manual advance of an unproven canary: %d", c)
+	}
+
+	// The canary installs it: the engine advances to 100%.
+	canary := 0
+	for _, k := range keys {
+		var hr api.HeartbeatResponse
+		call(t, ts, k, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Packages: map[string]string{"app": "1.0.0"}}, &hr)
+		if hr.Update != nil {
+			canary++
+			call(t, ts, k, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Packages: map[string]string{"app": "2.0.0"}}, nil)
+		}
+	}
+	if err := s.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	call(t, ts, admin, "GET", "/api/v1/deployments/"+dep.ID, nil, &struct{ Deployment *api.Deployment }{&dep})
-	if dep.CurrentPercent() != 100 {
+	if dep.CurrentPercent() != 100 || dep.StatusReason != "" {
 		t.Fatalf("expected advance to 100%%, at %d%%", dep.CurrentPercent())
 	}
-	if offered, _ := heartbeatAll("1.0.0"); offered != n {
-		t.Fatalf("100%% stage offered to %d of %d", offered, n)
+	// Everyone else is offered it now (the canary already has it).
+	if offered, _ := heartbeatAll("1.0.0"); offered != n-canary {
+		t.Fatalf("100%% stage offered to %d of %d (canary %d)", offered, n, canary)
 	}
 	// Devices reporting the new version are confirmed and offered nothing.
 	if offered, _ := heartbeatAll("2.0.0"); offered != 0 {

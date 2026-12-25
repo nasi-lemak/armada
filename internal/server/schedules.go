@@ -232,7 +232,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &sa) {
 		return
 	}
-	if !s.groupExists(w, r, sa.Selector) {
+	if !s.groupExists(w, r, sa.Selector) || !s.scheduleAllowed(w, r, &sa) {
 		return
 	}
 	existing, err := s.store.ListScheduledActions(ctx)
@@ -337,7 +337,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &sa) {
 		return
 	}
-	if !s.groupExists(w, r, sa.Selector) {
+	if !s.groupExists(w, r, sa.Selector) || !s.scheduleAllowed(w, r, &sa) {
 		return
 	}
 	sa.ID, sa.CreatedBy, sa.CreatedAt, sa.LastRun = old.ID, old.CreatedBy, old.CreatedAt, old.LastRun
@@ -365,7 +365,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	sa, ok := s.loadSchedule(w, r, true)
-	if !ok {
+	if !ok || !s.scheduleAllowed(w, r, sa) {
 		return
 	}
 	who := principalFrom(ctx).name
@@ -399,4 +399,15 @@ func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logEvent(r.Context(), "schedule.deleted", "", "", fmt.Sprintf("scheduled action %q deleted", sa.Name))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// scheduleAllowed checks the caller may schedule (or run now) sa's
+// operation: their grant must allow it, and a command on devices needs a
+// step-up, since it runs on many devices later, as its author.
+func (s *Server) scheduleAllowed(w http.ResponseWriter, r *http.Request, sa *api.ScheduledAction) bool {
+	exec := sa.Operation == api.ActionExec
+	if !needPermission(w, r, actionPermission(sa.Operation), api.RoleOperator, exec) {
+		return false
+	}
+	return !exec || s.requireStepUp(w, r, "schedule a command on devices")
 }

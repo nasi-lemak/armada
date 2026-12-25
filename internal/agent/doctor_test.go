@@ -71,6 +71,17 @@ func TestDoctor(t *testing.T) {
 	expectDoctor(t, doctor(), "State directory", DoctorWarn, "readable by other users (mode 755)")
 	os.Chmod(state, 0o700)
 
+	// A damaged state file: recoverable from the backup, or not.
+	primary := filepath.Join(state, "state.json")
+	good, _ := os.ReadFile(primary)
+	os.WriteFile(primary, []byte(`{"device_id": "dev_`), 0o600)
+	expectDoctor(t, doctor(), "State directory", DoctorWarn, "restores it from state.json.bak")
+	bak, _ := os.ReadFile(primary + ".bak")
+	os.WriteFile(primary+".bak", []byte("junk"), 0o600)
+	expectDoctor(t, doctor(), "State directory", DoctorFail, "state.json and its backup are damaged")
+	os.WriteFile(primary, good, 0o600)
+	os.WriteFile(primary+".bak", bak, 0o600)
+
 	// Deleted on the server: the key no longer works.
 	h.admin("DELETE", "/api/v1/devices/"+id, nil, nil)
 	got = doctor()

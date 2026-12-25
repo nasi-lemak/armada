@@ -82,8 +82,8 @@ async function viewEnroll(root) {
 
 // registrationsCard: import a CSV that updates enrolled devices and
 // pre-registers the rest by serial number, and list what's waiting.
-const IMPORT_TEMPLATE = 'serial,name,channel,labels,asset_tag,location,contact,notes\n' +
-  'SN-0001,orchard-till-1,stable,site=sg; role=till,ACME-00417,"Orchard store, till 1","Mei, +65 5550 1234",\n';
+const IMPORT_TEMPLATE = 'serial,name,channel,labels,asset_tag,location,contact,notes,purchased_on,warranty_until\n' +
+  'SN-0001,orchard-till-1,stable,site=sg; role=till,ACME-00417,"Orchard store, till 1","Mei, +65 5550 1234",,2026-03-01,2029-02-28\n';
 function registrationsCard() {
   const fileIn = h('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file' });
   const text = h('textarea', { rows: 5, class: 'mono', placeholder: IMPORT_TEMPLATE, 'aria-label': 'CSV' });
