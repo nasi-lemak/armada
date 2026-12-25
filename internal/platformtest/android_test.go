@@ -165,6 +165,8 @@ func TestAndroid(t *testing.T) {
 		s, _ := k["public_key"].(string)
 		return s
 	}
+	// (Enrolling already shows the device as online; it binds right after.)
+	e.waitFor("the device to be bound to its hardware key", func() bool { return e.getDevice()["hardware_key"] != nil })
 	bound := hardwareKey()
 
 	// 2. Install and update an app without anybody touching the device.
