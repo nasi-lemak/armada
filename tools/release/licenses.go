@@ -76,11 +76,13 @@ func notices(mods []goModule) ([]byte, map[string]string, error) {
 // nested says whether to look for those.
 func moduleLicense(dir string, nested bool) (texts [][]byte, kind string, err error) {
 	const unknown = "isn't one of those known to be compatible with Armada's: check it, then add it to licenseKind"
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	// Through DirFS, as dir itself may be a link: GOROOT is one on GitHub's
+	// Windows machines, and filepath.WalkDir doesn't follow it.
+	fsys := os.DirFS(dir)
+	err = fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, path)
 		if d.IsDir() {
 			if n := d.Name(); rel != "." && (!nested || strings.HasPrefix(n, ".") || n == "testdata") {
 				return filepath.SkipDir
@@ -90,20 +92,20 @@ func moduleLicense(dir string, nested bool) (texts [][]byte, kind string, err er
 		if !licenseFiles.MatchString(d.Name()) || strings.HasSuffix(d.Name(), ".go") {
 			return nil
 		}
-		t, err := os.ReadFile(path)
+		t, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			return err
 		}
 		k := licenseKind(t)
-		if filepath.Dir(rel) == "." {
+		if !strings.Contains(rel, "/") {
 			if kind == "" {
 				kind = k
 			}
 		} else {
 			if k == "" {
-				return fmt.Errorf("the licence in %s %s", filepath.ToSlash(rel), unknown)
+				return fmt.Errorf("the licence in %s %s", rel, unknown)
 			}
-			t = append([]byte("--- "+filepath.ToSlash(rel)+"\n\n"), t...)
+			t = append([]byte("--- "+rel+"\n\n"), t...)
 		}
 		texts = append(texts, t)
 		return nil

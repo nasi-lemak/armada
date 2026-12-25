@@ -75,6 +75,20 @@ func TestModuleLicenseRefuses(t *testing.T) {
 	}
 }
 
+func TestModuleLicenseThroughLink(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "go")
+	target, err := filepath.Abs("../../pkg/license")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err) // Windows without the privilege; the runner's GOROOT covers it
+	}
+	if _, kind, err := moduleLicense(link, false); err != nil || kind != "Apache-2.0" {
+		t.Errorf("%q, %v", kind, err)
+	}
+}
+
 // TestRepositoryLicenses: the parts meant to be built into other people's
 // software carry the permissive licence, everything else the AGPL.
 func TestRepositoryLicenses(t *testing.T) {
