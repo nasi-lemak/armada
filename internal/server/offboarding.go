@@ -50,6 +50,7 @@ type offboardPlan struct {
 	Maintenance    []offboardItem `json:"maintenance"`
 	ReportSchedule []offboardItem `json:"report_schedules"`
 	CertPolicies   []offboardItem `json:"cert_policies"`
+	ServicePlans   []offboardItem `json:"service_plans"`
 	Done           bool           `json:"done"`
 }
 
@@ -219,6 +220,13 @@ func (s *Server) offboardTargets(ctx context.Context, labels map[string]string, 
 	for _, c := range pols {
 		add(&p.CertPolicies, within(c.ClientScope, labels), c.ID, c.Name)
 	}
+	plans, err := s.store.ListServicePlans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, sp := range plans {
+		add(&p.ServicePlans, within(sp.ClientScope, labels) || within(sp.Selector, labels), sp.ID, sp.Name)
+	}
 	return t, nil
 }
 
@@ -319,6 +327,7 @@ func (s *Server) runOffboard(ctx context.Context, t *offboardTargets) error {
 		{p.Maintenance, s.store.DeleteMaintenance},
 		{p.ReportSchedule, s.store.DeleteReportSchedule},
 		{p.CertPolicies, s.store.DeleteCertPolicy},
+		{p.ServicePlans, s.store.DeleteServicePlan},
 	} {
 		for _, it := range d.items {
 			if err := d.fn(ctx, it.ID); err != nil && err != store.ErrNotFound {
@@ -329,10 +338,10 @@ func (s *Server) runOffboard(ctx context.Context, t *offboardTargets) error {
 	if len(p.EventHooks) > 0 {
 		s.invalidateHooks()
 	}
-	s.logEvent(ctx, "customer.offboarded", "", "", fmt.Sprintf("customer %s offboarded: %d devices %s, %d accounts deleted, %d narrowed, %d group mappings, %d tokens, %d alert rules, %d channels, %d webhooks, %d pre-registrations, %d schedules, %d maintenance windows, %d report schedules, %d certificate policies removed",
+	s.logEvent(ctx, "customer.offboarded", "", "", fmt.Sprintf("customer %s offboarded: %d devices %s, %d accounts deleted, %d narrowed, %d group mappings, %d tokens, %d alert rules, %d channels, %d webhooks, %d pre-registrations, %d schedules, %d maintenance windows, %d report schedules, %d certificate policies, %d service plans removed",
 		p.Confirm, len(p.Devices), map[string]string{"delete": "deleted", "retire": "retired"}[p.DeviceAction], len(p.Users), len(p.UsersNarrowed),
 		len(p.GroupMappings), len(p.Tokens), len(p.AlertRules), len(p.Channels), len(p.EventHooks), len(p.Registrations), len(p.Schedules),
-		len(p.Maintenance), len(p.ReportSchedule), len(p.CertPolicies)))
+		len(p.Maintenance), len(p.ReportSchedule), len(p.CertPolicies), len(p.ServicePlans)))
 	return nil
 }
 
@@ -380,6 +389,8 @@ func (s *Server) handleOffboardExport(w http.ResponseWriter, r *http.Request) {
 		Outages      []*api.Outage       `json:"disconnections"`
 		Certificates []*api.DeviceCert   `json:"certificates"`
 		History      []api.HistorySeries `json:"health_history_hourly"`
+		// Services are the device's service records.
+		Services []*api.ServiceRecord `json:"service_records"`
 	}
 	ids := map[string]bool{}
 	for _, d := range t.devices {
@@ -390,7 +401,9 @@ func (s *Server) handleOffboardExport(w http.ResponseWriter, r *http.Request) {
 			if ex.Alerts, err = s.store.ListDeviceAlerts(ctx, d.ID, now, 10000); err == nil {
 				if ex.Outages, err = s.store.ListOutages(ctx, from, now, d.ID); err == nil {
 					if ex.Certificates, err = s.store.ListDeviceCerts(ctx, d.ID); err == nil {
-						ex.History, _, _, err = s.store.DeviceHistory(ctx, d.ID, from, true)
+						if ex.History, _, _, err = s.store.DeviceHistory(ctx, d.ID, from, true); err == nil {
+							ex.Services, err = s.store.DeviceServiceRecords(ctx, d.ID, time.Time{}, 10000)
+						}
 					}
 				}
 			}
@@ -432,6 +445,15 @@ func (s *Server) handleOffboardExport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		settings["alert_rules"] = mine
+	}
+	if plans, err := s.store.ListServicePlans(ctx); err == nil {
+		var mine []*api.ServicePlan
+		for _, sp := range plans {
+			if within(sp.ClientScope, labels) || within(sp.Selector, labels) {
+				mine = append(mine, sp)
+			}
+		}
+		settings["service_plans"] = mine
 	}
 	if regs, err := s.store.ListRegistrations(ctx); err == nil {
 		var mine []*api.Registration

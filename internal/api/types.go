@@ -93,11 +93,15 @@ type Inventory struct {
 	Location string `json:"location,omitempty"` // e.g. "Orchard store, 2nd floor, till 3"
 	Contact  string `json:"contact,omitempty"`  // who to call on site
 	Notes    string `json:"notes,omitempty"`
+	// PurchasedOn and WarrantyUntil are dates ("2027-01-31"); the warranty
+	// covers that last day.
+	PurchasedOn   string `json:"purchased_on,omitempty"`
+	WarrantyUntil string `json:"warranty_until,omitempty"`
 }
 
 // Empty reports whether nothing is recorded.
 func (i *Inventory) Empty() bool {
-	return i == nil || (i.AssetTag == "" && i.Location == "" && i.Contact == "" && i.Notes == "")
+	return i == nil || *i == Inventory{}
 }
 
 // Lifecycle states.

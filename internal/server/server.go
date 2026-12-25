@@ -799,6 +799,16 @@ func (s *Server) Handler() http.Handler {
 	operator(scopedOK, "POST /api/v1/maintenance", s.handleCreateMaintenance)
 	operator(scopedOK, "POST /api/v1/maintenance/{id}/end", s.handleEndMaintenance)
 	operator(scopedOK, "DELETE /api/v1/maintenance/{id}", s.handleDeleteMaintenance)
+	// Planned servicing: plans like maintenance; the support role on a
+	// device records work on it (checked per object in the handlers).
+	viewer(scopedOK, "GET /api/v1/servicing", s.handleServicing)
+	viewer(scopedOK, "GET /api/v1/devices/{id}/servicing", s.handleDeviceServicing)
+	viewer(scopedOK, "GET /api/v1/service-plans", s.handleListServicePlans)
+	operator(scopedOK, "POST /api/v1/service-plans", s.handleCreateServicePlan)
+	operator(scopedOK, "PUT /api/v1/service-plans/{id}", s.handleUpdateServicePlan)
+	operator(scopedOK, "DELETE /api/v1/service-plans/{id}", s.handleDeleteServicePlan)
+	support(scopedOK, "POST /api/v1/service-records", s.handleCreateServiceRecords)
+	operator(scopedOK, "DELETE /api/v1/service-records/{id}", s.handleDeleteServiceRecord)
 	viewer(scopedOK, "GET /api/v1/history/checks", s.handleHistoryChecks)
 	viewer(scopedOK, "GET /api/v1/history/compare", s.handleHistoryCompare)
 	viewer(fleetOnly, "GET /api/v1/history/fleet", s.handleFleetHistory)

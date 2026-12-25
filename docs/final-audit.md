@@ -218,6 +218,8 @@ and hold a root-key ceremony before the first release.
 - **The CLI** covers the same API and adds `--json` to every command.
 - **Declarative configuration:** `plan` and `apply`.
 - **Lifecycle:** spares, repairs, replacement and restore.
+- **Planned servicing** (added after the audit): plans, due dates, checklists, service history and
+  warranties; see [servicing.md](servicing.md).
 - **Pilot guide:** [pilot.md](pilot.md) lists what a pilot still has to verify on its own
   networks and devices.
 

@@ -277,6 +277,41 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		}
 	}
 
+	// Planned servicing that is overdue.
+	seen := make([]*api.Device, 0, len(inView))
+	for _, d := range inView {
+		seen = append(seen, d)
+	}
+	if dues, err := s.serviceDues(ctx, seen, now); err != nil {
+		s.log.Warn("servicing not worked out", "err", err)
+	} else {
+		t := customerTally{}
+		late := map[string]*api.Device{}
+		plans := map[string]bool{}
+		for _, x := range dues {
+			if x.state != api.ServiceOverdue {
+				continue
+			}
+			plans[x.plan.Name] = true
+			if late[x.device.ID] == nil {
+				late[x.device.ID] = x.device
+				t.add(customerOf(x.device))
+			}
+		}
+		if n := len(late); n > 0 {
+			list := make([]*api.Device, 0, n)
+			for _, d := range late {
+				list = append(list, d)
+			}
+			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+			add(api.AttentionItem{Kind: "servicing", Severity: api.AttentionWarning, Count: n,
+				Title:  countOf(n, "device overdue for servicing", "devices overdue for servicing"),
+				Detail: listSome(sortedKeys(plans), 3) + ": " + listSome(deviceNames(list), 5) + ".",
+				Action: "Do the work and record it, or postpone it with the reason.",
+				Link:   "#/servicing"}, t)
+		}
+	}
+
 	// Fleet-wide matters: rollouts, freezes, notifications, backups.
 	if !p.scoped() {
 		if err := s.attentionFleet(ctx, p, now, a); err != nil {

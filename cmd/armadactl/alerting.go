@@ -204,6 +204,7 @@ func (c *cli) rules(verb string, args []string) error {
 		fs.IntVar(&r.OfflineMinutes, "offline-minutes", 0, "")
 		fs.IntVar(&r.ForMinutes, "for-minutes", 0, "")
 		fs.IntVar(&r.RepeatMinutes, "repeat-minutes", 0, "")
+		fs.IntVar(&r.WithinDays, "within-days", 0, "")
 		noResolved := fs.Bool("no-resolved", false, "")
 		var labels, chans, kinds, client multiFlag
 		fs.Var(&labels, "label", "")

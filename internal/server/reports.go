@@ -144,7 +144,7 @@ func (s *Server) buildReport(ctx context.Context, p *principal, rr reportRequest
 	now := s.now()
 	rep := &api.Report{Title: reportTitle(p, rr.scope), Brand: s.cfg.ReportBrand, Scope: rr.scope, From: rr.from, To: rr.to,
 		TimeZone: rr.loc.String(), GeneratedAt: now, Devices: []api.ReportDevice{}, Alerts: []api.ReportAlert{}, Certificates: []api.ReportCert{},
-		AlertRules: []api.ReportCount{}, Updates: []api.ReportCount{}, Changes: []api.Event{}, Maintenance: []api.ReportMaintWindow{}}
+		AlertRules: []api.ReportCount{}, Updates: []api.ReportCount{}, Changes: []api.Event{}, Maintenance: []api.ReportMaintWindow{}, Services: []api.ReportServicing{}}
 	rep.Summary.AvailabilityGoal = availabilityTarget
 	rep.Summary.HealthNow = map[string]int{}
 	end := rr.to
@@ -409,6 +409,35 @@ func (s *Server) buildReport(ctx context.Context, p *principal, rr reportRequest
 		}
 	}
 	rep.Summary.MaintenanceWindows = len(rep.Maintenance)
+
+	// Servicing done in the period, and what is overdue as of now.
+	done, err := s.store.ServicesDone(ctx, rr.from.In(rr.loc).Format(time.DateOnly), rr.to.Add(-time.Nanosecond).In(rr.loc).Format(time.DateOnly))
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range done {
+		d := devs[rec.DeviceID]
+		if d == nil || (!p.historyFrom(d).IsZero() && !rec.CreatedAt.After(p.historyFrom(d))) {
+			continue
+		}
+		rs := api.ReportServicing{DeviceID: d.ID, DeviceName: d.Name, Title: rec.Title, Date: rec.Date, DoneBy: rec.DoneBy, Note: rec.Note}
+		for _, x := range rec.Results {
+			if x.Result == api.CheckItemProblem {
+				rs.Problems = append(rs.Problems, strings.TrimSuffix(x.Item+": "+x.Note, ": "))
+			}
+		}
+		rep.Services = append(rep.Services, rs)
+	}
+	rep.Summary.ServicesDone = len(rep.Services)
+	dues, err := s.serviceDues(ctx, order, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range dues {
+		if x.state == api.ServiceOverdue {
+			rep.Summary.ServicesOverdue++
+		}
+	}
 
 	// Managed certificates on these devices, as they are now.
 	dcs, err := s.store.ListDeviceCerts(ctx, "")
@@ -740,6 +769,12 @@ footer { margin-top: 32px; color: #667085; font-size: 12px; }
 <table><thead><tr><th>Maintenance</th><th>When</th><th class="num">Devices</th></tr></thead><tbody>
 {{range .Maintenance}}<tr><td>{{.Name}}{{if .Note}}<div class="muted">{{.Note}}</div>{{end}}</td><td>{{datetime .StartsAt $.TimeZone}}{{if .EndsAt}} – {{datetime .EndsAt $.TimeZone}}{{end}}{{if .Windows}}<div class="muted">{{.Windows}}</div>{{end}}</td><td class="num">{{.Devices}}</td></tr>
 {{end}}</tbody></table>{{end}}
+
+{{if or .Services .Summary.ServicesOverdue}}<h2>Servicing</h2>
+<p class="muted">{{.Summary.ServicesDone}} done in the period{{if .Summary.ServicesOverdue}}, {{.Summary.ServicesOverdue}} overdue when this report was made{{end}}.</p>
+{{if .Services}}<table><thead><tr><th>Date</th><th>Device</th><th>Service</th><th>By</th></tr></thead><tbody>
+{{range .Services}}<tr><td>{{.Date}}</td><td>{{.DeviceName}}</td><td>{{.Title}}{{range .Problems}}<div class="bad">Problem: {{.}}</div>{{end}}{{if .Note}}<div class="muted">{{.Note}}</div>{{end}}</td><td>{{.DoneBy}}</td></tr>
+{{end}}</tbody></table>{{end}}{{end}}
 
 <footer>{{range .Notes}}<p>{{.}}</p>{{end}}<p>Generated {{datetime .GeneratedAt $.TimeZone}} ({{.TimeZone}}).</p></footer>
 </main></body></html>

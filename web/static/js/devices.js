@@ -35,10 +35,10 @@ async function viewDevices(root, query) {
       if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; // not a formula in spreadsheets
       return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
     };
-    const head = ['id', 'name', 'serial', 'asset_tag', 'location', 'contact', 'status', 'lifecycle', 'health', 'channel', 'platform', 'labels', 'packages', 'ips', 'last_seen', 'enrolled'];
+    const head = ['id', 'name', 'serial', 'asset_tag', 'location', 'contact', 'status', 'lifecycle', 'health', 'channel', 'platform', 'labels', 'packages', 'ips', 'last_seen', 'enrolled', 'purchased_on', 'warranty_until'];
     const rows = shownDevices.map(d => { const inv = d.inventory || {}; return [d.id, d.name, d.info.serial, inv.asset_tag, inv.location, inv.contact, d.status, d.lifecycle, d.health || 'ok',
       d.channel, d.parent_id ? 'ble/' + d.info.model : `${d.info.os}/${d.info.arch}`, sortedEntries(d.labels).map(([k, v]) => k + '=' + v).join(' '),
-      sortedEntries(d.packages).map(([k, v]) => k + '=' + v).join(' '), (d.info.ips || []).join(' '), d.last_seen_at, d.enrolled_at]; });
+      sortedEntries(d.packages).map(([k, v]) => k + '=' + v).join(' '), (d.info.ips || []).join(' '), d.last_seen_at, d.enrolled_at, inv.purchased_on, inv.warranty_until]; });
     saveText(`devices-${new Date().toISOString().slice(0, 10)}.csv`, [head, ...rows].map(r => r.map(cell).join(',')).join('\n') + '\n', 'text/csv');
   };
   const recent = h('div', { class: 'need-operator mt' });
@@ -109,7 +109,8 @@ async function viewDevices(root, query) {
 
 function inventoryRows(inv) {
   if (!inv) return [];
-  return [['Asset tag', inv.asset_tag], ['Location', inv.location], ['On-site contact', inv.contact], ['Notes', inv.notes]]
+  return [['Asset tag', inv.asset_tag], ['Location', inv.location], ['On-site contact', inv.contact],
+    ['Purchased', inv.purchased_on && fmtDay(inv.purchased_on)], ['Warranty until', inv.warranty_until && fmtDay(inv.warranty_until)], ['Notes', inv.notes]]
     .filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', { class: k === 'Notes' ? 'pre-wrap' : '' }, v)]);
 }
 
@@ -407,7 +408,7 @@ async function viewBulk(root, id) {
 // timelineCard is a device's history: activity, alerts, updates and
 // maintenance in one feed, newest first, grouped by day.
 const TIMELINE_KINDS = [['', 'Everything'], ['alert', 'Alerts'], ['update', 'Updates'], ['action', 'Actions'], ['self-healing', 'Self-healing'], ['lifecycle', 'Lifecycle'], ['connectivity', 'Connectivity'],
-  ['cert', 'Certificates'], ['health', 'Health'], ['config', 'Config'], ['maintenance', 'Maintenance'], ['other', 'Other']];
+  ['cert', 'Certificates'], ['health', 'Health'], ['config', 'Config'], ['maintenance', 'Maintenance'], ['service', 'Servicing'], ['other', 'Other']];
 function timelineCard(id) {
   const PAGE = 30;
   const kindSel = h('select', { 'aria-label': 'Show', class: 'small' }, TIMELINE_KINDS.map(([v, l]) => h('option', { value: v }, l)));
@@ -516,6 +517,7 @@ async function viewDevice(root, id) {
   const configCard = h('div', { class: 'card flush hidden fleet-only' });
   const certCard = h('div', { class: 'card flush hidden' });
   const tunnels = tunnelsCard(id);
+  const servicing = deviceServicing(id, () => dev, () => refresh());
   const vulns = vulnsCard(id);
   const snapshots = snapshotsCard(id);
   const hist = historySection(id);
@@ -540,7 +542,7 @@ async function viewDevice(root, id) {
     h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
   append(root, head, idBanner, attnCard,
     h('div', { class: 'grid side' },
-      h('div', { class: 'stack' }, info, healthCard, forecastCard, periphCard, configCard, certCard, vulns.el, logs.el, updates, actionLog),
+      h('div', { class: 'stack' }, info, healthCard, forecastCard, periphCard, configCard, certCard, servicing.el, vulns.el, logs.el, updates, actionLog),
       h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, snapshots.el, timeline.el)),
     hist.el);
   let dev;
@@ -554,6 +556,8 @@ async function viewDevice(root, id) {
   const invLoc = h('input', { placeholder: 'e.g. Orchard store, till 3', 'aria-label': 'Location' });
   const invContact = h('input', { placeholder: 'name, phone', 'aria-label': 'On-site contact' });
   const invNotes = h('textarea', { rows: 2, placeholder: 'anything worth knowing on site', 'aria-label': 'Notes' });
+  const invBought = h('input', { type: 'date', 'aria-label': 'Purchased on' });
+  const invWarranty = h('input', { type: 'date', 'aria-label': 'Warranty until' });
   append(meta, h('h2', {}, 'Settings'),
     h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
@@ -564,13 +568,15 @@ async function viewDevice(root, id) {
     h('h2', { class: 'mt' }, 'Inventory'),
     h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
-      const inventory = { asset_tag: invTag.value.trim(), location: invLoc.value.trim(), contact: invContact.value.trim(), notes: invNotes.value.trim() };
+      const inventory = { asset_tag: invTag.value.trim(), location: invLoc.value.trim(), contact: invContact.value.trim(), notes: invNotes.value.trim(),
+        purchased_on: invBought.value, warranty_until: invWarranty.value };
       if (await guard(() => api('PATCH', '/api/v1/devices/' + id, { inventory }), 'Saved')) {
-        for (const el of [invTag, invLoc, invContact, invNotes]) el.dataset.loaded = el.value.trim();
+        for (const el of [invTag, invLoc, invContact, invNotes, invBought, invWarranty]) el.dataset.loaded = el.value.trim();
         refresh();
       }
     } },
-    h('div', { class: 'form-grid' }, h('label', {}, 'Asset tag', invTag), h('label', {}, 'Location', invLoc), h('label', {}, 'On-site contact', invContact)),
+    h('div', { class: 'form-grid' }, h('label', {}, 'Asset tag', invTag), h('label', {}, 'Location', invLoc), h('label', {}, 'On-site contact', invContact),
+      h('label', {}, 'Purchased on', invBought), h('label', {}, 'Warranty until', invWarranty)),
     h('label', {}, 'Notes', invNotes),
     h('button', { class: 'btn', type: 'submit' }, 'Save inventory')),
     h('h2', { class: 'mt' }, 'Labels'), h('div', { class: 'mb' }, labelBox),
@@ -819,11 +825,13 @@ async function viewDevice(root, id) {
         h('td', { class: 'nowrap' }, expiryBadge(c)),
         h('td', {}, c.renewal ? renewalBadge(c.renewal) : '—')))));
     hist.load();
+    servicing.load().catch(() => {});
     const d = dev, m = d.metrics;
     if (document.activeElement !== nameIn) nameIn.value = d.name;
     const inv = d.inventory || {};
     // Refresh a field only if nobody has typed in it since it was loaded.
-    for (const [el, v] of [[invTag, inv.asset_tag], [invLoc, inv.location], [invContact, inv.contact], [invNotes, inv.notes]]) {
+    for (const [el, v] of [[invTag, inv.asset_tag], [invLoc, inv.location], [invContact, inv.contact], [invNotes, inv.notes],
+      [invBought, inv.purchased_on], [invWarranty, inv.warranty_until]]) {
       if (document.activeElement !== el && (el.dataset.loaded === undefined || el.value === el.dataset.loaded)) {
         el.value = el.dataset.loaded = v || '';
       }

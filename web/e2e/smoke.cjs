@@ -96,6 +96,9 @@ async function seed() {
   await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys.acme },
     body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-ACME' }, packages: { myapp: '1.0.0' },
       health: [{ name: 'disk /', kind: 'storage', status: 'critical', message: '99% full' }] }) });
+  // Planned servicing, due today on the kiosks of both customers.
+  await api('POST', '/api/v1/service-plans', { name: 'Clean the fans', enabled: true, every: 6, unit: 'months', first_due: new Date().toISOString().slice(0, 10),
+    instructions: 'Power off first.', checklist: ['Fans clean', 'Vents clear'], selector: { labels: { customer: '*' } } });
   for (let i = 0; i < 40; i++) { // the engine evaluates alerts every 10 seconds
     if ((await api('GET', '/api/v1/alerts?status=firing')).length) return ids;
     await new Promise(r => setTimeout(r, 500));
@@ -133,7 +136,7 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForSelector('#app:not(.hidden)', { timeout: 10000 });
   const pages = [['#/', 'Fleet overview'], ['#/devices', 'Devices'], ['#/devices/' + ids.acme, 'acme-kiosk'],
     ['#/deployments', 'Deployments'], ['#/releases', 'Releases'], ['#/monitoring', 'Monitoring'], ['#/config', 'Configuration'],
-    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/vulnerabilities', 'Vulnerabilities'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/setup', 'Setup check'], ['#/account', 'My account'],
+    ['#/apps', 'Apps'], ['#/enroll', 'Enrollment'], ['#/activity', 'Activity'], ['#/certificates', 'Certificates'], ['#/servicing', 'Servicing'], ['#/vulnerabilities', 'Vulnerabilities'], ['#/reports', 'Reports'], ['#/users', 'Users'], ['#/sites', 'Sites'], ['#/setup', 'Setup check'], ['#/account', 'My account'],
     ['#/schedules', 'Scheduled actions'], ['#/webhooks', 'Event webhooks'], ['#/api', 'API reference'], ['#/labels?ids=' + ids.acme, 'Print labels'],
     ['#/runbooks', 'Runbooks'], ['#/runbooks/device_offline', 'Device offline']];
   for (const [hash, heading] of pages) {
@@ -207,6 +210,51 @@ async function visit(page, who, hash, expectHeading) {
       await admin.click('#view button:has-text("Check now")');
       await admin.waitForSelector('#toast:has-text("Checked:")', { timeout: 5000 }).catch(e => fail('running the renewal policy failed' + why(e)));
     }
+    if (hash === '#/servicing') {
+      const due = '#view [data-section="service-due"] tbody tr';
+      const rows = await admin.$$eval(due, r => r.map(x => x.textContent)).catch(() => []);
+      if (rows.length !== 2 || !rows.every(r => r.includes('Clean the fans') && r.includes('due soon') && r.includes('today'))) fail(`servicing page: ${JSON.stringify(rows)}`);
+      // Record it on globex: the checklist must be answered.
+      await admin.check(`${due}:has-text("globex-kiosk") input[type=checkbox]`);
+      await admin.click('.bulk-bar button:has-text("Record as done")');
+      const form = admin.locator('#view [data-section="service-form"]');
+      if (!(await form.textContent()).includes('Power off first.')) fail('the record form lacks the instructions');
+      for (const p of await a11y.check(admin, 'admin service form')) fail('accessibility: ' + p);
+      if (process.env.ARMADA_SHOTS) await admin.screenshot({ path: process.env.ARMADA_SHOTS + '/servicing.png', fullPage: true });
+      await form.locator('select[aria-label="Result: Vents clear"]').selectOption('problem');
+      await form.locator('input[aria-label="Note: Vents clear"]').fill('blocked by a poster');
+      await form.locator('button[type=submit]').click();
+      if (!await form.isVisible()) fail('a checklist item without a result was accepted');
+      await form.locator('button:has-text("Mark the rest OK")').click();
+      await form.locator('button[type=submit]').click();
+      await admin.waitForFunction(sel => document.querySelectorAll(sel).length === 1, due, { timeout: 5000 }).catch(e => fail('the recorded service is still due' + why(e)));
+      const recs = (await api('GET', `/api/v1/devices/${ids.globex}/servicing`)).records;
+      if (recs.length !== 1 || recs[0].problems !== 1 || recs[0].results[0].result !== 'ok' || recs[0].results[1].note !== 'blocked by a poster') fail(`service record: ${JSON.stringify(recs)}`);
+      // Postpone acme's.
+      const later = new Date(Date.now() + 40 * 24 * 3600e3).toISOString().slice(0, 10);
+      await admin.check(`${due}:has-text("acme-kiosk") input[type=checkbox]`);
+      await admin.click('.bulk-bar button:has-text("Postpone")');
+      await admin.fill('input[aria-label="New date"]', later);
+      await admin.fill('input[aria-label="Service note"]', 'store closed');
+      await form.locator('button[type=submit]').click();
+      await admin.waitForSelector('#view [data-section="service-due"]:has-text("Nothing is due.")', { timeout: 5000 }).catch(e => fail('the postponed service is still due' + why(e)));
+      await admin.selectOption('select[aria-label="Show"]', 'all');
+      await admin.waitForSelector(`${due}:has-text("acme-kiosk"):has-text("postponed")`, { timeout: 5000 }).catch(e => fail('the postponed service is not listed' + why(e)));
+      // Add a plan from the form, and change it.
+      const pf = admin.locator('#view [data-section="service-plan-form"]');
+      await pf.locator('input[aria-label="Plan name"]').fill('Check the seals');
+      await pf.locator('input[aria-label="Every"]').fill('1');
+      await pf.locator('select[aria-label="Interval unit"]').selectOption('years');
+      await pf.locator('input[aria-label="Plan devices"]').fill('customer=globex');
+      await pf.locator('button[type=submit]').click();
+      const planRow = '#view [data-section="service-plans"] tr:has-text("Check the seals")';
+      await admin.waitForSelector(`${planRow}:has-text("every year")`, { timeout: 5000 }).catch(e => fail('the new plan is not listed' + why(e)));
+      await admin.click(`${planRow} button:has-text("Edit")`);
+      if ((await pf.locator('input[aria-label="Plan devices"]').inputValue()) !== 'customer=globex') fail('editing a plan lost its devices');
+      await pf.locator('input[aria-label="Every"]').fill('2');
+      await pf.locator('button[type=submit]').click();
+      await admin.waitForSelector(`${planRow}:has-text("every 2 years")`, { timeout: 5000 }).catch(e => fail('the plan was not changed' + why(e)));
+    }
     if (hash === '#/enroll') {
       const toks = await admin.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
       if (!toks.some(t => t.includes('warehouse') && t.includes('spare'))) fail('enrollment page does not show the spare token');
@@ -222,6 +270,9 @@ async function visit(page, who, hash, expectHeading) {
       // A forecast rule asks how far ahead to look, and which kinds.
       await admin.selectOption('select[aria-label="Condition"]', 'forecast');
       if (!await admin.isVisible('input[aria-label="Days ahead"]') || !await admin.isVisible('input[aria-label="Check kinds"]')) fail('forecast rule lacks its fields');
+      // A servicing rule: 0 days ahead (only what is overdue) by default.
+      await admin.selectOption('select[aria-label="Condition"]', 'service_due');
+      if ((await admin.inputValue('input[aria-label="Days ahead"]')) !== '0' || await admin.isVisible('input[aria-label="Check kinds"]')) fail('servicing rule fields');
       await admin.selectOption('select[aria-label="Condition"]', 'health');
       admin.once('dialog', d => d.accept('looking into it'));
       await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
@@ -412,6 +463,22 @@ async function visit(page, who, hash, expectHeading) {
   await visit(client, 'client', '#/devices/' + ids.acme, 'acme-kiosk');
   await client.click('#view button:has-text("Start maintenance")');
   await client.waitForSelector('#view button:has-text("End maintenance")', { timeout: 5000 }).catch(e => fail('client could not start maintenance' + why(e)));
+  // ...and records other work, and its purchase, there.
+  await client.click('#view button:has-text("Record other work")');
+  await client.fill('input[aria-label="What was done"]', 'Replaced the power supply');
+  await client.click('#view [data-section="service-form"] button[type=submit]');
+  const svc = '#view [data-section="device-servicing"]';
+  await client.waitForSelector(`${svc} li:has-text("Replaced the power supply")`, { timeout: 5000 }).catch(e => fail('client could not record work' + why(e)));
+  if (await client.isVisible(`${svc} button:has-text("Postpone")`)) fail('client can postpone the vendor\'s servicing');
+  if (!(await client.textContent(svc)).includes('Clean the fans')) fail('client does not see the vendor\'s servicing of its device');
+  if (process.env.ARMADA_SHOTS) await client.locator(svc).screenshot({ path: process.env.ARMADA_SHOTS + '/device-servicing.png' });
+  const until = new Date(Date.now() + 20 * 24 * 3600e3).toISOString().slice(0, 10);
+  await client.fill('input[aria-label="Warranty until"]', until);
+  await client.click('button:has-text("Save inventory")');
+  await client.waitForSelector('#view dt:has-text("Warranty until")', { timeout: 5000 }).catch(e => fail('the warranty date was not saved' + why(e)));
+  await visit(client, 'client', '#/servicing', 'Servicing');
+  const clientSvc = await client.textContent('#view');
+  if (!clientSvc.includes('1 device under a service plan') || clientSvc.includes('globex') || clientSvc.includes('Check the seals') || !clientSvc.includes('ends in 20 days')) fail('client servicing page: ' + clientSvc.slice(0, 600));
   await visit(client, 'client', '#/certificates', 'Certificates');
   const clientCerts = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent)).catch(() => []);
   if (clientCerts.length !== 1 || !clientCerts[0].includes('acme-kiosk')) fail(`client certificates: ${JSON.stringify(clientCerts)}`);

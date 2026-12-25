@@ -11,6 +11,8 @@ to the customer:
 - **Alerts** that started in the period, with how long each lasted.
 - **Updates** by release, **replacements and lifecycle changes**, and **maintenance windows** that
   covered the devices.
+- **Servicing:** [planned and other work](servicing.md) done in the period, with the problems found,
+  and how many services were overdue when the report was made.
 - **Software:** per package, how many devices run the newest release for their channel and platform,
   and which don't (as of when the report is made).
 - **Disconnections** in the period: how many, network drops versus restarts, the devices that drop

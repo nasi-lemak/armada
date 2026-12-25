@@ -150,7 +150,7 @@ async function viewUsers(root) {
 const OFFBOARD_SECTIONS = [['devices', 'Devices'], ['users', 'Accounts deleted'], ['users_narrowed', 'Accounts that lose only this customer'],
   ['group_mappings', 'Group mappings'], ['tokens', 'Enrollment tokens revoked'], ['alert_rules', 'Alert rules'], ['channels', 'Notification channels'],
   ['event_hooks', 'Event webhooks'], ['registrations', 'Pre-registrations'], ['scheduled_actions', 'Scheduled actions'],
-  ['maintenance', 'Maintenance windows'], ['report_schedules', 'Report schedules'], ['cert_policies', 'Certificate policies']];
+  ['maintenance', 'Maintenance windows'], ['report_schedules', 'Report schedules'], ['cert_policies', 'Certificate policies'], ['service_plans', 'Service plans']];
 
 function offboardCard() {
   const labelsIn = h('input', { placeholder: 'customer=acme', 'aria-label': 'Customer labels' });

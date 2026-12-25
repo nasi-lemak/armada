@@ -69,6 +69,9 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 			}
 			return out, err
 		}},
+		{"servicing.json", "service records: what was done to it, when and by whom", func() (any, error) {
+			return s.store.DeviceServiceRecords(ctx, d.ID, since, deviceServiceRecords)
+		}},
 		{"updates.json", "its progress in every deployment", func() (any, error) { return s.store.ListDeviceUpdates(ctx, "", d.ID) }},
 		{"config.json", "the state of each configuration profile on it", func() (any, error) { return s.store.DeviceConfig(ctx, d.ID) }},
 		{"outages.json", "times it was offline in the last 30 days, with the likely cause", func() (any, error) {

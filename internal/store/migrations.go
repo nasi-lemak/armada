@@ -376,6 +376,27 @@ CREATE INDEX IF NOT EXISTS device_updates_release ON device_updates(release_id);
 	{Version: 39, Name: "hardware-bound device keys", SQL: `
 ALTER TABLE devices ADD COLUMN bound_key TEXT NOT NULL DEFAULT '';
 `},
+	{Version: 40, Name: "planned servicing", SQL: `
+CREATE TABLE IF NOT EXISTS service_plans (
+	id TEXT PRIMARY KEY,
+	spec TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS service_records (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	id TEXT NOT NULL UNIQUE,
+	device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+	plan_id TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL,
+	date TEXT NOT NULL,
+	until TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	spec TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS service_records_device ON service_records(device_id, created_at);
+CREATE INDEX IF NOT EXISTS service_records_date ON service_records(date);
+CREATE INDEX IF NOT EXISTS service_records_due ON service_records(kind, plan_id, device_id, date, until);
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

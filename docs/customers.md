@@ -73,6 +73,7 @@ link to the page where you take it. Critical lines come first:
 | Certificates | critical (expired, renewal failed) / warning (expiring within 30 days, waiting for the client) | |
 | Rollout paused / can't advance | warning | with the reason, e.g. the safety check that isn't met |
 | Waiting for approval | warning | says whether you can approve it or must ask someone else |
+| Servicing overdue | warning | [planned servicing](servicing.md) past its date, with the plans and devices |
 | Deployment freeze | info | which devices and why |
 | Alert notifications given up on or stuck | warning | people may not have been told |
 | Backups | warning / critical (admins) | shown in its own banner with **Back up now** |
@@ -90,8 +91,9 @@ urgent first, each with its next step. It gathers what the cards further down sh
 (and whether they're acknowledged), critical and warning health checks, how long it has been offline
 (critical after a day; expected in maintenance), failed or rolled-back updates (the latest per
 package, linking to the rollout), configuration that failed or was changed on the device,
-certificates expired or expiring within 30 days, actions waiting over an hour, maintenance, being
-out of service, and a pending key rotation. When nothing is listed, it says so. The API returns it as
+certificates expired or expiring within 30 days, overdue [servicing](servicing.md), a warranty that
+is ending, actions waiting over an hour, maintenance, being out of service, and a pending key
+rotation. When nothing is listed, it says so. The API returns it as
 `attention` in `GET /api/v1/devices/{id}`.
 
 ## Needs attention
@@ -218,11 +220,11 @@ Armada holds about them and then removes it in one step. A customer is its label
    - accounts limited to that customer (deleted), and accounts that also have access to other
      customers (they lose only this one);
    - group mappings, enrollment tokens, alert rules, notification channels, event webhooks,
-     pre-registrations, scheduled actions, maintenance windows, report schedules and certificate
-     policies made for the customer.
+     pre-registrations, scheduled actions, maintenance windows, report schedules, certificate
+     policies and service plans made for the customer.
 2. **Export** (`armadactl offboard export --label customer=acme`) downloads a zip:
    - `devices/`: one file per device with its inventory, updates, alerts, disconnections,
-     certificates and hourly health history (as far back as history is kept);
+     certificates, service records and hourly health history (as far back as history is kept);
    - `activity.csv`: activity about the customer's devices or by its accounts, with each event's
      hash;
    - `accounts.json`, `settings.json` and `manifest.json`.

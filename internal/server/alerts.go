@@ -40,7 +40,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		return err
 	}
 	ruleByID := map[string]*api.AlertRule{}
-	needDevices, needDeployments, needCerts, needOutages, needConfig, needIdentity, needForecasts := false, false, false, false, false, false, false
+	needDevices, needDeployments, needCerts, needOutages, needConfig, needIdentity, needForecasts, needServicing := false, false, false, false, false, false, false, false
 	var outageWindow time.Duration
 	for _, r := range rules {
 		ruleByID[r.ID] = r
@@ -63,6 +63,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			needDevices, needIdentity = true, true
 		case api.ConditionForecast:
 			needDevices, needForecasts = true, true
+		case api.ConditionServiceDue:
+			needDevices, needServicing = true, true
 		case api.ConditionDeploymentPaused:
 			needDeployments = true
 		}
@@ -108,6 +110,12 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 	var forecasts map[string][]api.Forecast
 	if needForecasts {
 		if forecasts, _, err = s.fleetForecasts(ctx); err != nil {
+			return err
+		}
+	}
+	var services []serviceDue
+	if needServicing {
+		if services, err = s.serviceDues(ctx, devices, now); err != nil {
 			return err
 		}
 	}
@@ -163,6 +171,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 						summary: fmt.Sprintf("%s: identity in question: %s", d.Name, a.Reason)}
 				}
 			}
+		case api.ConditionServiceDue:
+			s.serviceCandidates(r, services, want)
 		case api.ConditionForecast:
 			within := float64(r.WithinDays)
 			if within == 0 {
@@ -333,6 +343,9 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			}
 			continue
 		}
+		if a.Condition == api.ConditionServiceDue && c.device != nil {
+			a.DeviceID, a.DeviceName = c.device.ID, c.device.Name // the one now due first
+		}
 		wasGrouped := a.GroupedUnder != ""
 		a.GroupedUnder = parent
 		if parent != "" {
@@ -393,7 +406,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		if _, still := want[a.Key]; still {
 			continue
 		}
-		if held[a.DeviceID] && a.DeploymentID == "" {
+		if held[a.DeviceID] && a.DeploymentID == "" && a.Condition != api.ConditionServiceDue {
 			continue // in maintenance: neither repeats nor resolves until it ends
 		}
 		if a.Condition == api.ConditionUpdateFailed && now.Sub(a.UpdatedAt) < eventAlertWindow {
@@ -1156,10 +1169,10 @@ func (s *Server) validateClientChannel(c *api.NotificationChannel) error {
 var (
 	allConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity,
 		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig,
-		api.ConditionDeviceIdentity, api.ConditionForecast}
+		api.ConditionDeviceIdentity, api.ConditionForecast, api.ConditionServiceDue}
 	// clientConditions are about a client's own devices.
 	clientConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity, api.ConditionSiteOutage,
-		api.ConditionForecast}
+		api.ConditionForecast, api.ConditionServiceDue}
 )
 
 func ruleWindow(r *api.AlertRule) time.Duration {
@@ -1322,4 +1335,64 @@ func covers(site, dev *api.AlertRule) bool {
 		}
 	}
 	return true
+}
+
+// serviceCandidates: servicing that is overdue, or due within the rule's
+// within_days. One alert per plan and customer: a plan's devices often fall
+// due on the same day, and one visit does them. Maintenance doesn't hold it:
+// the work is often done in one, and that doesn't make the service done.
+func (s *Server) serviceCandidates(r *api.AlertRule, services []serviceDue, want map[string]candidate) {
+	type group struct {
+		plan    *api.ServicePlan
+		due     []serviceDue
+		overdue int
+	}
+	groups := map[string]*group{}
+	for _, x := range services {
+		late := x.state == api.ServiceOverdue
+		if !late && (r.WithinDays == 0 || x.days > r.WithinDays) || !ruleCovers(r, x.device) {
+			continue
+		}
+		k := r.ID + "/" + x.plan.ID + "/" + s.customerOfDevice(x.device)
+		g := groups[k]
+		if g == nil {
+			g = &group{plan: x.plan}
+			groups[k] = g
+		}
+		g.due = append(g.due, x)
+		if late {
+			g.overdue++
+		}
+	}
+	for k, g := range groups {
+		slices.SortFunc(g.due, serviceDue.before)
+		first := g.due[0]
+		names := make([]string, len(g.due))
+		for i, x := range g.due {
+			names[i] = x.device.Name
+		}
+		when := "due"
+		switch {
+		case g.overdue == len(g.due):
+			when = "overdue"
+		case g.overdue > 0:
+			when = fmt.Sprintf("due (%d overdue)", g.overdue)
+		}
+		summary := fmt.Sprintf("%q is %s on %s: %s", g.plan.Name, when, plural(len(g.due), "device"), listSome(names, 5))
+		if c := s.customerOfDevice(first.device); c != "" && scopeEmpty(r.ClientScope) {
+			summary += " (" + c + ")"
+		}
+		verb := "is"
+		if first.state == api.ServiceOverdue {
+			verb = "was"
+		}
+		summary += fmt.Sprintf("; the earliest %s due on %s", verb, first.due.Format("2 Jan 2006"))
+		// Like a site outage, a vendor rule's alert isn't hung off one
+		// device: its counts may take in sites an account can't see.
+		dev := first.device
+		if scopeEmpty(r.ClientScope) {
+			dev = nil
+		}
+		want[k] = candidate{rule: r, key: k, severity: api.HealthWarning, device: dev, summary: summary}
+	}
 }

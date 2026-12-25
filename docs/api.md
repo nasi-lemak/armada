@@ -132,6 +132,10 @@ armadactl webhooks retry <id>
 | `GET /api/v1/groupings` | Customers and projects (the `-group-labels` keys) among your devices, for the picker |
 | `GET /api/v1/attention` | What needs someone now, most urgent first: each item's severity, count, customers it touches and next step; customers most affected (only what the caller may see) |
 | `GET /api/v1/forecasts`, `GET /api/v1/devices/{id}/forecasts` | [Predicted to fail](health.md#trends): disk full, out of memory, storage worn out, too hot, with the level now, the rate, the days left and the history it is based on; soonest first (only devices the caller may see). The fleet list is worked out at most every 30 minutes |
+| `GET /api/v1/servicing?state=due\|overdue\|all&plan=&limit=` | [Planned servicing](servicing.md): what is due, soonest first, with the plans' instructions and checklists, and warranties ending |
+| `GET /api/v1/devices/{id}/servicing` | A device's services, their dates and its service records |
+| `GET/POST /api/v1/service-plans`, `PUT/DELETE …/{id}` | Service plans (`client_scope` for a client's) |
+| `POST /api/v1/service-records`, `DELETE …/{id}` | Record work done or a postponement on up to 500 devices, all or none; remove one entered by mistake |
 | `GET /api/v1/insights?range=7d` | What needs attention among the devices in view: software behind, certificates, disconnections |
 | `GET /api/v1/devices/{id}/outages` | A device's outages, with cause (network or restart) and the agent's last error |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1 document of the admin API |
@@ -139,7 +143,7 @@ armadactl webhooks retry <id>
 | `GET/POST /api/v1/groups`, `PUT/DELETE /api/v1/groups/{id}` | [Device groups](inventory.md#device-groups); the list has each group's device count. Use a group in any selector as `"group": "grp_…"`, and filter devices with `GET /api/v1/devices?group=` |
 | `GET/POST /api/v1/scheduled-actions`, `PUT/DELETE /api/v1/scheduled-actions/{id}`, `POST /api/v1/scheduled-actions/{id}/run` | Scheduled actions |
 | `GET /api/v1/registrations`, `POST /api/v1/registrations/import` (CSV body; `dry_run=1`), `DELETE /api/v1/registrations/{serial}` | Pre-registration and bulk import |
-| `GET /api/v1/devices/{id}/timeline` | A device's timeline. `kinds` (alert, update, action, lifecycle, cert, health, config, maintenance, other), `limit` (up to 200), `cursor` (the previous page's `next`) |
+| `GET /api/v1/devices/{id}/timeline` | A device's timeline. `kinds` (alert, update, action, lifecycle, cert, health, config, maintenance, service, other), `limit` (up to 200), `cursor` (the previous page's `next`) |
 | `GET /api/v1/signing-key` | Release-signing public key |
 | `GET /api/v1/trust` | Release trust: root, delegated keys, expiry, warnings (no client accounts) |
 | `PUT /api/v1/trust/root` | A signed root (version 1 first, then each next version signed by the old and new root); step-up |

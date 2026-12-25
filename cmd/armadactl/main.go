@@ -38,6 +38,7 @@ Commands:
   devices timeline <id> [--kinds alert,update,...] [--limit N]   history: activity, alerts, updates, maintenance
   devices set <id> [--name N] [--channel C] [--label K=V]... [--unlabel K]...
                  [--asset-tag T] [--location L] [--contact C] [--notes N]
+                 [--purchased-on DATE] [--warranty-until DATE]
   devices logs <id> [--unit U | --file NAME] [--lines 200] [--since 1h] [--grep TEXT] [--timeout 2m]
   devices bundle <id> [-o FILE]                 a support bundle (zip): the device record, events, alerts, updates,
                                              configuration, outages, health history and recent action output
@@ -180,7 +181,8 @@ Monitoring and alerts:
   rules list
   rules create --name N --condition health|device_offline|update_failed|deployment_paused|config|...
                --channel ID [--channel ID]... [--min-severity warning|critical] [--kind storage]...
-               [--offline-minutes 10] [--for-minutes 10 (config)] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
+               [--offline-minutes 10] [--for-minutes 10 (config)]
+               [--within-days N (forecast, service_due)] [--repeat-minutes 0] [--label K=V]... [--no-resolved]
                [--client K=V]...             a client's rule: only their devices, only their channels
                [--escalate MINUTES:CHANNEL[:LABEL]]...  if unacknowledged after MINUTES, also notify CHANNEL
   rules delete <id>
@@ -223,6 +225,22 @@ Customer reports:
   report schedules create --period monthly|weekly --to ADDR [--to ADDR]... [--client K=V]... [--tz TZ] [--name N]
                                              emailed through the server's SMTP relay
   report schedules send|delete <id>
+
+Planned servicing (work people do on devices; PLAN is a plan's ID or name):
+  service due [--all | --overdue] [--plan PLAN] [--limit N]
+                                             what is due, soonest first, and warranties ending
+  service plans                              list service plans
+  service plan-create --name N --every 6months [--check ITEM]... [--instructions T] [--first-due DATE]
+          [--remind-days 14] [--tz ZONE] [--label K=V|--group ID|--channel C|--device ID]... [--client K=V]
+  service plan-enable|plan-disable|plan-delete PLAN
+  service done <device-id>... --plan PLAN [--all-ok] [--problem "ITEM: what"]... [--skip ITEM]...
+          [--date DATE] [--by NAME] [--note N]
+                                             record that a plan's service was done
+  service done <device-id>... --title "replaced the power supply" [--date DATE] [--by NAME] [--note N]
+                                             record one-off work
+  service postpone <device-id>... --plan PLAN --until DATE --reason WHY
+  service history <device-id>                what is due and what was done
+  service record-delete <record-id>          remove a record entered by mistake
 
 Maintenance (alerts held and updates paused for the covered devices):
   import FILE.csv [--dry-run] [--client K=V]   update enrolled devices and pre-register serials from a CSV
@@ -427,6 +445,8 @@ func (c *cli) run(args []string) error {
 			return c.ackAlert(verb, rest)
 		}
 		return c.alerts(append([]string{verb}, rest...))
+	case "service", "servicing":
+		return c.service(verb, rest)
 	case "maintenance", "maint":
 		return c.maintenance(verb, rest)
 	case "schedules", "schedule", "scheduled":

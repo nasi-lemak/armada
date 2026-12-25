@@ -26,7 +26,7 @@ func (c *cli) devices(verb string, args []string) error {
 			return err
 		}
 		if len(rest) != 1 {
-			return errors.New("usage: devices timeline <id> [--kinds alert,update,action,lifecycle,cert,health,config,maintenance,other] [--limit N]")
+			return errors.New("usage: devices timeline <id> [--kinds alert,update,action,lifecycle,cert,health,config,maintenance,service,other] [--limit N]")
 		}
 		q := url.Values{"limit": {strconv.Itoa(*limit)}}
 		if *kinds != "" {
@@ -131,7 +131,8 @@ func (c *cli) devices(verb string, args []string) error {
 		fmt.Fprintf(c.out, "ID:        %s\nName:      %s\nStatus:    %s (last seen %s)\nChannel:   %s\nLabels:    %s\nSerial:    %s\n",
 			d.ID, d.Name, d.Status, ago(d.LastSeenAt), d.Channel, fmtLabels(d.Labels), dash(d.Info.Serial))
 		if inv := d.Inventory; inv != nil {
-			for _, kv := range [][2]string{{"Asset tag", inv.AssetTag}, {"Location", inv.Location}, {"Contact", inv.Contact}, {"Notes", inv.Notes}} {
+			for _, kv := range [][2]string{{"Asset tag", inv.AssetTag}, {"Location", inv.Location}, {"Contact", inv.Contact}, {"Notes", inv.Notes},
+				{"Purchased", inv.PurchasedOn}, {"Warranty", inv.WarrantyUntil}} {
 				if kv[1] != "" {
 					fmt.Fprintf(c.out, "%-10s %s\n", kv[0]+":", kv[1])
 				}
@@ -334,7 +335,7 @@ func (c *cli) devices(verb string, args []string) error {
 		channel := fs.String("channel", "", "")
 		// Inventory fields: set any of them (an empty value clears it).
 		inv := map[string]*string{}
-		for _, f := range []string{"asset-tag", "location", "contact", "notes"} {
+		for _, f := range []string{"asset-tag", "location", "contact", "notes", "purchased-on", "warranty-until"} {
 			inv[f] = fs.String(f, "\x00", "")
 		}
 		var labels, unlabels multiFlag
@@ -380,7 +381,8 @@ func (c *cli) devices(verb string, args []string) error {
 			if cur.Device.Inventory != nil {
 				next = *cur.Device.Inventory
 			}
-			for f, dst := range map[string]*string{"asset-tag": &next.AssetTag, "location": &next.Location, "contact": &next.Contact, "notes": &next.Notes} {
+			for f, dst := range map[string]*string{"asset-tag": &next.AssetTag, "location": &next.Location, "contact": &next.Contact, "notes": &next.Notes,
+				"purchased-on": &next.PurchasedOn, "warranty-until": &next.WarrantyUntil} {
 				if v := *inv[f]; v != "\x00" {
 					*dst = v
 				}
@@ -542,7 +544,7 @@ func csvSafe(v string) string {
 // writeDevicesCSV writes devices with their inventory as CSV.
 func writeDevicesCSV(w io.Writer, devs []api.Device) error {
 	cw := csv.NewWriter(w)
-	cw.Write([]string{"id", "name", "serial", "asset_tag", "location", "contact", "status", "lifecycle", "health", "channel", "platform", "labels", "packages", "ips", "last_seen", "enrolled"})
+	cw.Write([]string{"id", "name", "serial", "asset_tag", "location", "contact", "status", "lifecycle", "health", "channel", "platform", "labels", "packages", "ips", "last_seen", "enrolled", "purchased_on", "warranty_until"})
 	safe := csvSafe
 	for _, d := range devs {
 		inv := api.Inventory{}
@@ -555,7 +557,7 @@ func writeDevicesCSV(w io.Writer, devs []api.Device) error {
 		}
 		cw.Write([]string{d.ID, safe(d.Name), safe(d.Info.Serial), safe(inv.AssetTag), safe(inv.Location), safe(inv.Contact), d.Status, d.Lifecycle, d.Health,
 			d.Channel, platform, fmtLabels(d.Labels), fmtPackages(d.Packages), strings.Join(d.Info.IPs, " "),
-			d.LastSeenAt.UTC().Format(time.RFC3339), d.EnrolledAt.UTC().Format(time.RFC3339)})
+			d.LastSeenAt.UTC().Format(time.RFC3339), d.EnrolledAt.UTC().Format(time.RFC3339), inv.PurchasedOn, inv.WarrantyUntil})
 	}
 	cw.Flush()
 	return cw.Error()

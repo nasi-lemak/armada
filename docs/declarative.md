@@ -60,6 +60,7 @@ Each section is a list of objects in the same form the [API](api.md) takes, with
 | `alert_rules` | alert rules | |
 | `event_hooks` | event webhooks | the signing secret is made by the server and printed once when the webhook is created |
 | `artifact_caches` | [site caches](artifact-caches.md) | a change replaces the cache's registration |
+| `service_plans` | [service plans](servicing.md) | what was done is recorded on the server, not in the file |
 
 Only the sections in the file are managed. A section that isn't there is left alone, even with
 `--prune`.

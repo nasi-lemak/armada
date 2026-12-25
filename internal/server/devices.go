@@ -188,6 +188,18 @@ func cleanInventory(inv *api.Inventory) error {
 	if len(inv.AssetTag) > 64 || len(inv.Location) > 200 || len(inv.Contact) > 200 || len(inv.Notes) > 4000 {
 		return errors.New("asset tag is limited to 64 characters, location and contact to 200, notes to 4000")
 	}
+	inv.PurchasedOn, inv.WarrantyUntil = strings.TrimSpace(inv.PurchasedOn), strings.TrimSpace(inv.WarrantyUntil)
+	for _, f := range []struct{ name, v string }{{"purchase", inv.PurchasedOn}, {"warranty", inv.WarrantyUntil}} {
+		if f.v == "" {
+			continue
+		}
+		if _, err := parseDate(f.v); err != nil {
+			return fmt.Errorf("%s date: %w", f.name, err)
+		}
+	}
+	if inv.PurchasedOn != "" && inv.WarrantyUntil != "" && inv.WarrantyUntil < inv.PurchasedOn {
+		return errors.New("the warranty ends before the purchase date")
+	}
 	return nil
 }
 

@@ -26,6 +26,7 @@ type Store struct {
 	devs      deviceCache
 	keys      keyIndex
 	groups    groupCache
+	service   serviceCache
 	eventMu   sync.Mutex // appends to the activity log's hash chain one at a time
 }
 

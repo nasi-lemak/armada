@@ -76,6 +76,8 @@ armadactl report schedules list|create|send|delete
 armadactl certs list|renew|csrs|email|upload|cancel
 armadactl certs policies list|create|enable|disable|run|delete
 armadactl maintenance list|start|schedule|end|delete   (start --device ID --for 2h; schedule --windows 02:00-04:00 --days sun)
+armadactl service due|plans|plan-create|plan-enable|plan-disable|plan-delete|done|postpone|history|record-delete
+                                             planned servicing: what is due, service plans, recording work
 armadactl config list|get|apply -f FILE|enable|disable|delete
 armadactl groups [list|map --group G --role R [--scope K=V]...|unmap G]
 armadactl scim tokens [list|create --name N|revoke ID]

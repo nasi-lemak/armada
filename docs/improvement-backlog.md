@@ -166,7 +166,7 @@ Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 Structured deployment workflows over hooks, device config snapshots and replacement restore,
 site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
 trends, declarative configuration (plan/apply), signed offline bundles for air-gapped sites.
-Status: done (P5-1 … P5-7).
+Status: done (P5-1 … P5-8).
 
 - **P5-1 Vulnerability inventory: done.** See [vulnerabilities.md](vulnerabilities.md).
   - The agent reads dpkg, apk or rpm and sends a hash each check-in; it sends the list only when
@@ -294,6 +294,26 @@ Status: done (P5-1 … P5-7).
     after adding cases).
   - Not done: running it across a real disconnected network; vulnerability data still goes over
     by its own offline import.
+
+- **P5-8 Planned servicing: done.** See [servicing.md](servicing.md).
+  - Service plans (which devices, every so many days, weeks, months or years, a checklist,
+    instructions, a first due date, days ahead to remind), records of planned and other work, and
+    postponements with a reason. Migration 40. Due dates are worked out from the records, never
+    stored, so a deleted or late record can't leave a wrong date behind.
+  - Surfaces: Servicing page, a card and history on the device page, both "needs attention" lists,
+    the timeline, the `service_due` alert condition with a runbook, customer reports, offboarding,
+    support bundles, `armadactl service …`, `service_plans` in configuration files, and purchase
+    and warranty dates in the inventory and the CSV import.
+  - Access: a client's plan covers only that client's devices; recording needs the support role on
+    each device; only whoever manages a plan can postpone under it; a client can't delete the
+    vendor's records; after a transfer the earlier records are hidden from the new customer.
+  - Tested: `servicing_test.go` in `internal/server`, `internal/store` and `cmd/armadactl`, the
+    authorization matrix, the declarative round trip and the browser smoke test (with
+    accessibility checks). 20 mutations of the rules are caught, two of them only after adding
+    cases (a role on one customer used on another's device; a vendor alert visible to a client).
+    At 25,000 devices with three plans and 75,000 records the list answers in 145 ms.
+  - Not done: photos on a record, spare-part stock, assigning a visit to a technician, a calendar
+    feed.
 
 ## P6 — Scale and enterprise
 

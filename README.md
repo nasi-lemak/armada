@@ -56,6 +56,9 @@ It has three parts, all in Go with no external services:
   (`02:00-05:00`, the agent's `maintenance_window`).
 - **Maintenance mode.** Put devices into planned maintenance, one-off or recurring: their alerts are
   held and rollouts skip them. Firing alerts can be **acknowledged**, which stops repeat notifications.
+- **Planned servicing.** Say which devices need cleaning, inspecting or a part replaced, and how
+  often. Armada lists what is due and overdue, alerts and reports on it, and keeps each device's
+  service history with checklist results, plus warranty dates.
 - **Device lifecycle.** Track spares and devices in repair, swap a broken device for a spare in one
   step (RMA), and retire devices for good while keeping their history.
 - **Bulk operations.** Reboot, run a command, relabel, change channel, start maintenance or change
@@ -351,6 +354,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Health monitoring](docs/health.md) | Built-in health checks and program monitors |
 | [Configuration profiles](docs/configuration.md) | Configuration profiles: files and app settings pushed to devices, OS updates, drift |
 | [Alerts](docs/alerts.md) | Alert rules, channels (webhook, Slack, email), delivery and retries, acknowledging, maintenance, alerts for client accounts |
+| [Planned servicing](docs/servicing.md) | Service plans, what is due, checklists, service history, warranties |
 | [Device inventory](docs/inventory.md) | Serials, asset tags, locations, device groups, pre-registration, CSV import and export, QR labels |
 | [Customers and projects](docs/customers.md) | The customer/project picker, Needs attention, disconnections, remote screenshots, network checks, offboarding a customer |
 | [Cloud, on-prem and offline sites](docs/sites.md) | Cloud, on-prem and offline sites; one view of several servers |

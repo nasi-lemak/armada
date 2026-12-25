@@ -53,6 +53,10 @@ verified and how.
   sign-on).
 
 ### Operations
+- Planned servicing: service plans say which devices need what work and how often, with a checklist
+  and instructions. The Servicing page, alerts (`service_due`), reports and `armadactl service`
+  show what is due and overdue; each device keeps a history of what was done, by whom and what was
+  found. Purchase and warranty dates in the inventory. See [docs/servicing.md](docs/servicing.md).
 - Structured deployments: a package's `deploy` block unpacks each release into its own folder,
   switches a `current` link, restarts the service, checks it (service, HTTP, TCP) and switches
   back on failure, with no install or rollback scripts. Unsafe archive entries are refused.

@@ -9,6 +9,23 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-25 — P5-8 Planned servicing (done)
+
+- **What changed:** service plans, due dates, checklists, a service history per device,
+  postponements, and purchase and warranty dates. See [servicing.md](servicing.md).
+- **Server:** migration 40 (`service_plans`, `service_records`); `internal/server/servicing.go`,
+  `internal/store/servicing.go` (latest state per device and plan kept in memory, dropped on every
+  write). Alerts: `service_due`, one per plan and customer, not held by maintenance.
+- **Surfaces:** Servicing page, device page, attention, timeline, reports, offboarding, support
+  bundle, `armadactl service`, `service_plans` in configuration files, CSV import, runbook.
+- **Found while testing:** a postponement on the day a device was serviced was accepted but did
+  nothing (dates have no time), so it is now refused with the reason; a new owner saw the last
+  service date of a device serviced on the day it was transferred; a client's alert stayed on the
+  first device after it was done and, if the other was in maintenance, didn't end.
+- **Verified:** full Go test suite; browser smoke test with accessibility checks; 20 mutations, all
+  caught after adding two missing cases; `TestScale` at 25,000 devices (three plans, 75,000
+  records): list 145 ms, a device's own 0.6 ms, alert engine tick 307 ms.
+
 ### 2026-12-25 — P2-7b Device keys bound to hardware (done; not tried on physical hardware)
 
 - **What changed:** a device can bind itself to a signing key in its TPM 2.0 (Linux, Windows;

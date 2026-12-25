@@ -20,6 +20,8 @@ type Report struct {
 	Updates     []ReportCount       `json:"updates"`
 	Changes     []Event             `json:"changes"`
 	Maintenance []ReportMaintWindow `json:"maintenance"`
+	// Services is the servicing done in the period, oldest first.
+	Services []ReportServicing `json:"services"`
 	// Certificates are the devices' managed certificates, soonest to expire first.
 	Certificates []ReportCert `json:"certificates"`
 	// Software is, per package, which devices run the newest release for
@@ -51,6 +53,8 @@ type ReportSummary struct {
 	Replacements             int            `json:"replacements"`
 	MaintenanceWindows       int            `json:"maintenance_windows"`
 	CertsExpiringSoon        int            `json:"certs_expiring_soon"` // within 30 days of the report
+	ServicesDone             int            `json:"services_done"`
+	ServicesOverdue          int            `json:"services_overdue"` // when the report was made
 	HealthNow                map[string]int `json:"health_now"`
 }
 
@@ -107,6 +111,18 @@ type ReportMaintWindow struct {
 	EndsAt   *time.Time `json:"ends_at,omitempty"`
 	Windows  string     `json:"windows,omitempty"`
 	Devices  int        `json:"devices"`
+}
+
+// ReportServicing is servicing done on a device in the period.
+type ReportServicing struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	Title      string `json:"title"`
+	Date       string `json:"date"`
+	DoneBy     string `json:"done_by,omitempty"`
+	Note       string `json:"note,omitempty"`
+	// Problems are the checklist items that found a problem, with notes.
+	Problems []string `json:"problems,omitempty"`
 }
 
 // ReportSchedule emails a report every week or month.

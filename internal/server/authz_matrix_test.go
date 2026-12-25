@@ -99,6 +99,12 @@ func TestAuthorizationMatrix(t *testing.T) {
 	create("event-hook", "/api/v1/event-hooks", api.EventHook{Name: "acme-siem", URL: "https://siem.acme.example/in", Enabled: true})
 	create("report-schedule", "/api/v1/report-schedules", api.ReportSchedule{Name: "acme-weekly", Period: "weekly", Recipients: []string{"boss@acme.example"}})
 	create("cert-policy", "/api/v1/cert-policies", api.CertPolicy{Name: "acme-certs", RenewDays: 30, ReminderDays: 7, Selector: acmeScope})
+	create("service-plan", "/api/v1/service-plans", api.ServicePlan{Name: "acme-cleaning", Every: 1, Unit: "months", Selector: acmeScope})
+	var recs []api.ServiceRecord
+	if c, raw := rawCall(t, ts.URL, acmeOp, "POST", "/api/v1/service-records", api.CreateServiceRecordRequest{DeviceIDs: []string{r.acme}, PlanID: owned["service-plan"]}); c != 201 || json.Unmarshal([]byte(raw), &recs) != nil {
+		t.Fatalf("acme records a service: %d %s", c, raw)
+	}
+	owned["service-record"] = recs[0].ID
 	one := 1
 	create("bulk", "/api/v1/bulk", api.BulkRequest{Operation: api.BulkWake, Selector: api.Selector{DeviceIDs: []string{r.acme}}, Expect: &one})
 
@@ -106,7 +112,8 @@ func TestAuthorizationMatrix(t *testing.T) {
 	acmeState := func() string {
 		var sb strings.Builder
 		for _, p := range []string{"/api/v1/devices/" + r.acme, "/api/v1/devices/" + r.acme + "/actions", "/api/v1/channels", "/api/v1/alert-rules",
-			"/api/v1/maintenance", "/api/v1/scheduled-actions", "/api/v1/event-hooks", "/api/v1/report-schedules", "/api/v1/cert-policies", "/api/v1/bulk"} {
+			"/api/v1/maintenance", "/api/v1/scheduled-actions", "/api/v1/event-hooks", "/api/v1/report-schedules", "/api/v1/cert-policies", "/api/v1/bulk",
+			"/api/v1/service-plans", "/api/v1/devices/" + r.acme + "/servicing"} {
 			_, b := rawCall(t, ts.URL, acmeOp, "GET", p, nil)
 			sb.WriteString(p + " " + regexp.MustCompile(`"(last_seen|updated_at|next_run_at|next_attempt_at)":"[^"]*"`).ReplaceAllString(b, "") + "\n")
 		}

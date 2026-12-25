@@ -94,6 +94,10 @@ const (
 	// WithinDays (default 7). CheckKinds limits it to some of disk_space,
 	// memory, storage and temperature.
 	ConditionForecast = "forecast"
+	// ConditionServiceDue: devices are overdue for planned servicing, or
+	// with WithinDays, due within that many days. One alert per service
+	// plan and customer, however many devices.
+	ConditionServiceDue = "service_due"
 )
 
 // AlertRule decides when to notify whom.

@@ -233,6 +233,7 @@ const STATUS_TONE = {
   delivered: 'ok', dead: 'bad', retrying: 'warn',
   requested: 'info', csr_ready: 'warn', installing: 'info', installed: 'ok', cancelled: '',
   open: 'info', closed: '',
+  overdue: 'bad', 'due soon': 'warn', 'on schedule': 'ok', problem: 'warn',
 };
 const LIFECYCLE_TEXT = { active: 'in service', spare: 'spare', repair: 'in repair', retired: 'retired' };
 function lifecycleBadge(d) {

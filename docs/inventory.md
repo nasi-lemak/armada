@@ -6,8 +6,9 @@
   - Windows: BIOS;
   - Android: the agent grants itself the permission as device owner.
 - **What you record:** on a device's page (or with `armadactl devices set`), its **asset tag**,
-  **location**, **on-site contact** and **notes**. Operators on a device can edit them, including a
-  client's own operators.
+  **location**, **on-site contact**, **notes**, **purchase date** and
+  [**warranty end**](servicing.md#purchase-date-and-warranty). Operators on a device can edit them,
+  including a client's own operators.
 - **Where it shows:** the serial and asset tag appear under each device's name in the list, and in
   customer reports and their CSV.
 - **Finding devices:** the device search matches them, along with name, IP and labels.
@@ -47,8 +48,8 @@ Name and label devices from a spreadsheet, before or after they enroll. Use **En
 and import devices**, or `armadactl import devices.csv`.
 
 ```csv
-serial,name,channel,labels,asset_tag,location,contact,notes
-SN-0001,orchard-till-1,stable,site=sg; role=till,ACME-00417,"Orchard store, till 1","Mei, +65 5550 1234",
+serial,name,channel,labels,asset_tag,location,contact,notes,purchased_on,warranty_until
+SN-0001,orchard-till-1,stable,site=sg; role=till,ACME-00417,"Orchard store, till 1","Mei, +65 5550 1234",,2026-03-01,2029-02-28
 ```
 
 - **Rows for enrolled devices** update them now. A row finds its device by `serial`, or by a

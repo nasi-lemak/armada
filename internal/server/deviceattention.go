@@ -165,6 +165,33 @@ func (s *Server) deviceAttention(ctx context.Context, det *deviceDetail, now tim
 			Detail: strings.Join(soon, ", "), Action: "Renew them on the Certificates page.", Link: "#/certificates"})
 	}
 
+	dues, err := s.serviceDues(ctx, []*api.Device{d}, now)
+	if err != nil {
+		return nil, err
+	}
+	var late, next []string
+	for _, x := range dues {
+		line := fmt.Sprintf("%s (%s)", x.plan.Name, x.due.Format("2 Jan 2006"))
+		switch x.state {
+		case api.ServiceOverdue:
+			late = append(late, line)
+		case api.ServiceSoon:
+			next = append(next, line)
+		}
+	}
+	if len(late) > 0 {
+		add(api.AttentionItem{Kind: "servicing", Severity: api.AttentionWarning, Count: len(late), Title: "Overdue for servicing",
+			Detail: strings.Join(late, ", "), Action: "Do the work and record it under Servicing below, or postpone it with the reason."})
+	}
+	if len(next) > 0 {
+		add(api.AttentionItem{Kind: "servicing", Severity: api.AttentionInfo, Count: len(next), Title: "Due for servicing soon",
+			Detail: strings.Join(next, ", "), Action: "Plan the visit; see Servicing below for what it involves."})
+	}
+	if days, ok := warrantyLeft(d, dateIn(now, time.UTC)); ok && days >= 0 && days <= warrantyAheadDays {
+		add(api.AttentionItem{Kind: "warranty", Severity: api.AttentionInfo, Title: "Warranty ends on " + d.Inventory.WarrantyUntil,
+			Action: "Claim anything that is wrong with it before then, or renew the warranty."})
+	}
+
 	waiting := 0
 	for _, a := range det.Actions {
 		if (a.Status == api.ActionQueued || a.Status == api.ActionSent) && now.Sub(a.CreatedAt) >= actionStuckAfter {

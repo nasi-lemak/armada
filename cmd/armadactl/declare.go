@@ -78,6 +78,7 @@ var declKinds = []declKind{
 	{key: "cert_policies", path: "/api/v1/cert-policies", what: "certificate policy", server: []string{"last_run_at"}, refs: groupRef},
 	{key: "self_healing", path: "/api/v1/self-healing", what: "self-healing rule", refs: groupRef},
 	{key: "scheduled_actions", path: "/api/v1/scheduled-actions", what: "scheduled action", server: []string{"next_run_at", "last_run", "matches"}, refs: groupRef},
+	{key: "service_plans", path: "/api/v1/service-plans", what: "service plan", immutable: []string{"client_scope"}, server: []string{"counts"}, refs: groupRef},
 	{key: "alert_rules", path: "/api/v1/alert-rules", what: "alert rule", refs: func(o map[string]any, conv func(kind, v string) string) {
 		groupRef(o, conv)
 		convList(o["channels"], "channels", conv)

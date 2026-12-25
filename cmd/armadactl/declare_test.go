@@ -63,14 +63,16 @@ func TestDeclarativeConfig(t *testing.T) {
   "monitors": [{"name": "POS API", "enabled": true, "selector": {"group": "Singapore kiosks"},
     "check": {"type": "http", "target": "http://127.0.0.1:8080/health"}}],
   "alert_rules": [{"name": "Kiosk offline", "enabled": true, "condition": "device_offline", "offline_minutes": 15,
-    "selector": {"group": "Singapore kiosks"}, "channels": ["Ops"], "notify_resolved": true}]
+    "selector": {"group": "Singapore kiosks"}, "channels": ["Ops"], "notify_resolved": true}],
+  "service_plans": [{"name": "Clean fans", "enabled": true, "every": 6, "unit": "months", "checklist": ["Fans", "Vents"],
+    "selector": {"group": "Singapore kiosks"}}]
 }`
 	f1 := write("armada.json", file1)
 
-	// The plan lists five creations and changes nothing.
+	// The plan lists six creations and changes nothing.
 	got := ok("plan", "-f", f1)
 	for _, want := range []string{`+ create device group "Singapore kiosks"`, `+ create channel "Ops"`, `+ create configuration profile "POS settings"`,
-		`+ create monitor "POS API"`, `+ create alert rule "Kiosk offline"`, "Plan: 5 to create, 0 to change, 0 to delete."} {
+		`+ create monitor "POS API"`, `+ create alert rule "Kiosk offline"`, `+ create service plan "Clean fans"`, "Plan: 6 to create, 0 to change, 0 to delete."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("plan lacks %q:\n%s", want, got)
 		}
@@ -85,7 +87,7 @@ func TestDeclarativeConfig(t *testing.T) {
 
 	// Apply makes them, with references resolved to IDs.
 	got = ok("apply", "-f", f1)
-	if !strings.Contains(got, "Applied 5 changes.") {
+	if !strings.Contains(got, "Applied 6 changes.") {
 		t.Errorf("apply:\n%s", got)
 	}
 	var chans []api.NotificationChannel
@@ -111,7 +113,7 @@ func TestDeclarativeConfig(t *testing.T) {
 
 	// A second plan is clean: server defaults (the profile file's mode) and
 	// secrets don't count as differences.
-	if got := ok("plan", "-f", f1, "--detailed-exitcode"); !strings.Contains(got, "No changes") || !strings.Contains(got, "= 5 unchanged") {
+	if got := ok("plan", "-f", f1, "--detailed-exitcode"); !strings.Contains(got, "No changes") || !strings.Contains(got, "= 6 unchanged") {
 		t.Errorf("second plan:\n%s", got)
 	}
 

@@ -419,6 +419,8 @@ func planInventory(plan *api.RestorePlan, sn *api.DeviceSnapshot, d *api.Device,
 		{"contact", want.Contact, have.Contact, true},
 		{"asset tag", want.AssetTag, have.AssetTag, false},
 		{"notes", want.Notes, have.Notes, false},
+		{"purchase date", want.PurchasedOn, have.PurchasedOn, false},
+		{"warranty", want.WarrantyUntil, have.WarrantyUntil, false},
 	} {
 		if f.want == "" || f.want == f.have {
 			continue

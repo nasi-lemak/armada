@@ -23,7 +23,7 @@ import (
 // millisecond never come close.
 const maxTimelineSkip = 10000
 
-var timelineKinds = []string{"alert", "update", "action", "self-healing", "lifecycle", "connectivity", "cert", "health", "config", "maintenance", "other"}
+var timelineKinds = []string{"alert", "update", "action", "self-healing", "lifecycle", "connectivity", "cert", "health", "config", "maintenance", "service", "other"}
 
 // eventKindTypes are the event types behind each kind ("other" is the rest).
 var eventKindTypes = map[string][]string{
@@ -35,10 +35,11 @@ var eventKindTypes = map[string][]string{
 	"self-healing": {"self_healing.*"},
 	"config":       {"config.*"},
 	"maintenance":  {"maintenance.*"},
+	"service":      {"service.*"},
 }
 
-// Covered by alert and update records instead.
-var timelineSkipEvents = []string{"alert.*", "update.*"}
+// Covered by alert, update and service records instead.
+var timelineSkipEvents = []string{"alert.*", "update.*", "service.recorded", "service.postponed"}
 
 func eventKind(typ string) string {
 	for kind, types := range eventKindTypes {
@@ -249,6 +250,36 @@ func (s *Server) deviceTimeline(r *http.Request, d *api.Device, want map[string]
 			}
 			if !p.scoped() {
 				e.Link = "#/deployments/" + u.DeploymentID
+			}
+			add(e)
+		}
+	}
+
+	if all || want["service"] {
+		recs, err := s.store.DeviceServiceRecordsEntered(ctx, d.ID, cur.at, n)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range recs {
+			e := api.TimelineEntry{ID: "service:" + r.ID, Time: r.CreatedAt, Kind: "service", Type: r.Kind, Actor: r.CreatedBy, Link: "#/servicing"}
+			if r.Kind == api.ServicePostponed {
+				e.Title, e.Detail = fmt.Sprintf("Servicing postponed to %s: %s", r.Until, r.Title), r.Note
+			} else {
+				e.Title, e.Tone = fmt.Sprintf("Serviced on %s: %s", r.Date, r.Title), "good"
+				det := []string{}
+				if r.DoneBy != "" && r.DoneBy != r.CreatedBy {
+					det = append(det, "by "+r.DoneBy)
+				}
+				for _, x := range r.Results {
+					if x.Result == api.CheckItemProblem {
+						e.Tone = "warn"
+						det = append(det, "problem: "+strings.TrimSuffix(x.Item+": "+x.Note, ": "))
+					}
+				}
+				if r.Note != "" {
+					det = append(det, r.Note)
+				}
+				e.Detail = strings.Join(det, " · ")
 			}
 			add(e)
 		}
