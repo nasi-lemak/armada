@@ -369,13 +369,13 @@ Status: partly done.
   passed, with the attest, login, publish and push steps skipped and no release created.
 - Not verified: the attestation and publish steps run only on a version tag, and none has been
   pushed.
-- Blocked on the owner: the licence, and the versioning/deprecation policy (a proposal is in
-  CHANGELOG.md).
+- Licence: AGPL 3.0, with Apache 2.0 for `pkg/license`, `android/client` and `examples`, which others
+  build into their own software. Releases, packages and the image carry it with the libraries' licences.
+- Blocked on the owner: the versioning/deprecation policy (a proposal is in CHANGELOG.md).
 - Regression pass and final audit: done ([final-audit.md](final-audit.md)).
 
 ## Needs the owner
 
-- Licence choice for the repository (no LICENSE file today).
 - Versioning and deprecation policy (a promise to users): a proposal is at the top of
   `CHANGELOG.md`.
 - Physical hardware for validation (Android devices, Raspberry Pi, Windows/macOS machines, BLE

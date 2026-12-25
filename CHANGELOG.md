@@ -10,6 +10,9 @@ does today matches it: migrations only append, and the server keeps working with
 
 ## Unreleased
 
+**Licence:** Armada is now under the AGPL 3.0. `pkg/license`, `android/client` and `examples`, made to
+be built into other software, are under Apache 2.0. See [Licence](README.md#licence).
+
 The hardening programme in [docs/improvement-backlog.md](docs/improvement-backlog.md). Every item
 lists its tests; [docs/implementation-progress.md](docs/implementation-progress.md) records what was
 verified and how.

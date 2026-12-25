@@ -92,6 +92,8 @@ make release VERSION=1.4.0
   `ARMADA_SERVER_URL` and `ARMADA_ENROLLMENT_TOKEN` if they are set, and the server reads its
   settings from `/etc/default/armada-server` (kept across upgrades). Purging the agent removes its
   config and state; purging the server keeps its database;
+- `LICENSE`, and `THIRD_PARTY_LICENSES.txt` with the licences of the libraries in the programs. The
+  release fails if a library has no licence, or one not known to go with Armada's.
 - `dependencies.txt`, the Go modules in each program, and `SHA256SUMS`.
 
 Pre-releases (`1.4.0-rc1`) become Debian versions that sort before the release (`1.4.0~rc1`).

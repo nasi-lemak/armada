@@ -1,7 +1,7 @@
 // Command release builds an Armada release into dist/<version>/: the server,
 // agent and CLI for every supported platform, .deb packages of the agent
-// and server, a list of the Go modules in each binary, an SPDX SBOM, and
-// SHA256SUMS.
+// and server, a list of the Go modules in each binary with their licences,
+// an SPDX SBOM, and SHA256SUMS.
 //
 //	go run ./tools/release -version 1.4.0
 //
@@ -50,7 +50,12 @@ func run() error {
 	version := flag.String("version", "", "release version, e.g. 1.4.0 or v1.4.0-rc1 (required)")
 	out := flag.String("out", "", "output directory (default dist/<version>)")
 	maintainer := flag.String("maintainer", "Armada <noreply@example.invalid>", "Maintainer field of the packages")
+	licensesTo := flag.String("licenses", "", "only write LICENSE and the third-party notices for the programs given as arguments to this directory")
 	flag.Parse()
+	if *licensesTo != "" {
+		_, err := writeLicenses(*licensesTo, flag.Args())
+		return err
+	}
 	v := strings.TrimPrefix(*version, "v")
 	if v == "" || strings.ContainsAny(v, "/ _") {
 		return errors.New("-version is required, e.g. -version 1.4.0")
@@ -101,6 +106,16 @@ func run() error {
 	}
 	fmt.Printf("built %d binaries\n", len(jobs))
 
+	// Licences: they go into the packages too.
+	var programs []string
+	for _, j := range jobs {
+		programs = append(programs, filepath.Join(*out, binName(j.cmd, v, j.plat)))
+	}
+	licenses, err := writeLicenses(*out, programs)
+	if err != nil {
+		return err
+	}
+
 	// Packages.
 	for _, arch := range debAgent {
 		if err := agentDeb(v, arch, *out, *maintainer, mtime); err != nil {
@@ -117,7 +132,7 @@ func run() error {
 	if err := dependencies(v, *out); err != nil {
 		return err
 	}
-	if err := sbom(v, *out, mtime); err != nil {
+	if err := sbom(v, *out, mtime, licenses); err != nil {
 		return err
 	}
 	if err := checksums(*out); err != nil {
@@ -189,6 +204,8 @@ to /etc/systemd/system/armada-agent.service.d/.`,
 			{Path: "/lib/systemd/system/armada-agent.service", Mode: 0o644, Data: unit("deploy/armada-agent.service")},
 			{Path: "/usr/share/doc/armada-agent/agent.example.json", Mode: 0o644, Data: read("deploy/agent.example.json")},
 			{Path: "/usr/share/doc/armada-agent/hardened.conf", Mode: 0o644, Data: read("deploy/armada-agent-hardened.conf")},
+			{Path: "/usr/share/doc/armada-agent/copyright", Mode: 0o644, Data: read(filepath.Join(out, "LICENSE"))},
+			{Path: "/usr/share/doc/armada-agent/" + noticesFile, Mode: 0o644, Data: read(filepath.Join(out, noticesFile))},
 		},
 		Dirs:    []debpkg.Dir{{Path: "/etc/armada", Mode: 0o700}, {Path: "/var/lib/armada", Mode: 0o700}},
 		Scripts: map[string]string{"postinst": agentPostinst, "prerm": stopOnRemove("armada-agent"), "postrm": agentPostrm},
@@ -220,6 +237,8 @@ start it: systemctl start armada-server.`,
 			{Path: "/usr/bin/armadactl", Mode: 0o755, Data: read(filepath.Join(out, binName("armadactl", v, "linux/"+goarch)))},
 			{Path: "/lib/systemd/system/armada-server.service", Mode: 0o644, Data: svc},
 			{Path: "/etc/default/armada-server", Mode: 0o644, Data: []byte(serverDefaults), Conffile: true},
+			{Path: "/usr/share/doc/armada-server/copyright", Mode: 0o644, Data: read(filepath.Join(out, "LICENSE"))},
+			{Path: "/usr/share/doc/armada-server/" + noticesFile, Mode: 0o644, Data: read(filepath.Join(out, noticesFile))},
 		},
 		Scripts: map[string]string{"postinst": serverPostinst, "prerm": stopOnRemove("armada-server"), "postrm": serverPostrm},
 		ModTime: mtime,

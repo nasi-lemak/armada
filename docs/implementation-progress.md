@@ -9,6 +9,29 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-25 — Licence: AGPL 3.0, Apache 2.0 for embedded parts (done)
+
+- **Decision:** the owner left the choice to the maintainer of this programme. AGPL 3.0 for Armada,
+  because the owner can relax it later, while code released under Apache 2.0 can't be taken back.
+  Apache 2.0 for `pkg/license`, `android/client` and `examples`: they are built into other people's
+  software, which the AGPL would have reached.
+- **What changed:** `LICENSE` (the text published by SPDX), one in each Apache folder, and
+  `THIRD_PARTY_LICENSES.txt` in releases, `.deb` packages and the Docker image; the SBOM names each
+  licence. A release fails on a library without a licence known to go with Armada's.
+- **Verified:** all 27 Go modules are MIT, BSD or Apache 2.0, on every platform; a full release was
+  built and its packages checked.
+- **Not covered:** an Android agent APK that someone distributes needs the notices of its libraries
+  (Tink and the Kotlin standard library, both Apache 2.0). The project publishes no APK.
+
+### 2026-12-25 — Merged to main; every platform green
+
+- [#11](https://github.com/nasi-lemak/armada/pull/11) brought the programme into `main` (f3b85f1).
+- **Verified on f3b85f1:** Platforms run 51759232398 passed on every machine: macOS, Windows, Linux
+  (amd64 and arm64; both profiles; the agent not as root) and Android 10, 12, 13, 15 and 16 emulators.
+  This is the first macOS pass that includes planned servicing and the vulnerability updates. CI, the
+  Vulnerability data workflow and the weekly dependency scan (started by hand once) passed too.
+- The weekly schedules are active from this commit; none has fired by itself yet.
+
 ### 2026-12-25 — P5-9 Automatic vulnerability updates and alerts (done)
 
 - **What changed:** with `-vuln-updates` the server keeps its vulnerability data current from osv.dev

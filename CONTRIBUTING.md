@@ -4,8 +4,10 @@ Thank you for helping. Before a large change, open an issue to agree on the appr
 small footprint on purpose (one server binary, SQLite, no required infrastructure; see
 [ADR-1](docs/architecture.md#adr-1-single-binary-sqlite-no-mandatory-infrastructure)).
 
-The repository has no licence file yet; the owner will choose one. Until then, please ask in an
-issue before contributing code.
+By contributing, you agree that your contribution is under the licence of the files it changes: the
+AGPL 3.0, or Apache 2.0 in the folders with their own `LICENSE` (see [Licence](README.md#licence)).
+`pkg/license` and `android/client` must not use code from the rest of the repository. A new
+dependency needs a licence that goes with these; `go test ./tools/release` checks it.
 
 ## Setting up
 
