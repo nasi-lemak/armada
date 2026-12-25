@@ -484,6 +484,11 @@ func (c *helperClient) exec(ctx context.Context, argv []string) (string, int, er
 	return c.command(ctx, "exec", commandRequest{argv})
 }
 
+func (c *helperClient) osUpdate(ctx context.Context, packages []string) (string, error) {
+	out, _, err := c.command(ctx, "os-update", commandRequest{packages})
+	return out, err
+}
+
 func (c *helperClient) restartService(ctx context.Context, name string) (string, error) {
 	out, _, err := c.command(ctx, "restart-service", nameRequest{name})
 	return out, err

@@ -22,6 +22,7 @@ import (
 //	armadactl vulns import FILE [FILE...]
 //	armadactl vulns status
 //	armadactl vulns packages DEVICE_ID
+//	armadactl vulns fix DEVICE_ID [--severity high] [--package NAME]... [--no-wait]
 func (c *cli) vulns(verb string, args []string) error {
 	switch verb {
 	case "", "list", "ls":
@@ -32,6 +33,8 @@ func (c *cli) vulns(verb string, args []string) error {
 		return c.vulnStatus()
 	case "update":
 		return c.updateVulns()
+	case "fix":
+		return c.fixVulns(args)
 	case "packages", "software":
 		if len(args) != 1 {
 			return errors.New("usage: armadactl vulns packages DEVICE_ID")
@@ -41,7 +44,53 @@ func (c *cli) vulns(verb string, args []string) error {
 	if strings.HasPrefix(verb, "-") {
 		return c.listVulns(append([]string{verb}, args...))
 	}
-	return fmt.Errorf("unknown vulns command %q (list, import, update, status, packages)", verb)
+	return fmt.Errorf("unknown vulns command %q (list, fix, import, update, status, packages)", verb)
+}
+
+// osUpdateFlags adds what limits a security update, and gives the
+// action's args once the flags are parsed.
+func osUpdateFlags(fs *flag.FlagSet) func() []string {
+	severity := fs.String("severity", "", "")
+	var packages multiFlag
+	fs.Var(&packages, "package", "")
+	return func() (args []string) {
+		if *severity != "" {
+			args = append(args, "severity="+*severity)
+		}
+		for _, p := range packages {
+			args = append(args, "package="+p)
+		}
+		return args
+	}
+}
+
+// fixVulns has a device install the updates for its known vulnerabilities.
+func (c *cli) fixVulns(args []string) error {
+	fs := flag.NewFlagSet("vulns fix", flag.ContinueOnError)
+	limits := osUpdateFlags(fs)
+	noWait := fs.Bool("no-wait", false, "")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: armadactl vulns fix DEVICE_ID [--severity critical|high|medium|low] [--package NAME]... [--no-wait]")
+	}
+	id := url.PathEscape(pos[0])
+	var a api.Action
+	if err := c.do("POST", "/api/v1/devices/"+id+"/actions", api.CreateActionRequest{Type: api.ActionOSUpdate, Args: limits()}, &a); err != nil {
+		return err
+	}
+	c.do("POST", "/api/v1/devices/"+id+"/wake", nil, nil)
+	if *noWait {
+		if c.json {
+			return c.printJSON(a)
+		}
+		fmt.Fprintf(c.out, "queued %s: updates %d package(s) at the next check-in\n", a.ID, len(a.Args))
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "updating %d package(s) on the device; this can take some minutes…\n", len(a.Args))
+	return c.waitAction(pos[0], a.ID, "security updates", 90*time.Minute)
 }
 
 func (c *cli) listVulns(args []string) error {

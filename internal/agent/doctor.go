@@ -296,6 +296,9 @@ func explainConnError(err error, cfg *Config) (status, detail, fix string) {
 // folders and the programs packages run.
 func doctorLocal(cfg *Config) []DoctorCheck {
 	out := doctorSandbox(cfg, serviceSandbox())
+	if cfg.AllowOSUpdates {
+		out = append(out, doctorOSUpdates(cfg, runtime.GOOS, exec.LookPath))
+	}
 	names := sortedKeysOf(cfg.ManagedConfig)
 	for _, name := range names {
 		dir := cfg.ManagedConfig[name].Dir
@@ -356,6 +359,23 @@ func doctorLocal(cfg *Config) []DoctorCheck {
 		}
 	}
 	return out
+}
+
+// doctorOSUpdates checks what the os-update action needs.
+func doctorOSUpdates(cfg *Config, goos string, look func(string) (string, error)) DoctorCheck {
+	const title = "OS updates"
+	if goos != "linux" {
+		return DoctorCheck{DoctorWarn, title, "allow_os_updates only works on Linux.", "Remove it from the config."}
+	}
+	if cfg.SoftwareInventory != nil && !*cfg.SoftwareInventory {
+		return DoctorCheck{DoctorFail, title, "allow_os_updates needs the package list, and software_inventory is off.", "Turn software_inventory on, or allow_os_updates off."}
+	}
+	for _, pm := range []string{"apt-get", "apk", "dnf"} {
+		if _, err := look(pm); err == nil {
+			return DoctorCheck{DoctorOK, title, "The server may have " + pm + " update packages with known vulnerabilities.", ""}
+		}
+	}
+	return DoctorCheck{DoctorFail, title, "allow_os_updates is set, but there is no apt-get, apk or dnf here.", "Turn allow_os_updates off, or install the package manager."}
 }
 
 func sortedKeysOf[V any](m map[string]V) []string {

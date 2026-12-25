@@ -3,6 +3,7 @@ package vuln
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -453,6 +454,29 @@ func (c *Candidate) Finding(version string) (f api.VulnFinding, affected bool) {
 	}
 	return api.VulnFinding{ID: c.Vuln.ID, Aliases: c.Vuln.Aliases, Summary: c.Vuln.Summary, Severity: c.Vuln.Severity,
 		Score: c.Vuln.Score, Package: c.Target.Name, Installed: version, Fixed: fixed}, true
+}
+
+// Fixable lists the installed packages, by name, that an update fixes one
+// of the findings for. Findings name source packages; several installed
+// packages can come from one.
+func Fixable(inv *api.SoftwareInventory, findings []api.VulnFinding) []string {
+	fixed := map[Lookup]bool{}
+	for _, f := range findings {
+		if f.Fixed != "" {
+			fixed[Lookup{f.Package, f.Installed}] = true
+		}
+	}
+	var out []string
+	for i, p := range inv.Packages {
+		for _, q := range Lookups(&api.SoftwareInventory{Format: inv.Format, Packages: inv.Packages[i : i+1]}) {
+			if fixed[q] {
+				out = append(out, p.Name)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
 }
 
 // Match lists the vulnerabilities affecting an inventory, worst first.

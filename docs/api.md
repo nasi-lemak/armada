@@ -82,7 +82,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/devices` (`?channel=&label=k=v&status=&lifecycle=`) | List devices (retired ones only with `lifecycle=retired` or `all`) |
 | `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events, and `attention`: what needs doing on it, most urgent first), edit name/channel/labels/inventory, remove |
 | `GET /api/v1/devices/{id}/support-bundle` | A zip for support: the device record, events, alerts, updates, configuration, outages, health history, certificates and recent action output (support role; recorded in the activity log) |
-| `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`; on Android `lock`, `wipe`. Optional `expires_in_seconds`. See [action delivery](#action-delivery) |
+| `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`, [`os-update`](vulnerabilities.md#installing-the-fixes); on Android `lock`, `wipe`. Optional `expires_in_seconds`. See [action delivery](#action-delivery) |
 | `POST /api/v1/devices/{id}/tunnels` | Open a [remote support tunnel](tunnels.md): `{"target":"127.0.0.1:22","reason":"…","ttl_seconds":3600}` (server `-tunnels`; fleet operators with `tunnels`) |
 | `GET /api/v1/tunnels`, `GET/DELETE /api/v1/tunnels/{id}` | List (`?device_id=`), get or close tunnels |
 | `GET /api/v1/tunnels/{id}/connect` | WebSocket carrying one TCP connection through the tunnel (API token of the tunnel's opener only) |

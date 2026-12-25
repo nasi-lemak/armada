@@ -175,6 +175,11 @@ func doctorSandbox(cfg *Config, p sandboxProps) []DoctorCheck {
 			"The service's sandbox doesn't let the supervisor start the agent as " + cfg.RunAs + " (its unit sets User=, or its CapabilityBoundingSet lacks CAP_SETUID and CAP_SETGID).",
 			"Install the agent again with ARMADA_AGENT_PROFILE=hardened: it updates the unit and the drop-in."})
 	}
+	if cfg.AllowOSUpdates && p.readOnly("/usr") {
+		out = append(out, DoctorCheck{DoctorFail, "OS updates in the sandbox",
+			"allow_os_updates is set, but the service's sandbox makes the system read-only, so no OS package can be updated.",
+			"Use the full profile (install again with ARMADA_AGENT_PROFILE=full), or turn allow_os_updates off."})
+	}
 	if p.hardened() && len(cfg.Packages) > 0 {
 		out = append(out, DoctorCheck{DoctorInfo, "Package installs in the sandbox",
 			"Install, rollback and health commands run inside the sandbox too, so they can only write to " +

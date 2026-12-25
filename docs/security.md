@@ -59,6 +59,9 @@ How it works:
   - Only admins can create or change command checks.
   - `exec` and Android `wipe` need the operator role on the whole fleet. Per-client operators can
     reboot, restart the agent, lock, fetch logs and ask for a check-in on their devices.
+- **OS updates are opt-in on the device** (`allow_os_updates`). The server can only name packages
+  that are installed; the device's own package manager updates them from the repositories the device
+  already uses, and removes nothing. Per-client operators can do this on their devices.
 - `logs` actions read only the systemd journal and the files a device lists in `log_files`. Set
   `allow_logs: false` to refuse them. Client operators can read logs from their own devices.
 - **Sign-in throttling** counts failures per email *and* address (5 in 15 minutes), per address (20),

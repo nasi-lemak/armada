@@ -66,12 +66,14 @@ type Agent struct {
 	seq      int64 // heartbeats sent in this epoch
 	mustBind bool  // the server only serves devices with a hardware key
 	busy     bool
-	status   string
-	interval time.Duration
-	wg       sync.WaitGroup
-	health   *healthRunner
-	gw       *gateway
-	wake     chan struct{} // the server asked for a check-in now
+	// osUpdating: busy with OS packages, so not to be restarted.
+	osUpdating bool
+	status     string
+	interval   time.Duration
+	wg         sync.WaitGroup
+	health     *healthRunner
+	gw         *gateway
+	wake       chan struct{} // the server asked for a check-in now
 
 	lastDriftCheck time.Time // guarded by configMu
 }
@@ -332,6 +334,7 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 		Config:       a.configReport(),
 		Certs:        a.certReports(ctx),
 	}
+	req.Info.OSUpdates = a.osUpdatesAllowed()
 	if a.gw != nil {
 		req.Peripherals = a.gw.reports()
 	}
@@ -1179,11 +1182,19 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 			result(api.ActionRejected, -1, "reboot is disabled on this device (allow_reboot=false)")
 			return
 		}
+		if a.updatingOS() {
+			result(api.ActionRejected, -1, osUpdateRunning)
+			return
+		}
 		result(api.ActionSucceeded, 0, "rebooting")
 		if err := a.root().reboot(ctx); err != nil {
 			a.log.Error("reboot command failed", "err", err)
 		}
 	case api.ActionRestartAgent:
+		if a.updatingOS() {
+			result(api.ActionRejected, -1, osUpdateRunning)
+			return
+		}
 		result(api.ActionSucceeded, 0, "restarting agent")
 		if err := a.Reexec(a.ExePath); err != nil {
 			a.log.Error("restart failed", "err", err)
@@ -1244,6 +1255,17 @@ func (a *Agent) runAction(ctx context.Context, act api.Action, finish func(api.A
 		} else {
 			result(api.ActionFailed, 1, report)
 		}
+	case api.ActionOSUpdate:
+		out, err := a.updateOSPackages(ctx, act.Args)
+		var rej *rejectedError
+		switch {
+		case errors.As(err, &rej):
+			result(api.ActionRejected, -1, err.Error())
+		case err != nil:
+			result(api.ActionFailed, 1, strings.TrimSpace(err.Error()+"\n\n"+out))
+		default:
+			result(api.ActionSucceeded, 0, out)
+		}
 	case api.ActionTunnel:
 		status, out := a.openTunnel(ctx, act.Args)
 		code := 0
@@ -1283,6 +1305,11 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 // runCommand runs argv without a shell, returning combined output and exit code.
 // err is non-nil only if the command could not be run or timed out.
 func runCommand(ctx context.Context, argv []string, extraEnv []string) (string, int, error) {
+	return runCommandWith(ctx, argv, extraEnv, nil)
+}
+
+// runCommandWith is runCommand with changes to how the command is stopped.
+func runCommandWith(ctx context.Context, argv, extraEnv []string, adjust func(*exec.Cmd)) (string, int, error) {
 	if len(argv) == 0 {
 		return "", -1, errors.New("empty command")
 	}
@@ -1291,6 +1318,9 @@ func runCommand(ctx context.Context, argv []string, extraEnv []string) (string, 
 	var buf tailBuffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	cmd.WaitDelay = 5 * time.Second
+	if adjust != nil {
+		adjust(cmd)
+	}
 	err := cmd.Run()
 	out := buf.String()
 	if ctx.Err() != nil {

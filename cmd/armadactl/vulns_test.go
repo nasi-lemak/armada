@@ -142,7 +142,27 @@ func TestVulnsCommand(t *testing.T) {
 		t.Errorf("status:\n%s", s)
 	}
 
-	for _, bad := range [][]string{{"list", "--severity", "urgent"}, {"import"}, {"nonsense"}, {"packages"}} {
+	// This agent doesn't allow updates (and the test must not make any).
+	c, _ = newCLI()
+	if err := c.vulns("fix", []string{dev, "--severity", "high"}); err == nil || !strings.Contains(err.Error(), "allow_os_updates") {
+		t.Errorf("fix: %v", err)
+	}
+	c, out = newCLI()
+	if err := c.bulk("os-update", []string{"--all", "--severity", "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "security updates, high or worse: 1 devices match; it applies to 0 and skips 1") || !strings.Contains(s, "allow_os_updates") {
+		t.Errorf("bulk preview:\n%s", s)
+	}
+	for args, why := range map[string]string{"reboot --all --severity high": "go with", "os-update --all --severity urgent": "severity=critical"} {
+		c, _ := newCLI()
+		f := strings.Fields(args)
+		if err := c.bulk(f[0], f[1:]); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("bulk %s: %v", args, err)
+		}
+	}
+
+	for _, bad := range [][]string{{"fix"}, {"list", "--severity", "urgent"}, {"import"}, {"nonsense"}, {"packages"}} {
 		c, _ := newCLI()
 		if err := c.vulns(bad[0], bad[1:]); err == nil {
 			t.Errorf("%v: no error", bad)

@@ -88,7 +88,8 @@ It has three parts, all in Go with no external services:
   packages (dpkg, apk, rpm); the server matches them against OSV records
   (Debian, Ubuntu, Alpine, AlmaLinux, Rocky Linux) and lists which devices have which known
   vulnerabilities, and the version that fixes each. The records are imported offline, or downloaded
-  daily if you turn that on. An alert rule tells you about new serious ones.
+  daily if you turn that on. An alert rule tells you about new serious ones. Devices
+  that allow it can install the fixes from Armada: one, many, or every week.
 - **Predicted failures** ([details](docs/health.md#trends)). From the health history: which disks will
   fill, which programs leak memory, which SSDs wear out and which devices run hotter, with a date,
   on the overview, in alerts and in `armadactl forecasts`.

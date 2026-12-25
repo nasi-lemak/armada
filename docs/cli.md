@@ -34,6 +34,7 @@ armadactl tunnel close <tunnel-id>
 armadactl vulns [--device ID] [--severity high] [--fixable]   # known vulnerabilities (docs/vulnerabilities.md)
 armadactl vulns update                       # check osv.dev for new data now (servers with -vuln-updates)
 armadactl vulns import Debian.zip Ubuntu.zip                  # OSV data, downloaded separately
+armadactl vulns fix <id> [--severity high] [--package NAME]   # install the updates that fix them (agents with allow_os_updates)
 armadactl vulns status
 armadactl vulns packages <id>
 armadactl tokens create|list|revoke             (create --spare: devices join as spares)
@@ -70,7 +71,7 @@ armadactl alerts [--firing] | alerts ack <id> [--note N] | alerts unack <id>
 armadactl freezes list | create --reason "..." [--label K=V] [--channel C] [--group G] [--device ID] [--for 4h] | lift <id>
 armadactl notifications list [--status pending|delivered|dead] [--channel ID] | show <id> | retry <id>
                                              alert notification delivery: retrying, given up on, retry now
-armadactl bulk reboot|restart-agent|wake|netcheck|lock|exec|label|unlabel|set-channel|lifecycle <devices> [--yes]
+armadactl bulk reboot|restart-agent|wake|netcheck|lock|os-update|exec|label|unlabel|set-channel|lifecycle <devices> [--yes]
 armadactl bulk list | bulk get <id>
 armadactl report [--label K=V]... [--period last-month] [--from D --to D] [--tz TZ] [--format csv|html -o FILE]
 armadactl report schedules list|create|send|delete

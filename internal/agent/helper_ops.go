@@ -538,6 +538,19 @@ func init() { // (opNames reads it: an initialiser would be a cycle)
 			defer cancel()
 			return commandResult(c.ops.exec(ctx, r.Args)), nil
 		}),
+		"os-update": handle(func(ctx context.Context, c *helperConn, r commandRequest) (commandResponse, error) {
+			if !c.ops.cfg.AllowOSUpdates {
+				return commandResponse{}, denied("OS package updates are disabled on this device (allow_os_updates=false)")
+			}
+			// Not while a package's install command may be using apt too.
+			c.h.pkgMu.Lock()
+			defer c.h.pkgMu.Unlock()
+			c.log.Info("updating OS packages", "packages", len(r.Args))
+			ctx, cancel := context.WithTimeout(ctx, osUpdateLimit(c.ops.cfg))
+			defer cancel()
+			out, err := c.ops.osUpdate(ctx, r.Args)
+			return commandResult(out, 0, err), nil
+		}),
 		"restart-service": handle(func(ctx context.Context, c *helperConn, r nameRequest) (commandResponse, error) {
 			c.log.Info("restarting a service", "service", fmt.Sprintf("%q", truncateStr(r.Name, 128)))
 			out, err := c.ops.restartService(ctx, r.Name)

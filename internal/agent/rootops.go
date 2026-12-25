@@ -52,6 +52,8 @@ type rootOps interface {
 
 	reboot(ctx context.Context) error
 	exec(ctx context.Context, argv []string) (out string, code int, err error)
+	// osUpdate updates installed OS packages, given by name.
+	osUpdate(ctx context.Context, packages []string) (string, error)
 	restartService(ctx context.Context, name string) (string, error)
 	collectLogs(ctx context.Context, args []string) (string, error)
 	screenshot(ctx context.Context) (img []byte, how string, err error)

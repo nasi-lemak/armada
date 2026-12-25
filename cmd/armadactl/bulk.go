@@ -60,6 +60,7 @@ func (c *cli) bulk(verb string, args []string) error {
 	yes := fs.Bool("yes", false, "")
 	var devices, labels multiFlag
 	fs.Var(&devices, "device", "")
+	fixes := osUpdateFlags(fs)
 	fs.Var(&labels, "label", "")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -72,6 +73,8 @@ func (c *cli) bulk(verb string, args []string) error {
 	switch verb {
 	case "reboot", "restart-agent", "lock", "wake", "netcheck":
 		req.Operation = verb
+	case api.ActionOSUpdate:
+		req.Operation, req.Args = verb, fixes()
 	case "exec":
 		req.Operation, req.Args = api.ActionExec, pos
 		if len(pos) == 0 {
@@ -101,6 +104,9 @@ func (c *cli) bulk(verb string, args []string) error {
 		return fmt.Errorf("unknown bulk command %q (run armadactl help)", verb)
 	}
 
+	if verb != api.ActionOSUpdate && len(fixes()) > 0 {
+		return fmt.Errorf("--severity and --package go with bulk os-update")
+	}
 	req.DryRun = true
 	var prev api.BulkOperation
 	if err := c.do("POST", "/api/v1/bulk", req, &prev); err != nil {

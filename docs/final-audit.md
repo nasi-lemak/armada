@@ -208,7 +208,7 @@ and there is no high availability. The owner still has to choose a versioning po
   - incident and attention views;
   - health forecasts;
   - a vulnerability inventory from OSV data, imported offline or (opt-in) updated daily, with alerts
-    for new serious ones.
+    for new serious ones, and (opt-in per device) installing the fixes.
 - **Multi-server:** sites report to a central server, or are imported from snapshot files when
   air-gapped.
 

@@ -125,10 +125,25 @@ async function viewVulns(root) {
   return refresh;
 }
 
-// The device page's card: this device's findings.
-function vulnsCard(id) {
+const shortList = (names, n) => names.length <= n ? names.join(', ') : `${names.slice(0, n).join(', ')} and ${names.length - n} more`;
+
+// What a security update can be limited to.
+const FIX_SEVERITIES = [['', 'All severities'], ['critical', 'Critical only'], ['high', 'High or worse'], ['medium', 'Medium or worse']];
+const fixSeverity = label => h('select', { 'aria-label': label }, FIX_SEVERITIES.map(([v, l]) => h('option', { value: v }, l)));
+
+// The device page's card: this device's findings, and installing the fixes.
+function vulnsCard(id, changed) {
   const el = h('section', { class: 'card flush hidden', 'aria-label': 'Vulnerabilities', 'data-section': 'vulns' });
   let shown = false;
+  const sev = fixSeverity('Fixes to install');
+  const fixForm = h('form', { class: 'inline pad need-operator', onsubmit: async e => {
+    e.preventDefault();
+    if (!confirm(`Install security updates (${sev.selectedOptions[0].textContent.toLowerCase()}) on this device now?\n\nIts package manager updates the affected packages; services that use them may restart. The device itself isn't restarted.`)) return;
+    const a = await guard(() => api('POST', `/api/v1/devices/${encodeURIComponent(id)}/actions`, { type: 'os-update', args: sev.value ? ['severity=' + sev.value] : [] }));
+    if (!a) return;
+    toast(`Updating ${a.args.length} package${a.args.length === 1 ? '' : 's'}: the result appears under Actions`);
+    changed();
+  } }, sev, h('button', { class: 'btn primary', type: 'submit' }, 'Install fixes'));
   async function refresh(d) {
     const os = ((d && d.info.os) || '').toLowerCase();
     const on = d && !d.parent_id && (os === 'linux' || os === '');
@@ -145,6 +160,7 @@ function vulnsCard(id) {
       h('p', { class: 'muted pad' }, `${r.ecosystem || 'Unknown release'} · ${r.packages} packages · reported ${ago(r.scanned_at)}`),
       r.note ? h('p', { class: 'pad callout' }, r.note.charAt(0).toUpperCase() + r.note.slice(1) + '.') : null,
       r.findings.length ? h('p', { class: 'pad' }, h('strong', {}, `${r.findings.length} known`), ` · ${sevCounts(by)} · ${fixable} fixable by updating`) : null,
+      !fixable ? null : d.info.os_updates ? fixForm : h('p', { class: 'pad muted need-operator' }, 'To install fixes from here, set ', h('span', { class: 'mono' }, 'allow_os_updates'), ' in this device\'s agent config.'),
       r.findings.length ? table(['Vulnerability', 'Severity', 'Package', 'Fixed in'], top.map(f => h('tr', {},
         h('td', {}, h('div', { class: 'mono' }, f.id), h('div', { class: 'muted' }, vulnText(f))),
         h('td', {}, sevBadge(f.severity, f.score)),

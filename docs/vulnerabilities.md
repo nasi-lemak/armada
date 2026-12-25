@@ -162,6 +162,72 @@ Client accounts see their own devices only.
 - **Package** is the name the record uses. For Debian and Ubuntu that is the source package
   (`openssl`), which can cover several installed packages (`libssl3`, `openssl`).
 
+## Installing the fixes
+
+Armada can have a Linux device install the updates that fix what was found. Each device has to
+allow it, in its agent config:
+
+```json
+{ "allow_os_updates": true }
+```
+
+Then restart the agent, and check with `armada-agent doctor`.
+
+**One device:** choose **Install fixes** on its Vulnerabilities card, or
+
+```bash
+armadactl vulns fix dev_abc123 --severity high
+```
+
+which waits and prints what changed. `--severity high` means high or worse; without it, everything
+that has a fix is updated. `--package NAME` (repeatable) limits it to those installed packages.
+
+**Several devices:** try a few first. Without `--yes` this only shows what would happen:
+
+```bash
+armadactl bulk os-update --label ring=canary --severity high
+```
+
+**Every week:** a [scheduled action](bulk-operations.md#scheduled-actions).
+
+```bash
+armadactl schedules create --name "Patch night" --op os-update --severity high --label site=lab --at 02:10 --days sun --tz Europe/Berlin
+```
+
+**What happens:**
+
+1. The server lists the installed packages with a known vulnerability that has a published fix. The
+   action names them, so the activity on the device page shows exactly what was asked for.
+2. The device's own package manager updates those packages, and what they need, from the
+   repositories the device already uses. Nothing is removed, other packages are left alone, and
+   configuration files changed on the device are kept.
+3. The result lists each package with its old and new version, and what couldn't be updated. The new
+   package list follows by itself, and the findings go.
+
+| Package manager | What runs |
+|---|---|
+| apt | `dpkg --configure -a`, `apt-get update`, `apt-get install --only-upgrade --no-remove`; packages on hold are left alone and reported |
+| apk | `apk update`, `apk upgrade PACKAGE…` |
+| dnf | `dnf --refresh upgrade PACKAGE…` |
+
+**Good to know:**
+
+- **It doesn't restart the device.** The result says when the distribution asks for a restart.
+  Package scripts may restart their own services. Other programs keep the old library until they
+  are restarted.
+- **There is no way back.** Armada keeps no copy of the old packages. Start with a few devices.
+- **It waits its turn.** An Armada update being installed goes first, and none starts meanwhile. While
+  packages are being updated the agent refuses to restart itself or the device.
+- **A [rollout freeze](server.md#rollout-freezes-and-concurrency-limits) that covers the device
+  stops new ones.** One that is already queued still runs.
+- **Interrupted** (power, or the agent's service stopped)? The result is `unknown`. The next one
+  finishes what dpkg had started; on other systems look at the package manager's own log.
+- **No newer version?** The result says so if the device's repositories don't have the fix: a mirror
+  that is behind, or a release that no longer gets updates.
+- **The hardened systemd profile rules it out:** the system is read-only for the agent there.
+  Image-based systems (OSTree and the like) are refused too.
+- Time limits: an hour, or `command_timeout` if that is longer.
+
 ## Limits and known gaps
 
 - **What is installed is not what is running.** Each finding is about an installed package. A
@@ -180,8 +246,9 @@ Client accounts see their own devices only.
   workflow imports the complete osv.dev exports for AlmaLinux, Alpine, Debian, Rocky Linux and
   Ubuntu every week. It then matches the real package databases of nine container images:
   current and older releases of each, read by `armada-agent inventory`. It checks that known
-  vulnerable packages are found and that an up-to-date image shows few findings. Last, a server
-  with `-vuln-updates` updates itself from osv.dev. Automatic updates are also tested against a
+  vulnerable packages are found and that an up-to-date image shows few findings. A server
+  with `-vuln-updates` updates itself from osv.dev. Agents in older Debian, Ubuntu, Alpine, AlmaLinux
+  and Rocky Linux images then install the fixes from the distributions' own repositories. Automatic updates are also tested against a
   stand-in for osv.dev: failures, withdrawn and broken records, and wrong contents.
 - **Size and speed** (measured in that workflow, December 2026):
   - **Records:** 171,673 records naming 57 releases.
@@ -207,6 +274,7 @@ Client accounts see their own devices only.
 | `GET /api/v1/vulnerabilities` | Across the devices you can see (`?severity=high`, `?fixable=1`, `?limit=`) |
 | `GET /api/v1/devices/{id}/vulnerabilities` | One device |
 | `GET /api/v1/devices/{id}/software` | The packages a device reported |
+| `POST /api/v1/devices/{id}/actions` | Install the fixes: `{"type":"os-update","args":["severity=high"]}`. `args` may also hold `package=NAME`, repeated. 409 with the reason if there is nothing to do or the device doesn't allow it |
 | `GET /api/v1/vulnerabilities/status` | Records held per release, automatic updates, recent imports |
 | `POST /api/v1/vulnerabilities/update` | Check for new data now, in the background (with `-vuln-updates`); admin |
 | `POST /api/v1/vulnerabilities/import` | The file as the request body (`?file=` names it); admin |
