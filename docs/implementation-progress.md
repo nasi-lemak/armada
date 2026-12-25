@@ -34,7 +34,7 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
   CI green on db047dc. Platforms run 51737247896 on 285b412: Linux (amd64, arm64, both profiles,
   agent not root), Windows and Android 10, 12, 13, 15 and 16 passed.
 - **Not verified:** macOS. GitHub had no free machine for it, twice; nothing ran there. The last
-  macOS pass is on 8b664f3, before this and the device-key work that followed it.
+  macOS pass is on 8b664f3, before planned servicing.
 
 ### 2026-12-25 — P2-7b Device keys bound to hardware (done; not tried on physical hardware)
 
