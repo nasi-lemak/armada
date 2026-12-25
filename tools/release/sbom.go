@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
@@ -79,7 +80,8 @@ func spdxID(parts ...string) string {
 }
 
 // sbom writes armada-<version>.spdx.json for the binaries of the release.
-func sbom(v, out string, created time.Time) error {
+// licenses holds the SPDX identifier of each module's licence.
+func sbom(v, out string, created time.Time, licenses map[string]string) error {
 	doc := spdxDoc{
 		SPDXVersion: "SPDX-2.3", DataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT",
 		Name:              "armada-" + v,
@@ -114,7 +116,7 @@ func sbom(v, out string, created time.Time) error {
 		doc.Packages = append(doc.Packages, spdxPackage{
 			SPDXID: binID, Name: name, VersionInfo: v, DownloadLocation: "NOASSERTION", PrimaryPurpose: "APPLICATION",
 			Checksums: []spdxSum{{"SHA256", hex.EncodeToString(sum[:])}}, Comment: "built from " + bi.Main.Path + " with " + bi.GoVersion,
-			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
+			LicenseConcluded: "NOASSERTION", LicenseDeclared: armadaLicense, CopyrightText: "NOASSERTION",
 		})
 		doc.Relationships = append(doc.Relationships, spdxRelationship{"SPDXRef-DOCUMENT", "DESCRIBES", binID})
 		std := spdxID("Package", "golang-stdlib", bi.GoVersion)
@@ -124,7 +126,7 @@ func sbom(v, out string, created time.Time) error {
 				SPDXID: std, Name: "stdlib", VersionInfo: strings.TrimPrefix(bi.GoVersion, "go"), DownloadLocation: "https://go.dev/dl/",
 				ExternalRefs:     []spdxRef{{"PACKAGE-MANAGER", "purl", "pkg:golang/stdlib@" + strings.TrimPrefix(bi.GoVersion, "go")}},
 				PrimaryPurpose:   "LIBRARY",
-				LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
+				LicenseConcluded: "NOASSERTION", LicenseDeclared: "BSD-3-Clause", CopyrightText: "NOASSERTION",
 			})
 		}
 		doc.Relationships = append(doc.Relationships, spdxRelationship{binID, "CONTAINS", std})
@@ -139,7 +141,7 @@ func sbom(v, out string, created time.Time) error {
 					SPDXID: id, Name: d.Path, VersionInfo: d.Version, DownloadLocation: "https://proxy.golang.org/" + d.Path + "/@v/" + d.Version + ".zip",
 					ExternalRefs:     []spdxRef{{"PACKAGE-MANAGER", "purl", fmt.Sprintf("pkg:golang/%s@%s", d.Path, d.Version)}},
 					PrimaryPurpose:   "LIBRARY",
-					LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
+					LicenseConcluded: "NOASSERTION", LicenseDeclared: cmp.Or(licenses[d.Path], "NOASSERTION"), CopyrightText: "NOASSERTION",
 				}
 				if d.Sum != "" {
 					p.Comment = "go.sum " + d.Sum

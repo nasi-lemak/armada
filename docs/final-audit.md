@@ -56,8 +56,7 @@ Armada is ready for **supervised pilots** of up to about 10,000 Linux, macOS and
 one server. The work on deployment safety, recovery, security and operations is done, and each
 part is tested against real binaries. It is **not** ready for large unattended fleets yet, for
 three reasons: nothing has run on physical hardware, the Android agent has run only on emulators,
-and there is no high availability. The owner still has to choose a licence and a versioning policy,
-and hold a root-key ceremony before the first release.
+and there is no high availability. The owner still has to choose a versioning policy and hold a root-key ceremony before the first release.
 
 ## 2. Scope and method
 
@@ -313,7 +312,8 @@ See [production-readiness.md](production-readiness.md) for the full table.
 
 ## 17. Decisions needed from the owner
 
-1. **Licence.** There is no LICENSE file, so the code is not legally reusable by others yet.
+1. **Licence.** Decided after this audit: AGPL 3.0, with Apache 2.0 for the parts built into other
+   software. See [Licence](../README.md#licence).
 2. **Versioning and deprecation policy.** A proposal is at the top of
    [CHANGELOG.md](../CHANGELOG.md).
 3. **Root-key ceremony and production signing keys** before the first release; see the runbook in

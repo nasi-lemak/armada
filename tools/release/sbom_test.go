@@ -19,7 +19,7 @@ func TestSBOM(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, b)
 	}
 	os.WriteFile(filepath.Join(out, "dependencies.txt"), []byte("not a binary"), 0o644)
-	if err := sbom("1.2.3", out, time.Unix(1700000000, 0)); err != nil {
+	if err := sbom("1.2.3", out, time.Unix(1700000000, 0), map[string]string{"modernc.org/sqlite": "BSD-3-Clause"}); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, "armada-1.2.3.spdx.json"))
@@ -51,6 +51,9 @@ func TestSBOM(t *testing.T) {
 	}
 	if p := byName["stdlib"]; len(p.ExternalRefs) != 1 || !strings.HasPrefix(p.ExternalRefs[0].Locator, "pkg:golang/stdlib@") {
 		t.Errorf("stdlib: %+v", p)
+	}
+	if l := byName["modernc.org/sqlite"].LicenseDeclared; l != "BSD-3-Clause" || main.LicenseDeclared != armadaLicense {
+		t.Errorf("licences: SQLite %q, the server %q", l, main.LicenseDeclared)
 	}
 	// The server uses modules (SQLite, age, ...): each must be there with a purl.
 	deps := 0

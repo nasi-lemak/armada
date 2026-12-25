@@ -398,3 +398,20 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
   in the Android agent.
 - On macOS and Windows, the built-in checks cover SMART and disk space only; temperature, power and
   battery checks are Linux-only. Program monitors work everywhere.
+
+## Licence
+
+Armada is free software under the [GNU Affero General Public License, version 3](LICENSE)
+(`AGPL-3.0-only`). You may use it for anything, including commercially. If you pass on a modified
+version, or let others use one over a network, you must offer them its source.
+
+The parts made to be built into your own software are under [Apache 2.0](pkg/license/LICENSE)
+instead, so using them doesn't affect your code's licence:
+
+- [`pkg/license`](pkg/license), which your backend imports
+- [`android/client`](android/client), which your Android app includes
+- [`examples`](examples), to copy from
+
+Software you deploy and manage with Armada isn't affected by its licence. Copyright 2026 the Armada
+authors. The licences of the libraries in Armada's programs are in `THIRD_PARTY_LICENSES.txt` in each
+release.

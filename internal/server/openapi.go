@@ -177,6 +177,7 @@ func (s *Server) openAPI(base string) map[string]any {
 		"info": map[string]any{
 			"title":   "Armada API",
 			"version": "1",
+			"license": map[string]string{"name": "AGPL-3.0-only", "url": "https://www.gnu.org/licenses/agpl-3.0.html"},
 			"description": "The Armada fleet management API. Authenticate with `Authorization: Bearer <token>`: a personal API token " +
 				"(My account → API tokens), the server's admin token, or a dashboard session. Each operation states the least role it " +
 				"needs (x-armada-min-role: viewer < operator < admin) and whether client accounts, limited to some devices, may use it " +
