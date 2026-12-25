@@ -9,6 +9,12 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-25 — Platforms runs on its own
+
+- The Platforms workflow (real installs on hosted Windows, macOS and Linux, and the Android
+  emulators) now runs for every code change on `main` and every Wednesday, as well as by hand. The
+  schedule starts working once this branch is merged: GitHub reads it from the default branch.
+
 ### 2026-12-25 — P5-8 Planned servicing (done)
 
 - **What changed:** service plans, due dates, checklists, a service history per device,

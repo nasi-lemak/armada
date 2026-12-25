@@ -7,17 +7,25 @@ name: Platforms
 # again with the hardened systemd profile and checks the sandbox holds, and
 # with an agent that runs as an ordinary user (alone and with the sandbox).
 #
-# It runs only when started by hand (Actions -> Platforms -> Run workflow),
-# e.g. before a release: macOS and Windows minutes cost more. Also, a
-# release that crashes on start is rolled out and must be rolled back by the
-# supervisor. Each machine also runs the whole Go test suite, so the
+# A release that crashes on start is also rolled out, and must be rolled back
+# by the supervisor. Each machine also runs the whole Go test suite, so the
 # agent's tests run natively on macOS, Windows and arm64. With legacy_ref,
 # the first agent is built from that commit, to check an older agent updates
 # into the current one.
 #
+# It runs for every change to the code on main, weekly (the machines and
+# emulators change under us), and by hand for a branch or before a release
+# (Actions -> Platforms -> Run workflow). It takes up to an hour, so it isn't
+# a check on every pull request; CI is.
+#
 # The Android jobs run the Android agent on an emulator, on the oldest
 # Android it supports up to a current one (scripts/android-emulator.sh).
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "web/static/**", "web/e2e/**"]
+  schedule:
+    - cron: "43 3 * * 3"
   workflow_dispatch:
     inputs:
       legacy_ref:
@@ -32,6 +40,12 @@ on:
 
 permissions:
   contents: read
+
+# A newer change on main replaces the run for the one before. Runs started by
+# hand never cancel each other.
+concurrency:
+  group: platforms-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
+  cancel-in-progress: true
 
 jobs:
   install:

@@ -325,7 +325,8 @@ See [production-readiness.md](production-readiness.md) for the full table.
 ## 18. Recommended next steps
 
 1. **Run a pilot** following [pilot.md](pilot.md), on real devices and networks.
-2. **Close the platform gap:** run the Platforms workflow on every push rather than by hand.
+2. **Watch the Platforms workflow:** since this audit it runs for every code change on `main` and
+   weekly, not only by hand. A failure there matters as much as one in CI.
 3. **Try `run_as` in the pilot** (P2-10b), then decide whether it becomes the default for new Linux
    devices.
 4. **Try `hardware_key` on real devices with a TPM** (P2-7b), then turn it on for the fleet.

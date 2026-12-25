@@ -53,6 +53,8 @@ verified and how.
   sign-on).
 
 ### Operations
+- The Platforms tests (installs on real Windows, macOS and Linux machines, Android emulators) run for
+  every code change on `main` and weekly, not only by hand.
 - Planned servicing: service plans say which devices need what work and how often, with a checklist
   and instructions. The Servicing page, alerts (`service_due`), reports and `armadactl service`
   show what is due and overdue; each device keeps a history of what was done, by whom and what was
