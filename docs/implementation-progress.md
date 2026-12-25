@@ -5,9 +5,29 @@ entries first. Another session should be able to resume from here without repeat
 
 ## Current focus
 
-Phases 1 (P0), 2 (P2 security; P2-7b deferred) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). The final audit is in [final-audit.md](final-audit.md). Not done: multi-replica HA (P6, design only), P2-7b, physical hardware, and the owner's decisions (licence, versioning, root-key ceremony).
+Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical hardware and 50,000 devices) are done. P7 is partly done; the licence and versioning policy are waiting on the owner. Phase 4 (operational experience) is done. Phase 5 (advanced operations) is done. Phase 6 (scale) is in progress: the single-server items are done and measured (P6 in the backlog). The final audit is in [final-audit.md](final-audit.md). Not done: multi-replica HA (P6, design only), physical hardware (including TPMs), and the owner's decisions (licence, versioning, root-key ceremony).
 
 ## Log
+
+### 2026-12-25 — P2-7b Device keys bound to hardware (done; not tried on physical hardware)
+
+- **What changed:** a device can bind itself to a signing key in its TPM 2.0 (Linux, Windows;
+  `hardware_key`) or Android Keystore (automatic). Its device key then works only with a session
+  that takes a signature by that key, so a copied state directory, disk image or backup is refused.
+  See [ADR-8](architecture.md) and [security.md](security.md#hardware-bound-device-keys).
+- **Server:** migration 39 (`devices.bound_key`); stateless challenges and sessions; every agent
+  route needs a session once bound (the test reads the routes from `server.go`); refusals raise the
+  `device_identity` alert for 24 hours without blocking the device; admin reset;
+  `-device-hardware-keys required`.
+- **Agents:** `internal/hwkey` (pure Go, go-tpm); a transport adds and renews the session; the
+  supervisor does the signing with `run_as`. Android: `DeviceSession.kt`.
+- **Found on the way:** the hardened profile's `ProtectClock` closes device files, so its drop-in
+  now allows the TPM. A device with an older drop-in must be installed again.
+- **Verified:** tests on both sides with a stand-in TPM; Kotlin unit tests; browser smoke test;
+  21 mutations, all caught after adding three missing checks (the alert ending, doctor reporting a
+  refusal, failures reported once). Platforms run 51726888451: see the
+  [matrix](compatibility-matrix.md#hardware-bound-device-keys). CI runs the TPM code against swtpm.
+- **Not verified:** a physical TPM, a phone's TEE or StrongBox, and any TPM on Windows.
 
 ### 2026-12-24 — P2-10b An agent that isn't root (Linux, opt-in; done)
 
@@ -624,14 +644,7 @@ Phases 1 (P0), 2 (P2 security; P2-7b deferred) and 3 (production verification, e
   backup); alert is the default, block is opt-in because a false positive takes a device offline.
   Restoring a machine from an image of an enrolled device looks like a copy; the agent docs say to
   enroll images on first boot.
-- **Deferred (P2-7b):** mTLS with per-device certificates and TPM/Keychain/CNG-bound keys. Without
-  non-exportable keys a client certificate copies like the bearer key, and no hardware is available
-  here to validate TPM/Secure Enclave paths. Design recorded in the backlog.
-- **Verified:** `go vet ./...`, `go test ./...`, upgrade test, docs test, the server and two-agent
-  end-to-end tests and mutations in the backlog entry, dashboard smoke (banner and clear form).
-- **P2-2 on real VMs:** Platforms run 48660024350 installed through the pinned `install.sh` and
-  `install.ps1` paths (version and SHA-256 pinned) on ubuntu, macOS and Windows; all passed (macOS
-  after a rerun of a job the runner cancelled before any step ran).
+- **Deferred then, done on 2026-12-25 (P2-7b):** keys bound to hardware.
 
 ### 2026-12-10 — P2-2 installer trust (done)
 

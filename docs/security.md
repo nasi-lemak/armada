@@ -265,7 +265,56 @@ doesn't get it is locked out. Turn the unwanted copy off first. See the
 It can't tell which copy is the genuine one, and a copy started while the original is off for good
 is only caught by the hardware check. A state restored from an old backup looks like a copy too.
 Agents older than this release don't number their check-ins; the Android agent doesn't either
-(its hardware attestation covers it).
+(it is [bound to its hardware](#hardware-bound-device-keys) instead).
+
+### Hardware-bound device keys
+
+A device can be bound to a key held by its own hardware. Its device key then works only together
+with that hardware key, so a copy of the agent's files, a disk image or a backup is refused by the
+server.
+
+| Device | Where the key is | How to turn it on |
+|---|---|---|
+| Linux, Windows | TPM 2.0 (a chip, firmware such as Intel PTT or AMD fTPM, or a virtual TPM) | `"hardware_key": true` in the agent's config, or `ARMADA_HARDWARE_KEY=1` when installing |
+| Android | Keystore (StrongBox or TEE) | nothing to do, once the agent is from this release |
+| macOS, or no TPM | not available | the [copied-key detection](#copied-keys) still applies |
+
+Devices that are already enrolled bind themselves at their next check-in. The device page shows it
+under **Device key**, and `armada-agent doctor` checks the TPM. If there is no TPM the agent logs
+that and goes on as before.
+
+**When someone tries a copy**, the server refuses it, and the device's identity goes
+[in question](#copied-keys): `device.hardware_key_refused` in the activity log, a banner and the
+`device_identity` alert, with the address it came from. The real device keeps working. The alert
+ends 24 hours after the last attempt, or when an admin clears it.
+
+**When the board is replaced or the TPM is cleared**, the device itself is locked out and raises
+the same alert. An admin unbinds it on the device page (**Unbind hardware key**), or with
+`armadactl devices reset-hardware-key <id> --reason …`; this needs a recent sign-in and is logged.
+The agent then makes a new key by itself. Until it has, the device key alone is enough again, so
+find out first why the device can't use its key. Setting `hardware_key` back to `false` doesn't
+unbind a device; unbind it as well.
+
+**Before going back to an older agent** that doesn't know hardware keys, unbind the device: the older
+agent would be refused. (A self-update that fails its trial goes back by itself without this problem.)
+
+**To insist on it**, start the server with `-device-hardware-keys required`. Devices that aren't
+bound can then only enroll and bind; everything else is refused. Bind the fleet first.
+
+What it doesn't protect against:
+
+- **Someone who controls the running device** can use its TPM, or take the current session from the
+  agent's memory; elsewhere that session works for up to an hour.
+- **Someone who takes a device key before the device is bound** can bind it first. The real device
+  is then refused, which raises the alert.
+- **A dishonest device.** The server can't check that a "TPM" key really is in a TPM; it takes the
+  device's word. Only Android keys proved by attestation at enrollment are shown as `attested`.
+- **A virtual machine copied with its virtual TPM.** The copy has the same key. Check-in numbers
+  still catch it.
+
+It has been tested with software TPMs on Linux and with Android emulators, **not yet with a physical
+TPM or phone, and not at all with a TPM on Windows** ([details](compatibility-matrix.md#hardware-bound-device-keys)).
+Try one device of each model first.
 
 ## Activity log integrity
 

@@ -43,6 +43,15 @@ and `install.ps1`.
 Copied-key detection needs agents from this release to number heartbeats; older agents and the
 Android agent send no numbers, so only the machine ID and serial check applies to them.
 
+## Hardware-bound device keys
+
+| Device | Key held by | Validation |
+|---|---|---|
+| Linux amd64 and arm64 | TPM 2.0 (`/dev/tpmrm0`) | The installed service on GitHub's machines with a software TPM (swtpm) behind the kernel's TPM driver: binds, keeps its key through a restart, a self-update and a rollback, and a copy of its state is refused. Also with the hardened profile, with an agent that isn't root, and with both (Platforms run 51726888451). Not run with a physical TPM. |
+| Windows | TPM 2.0 (TPM Base Services) | **Not run:** GitHub's Windows machine has no TPM. The rest of the code passes its tests there with a stand-in TPM. |
+| Android | Keystore | On emulators, whose Keystore is software: binds, and keeps its key through updates and a restart that stays locked (same run). Not run on a phone's TEE or StrongBox. |
+| macOS | — | Not available. |
+
 ## Server
 
 | Mode | Validation | Notes |

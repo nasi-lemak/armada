@@ -11,11 +11,19 @@ Something says two machines are using one device's identity (its key). The summa
 - **a different machine ID or serial**: the device's key is now used on other hardware, or the
   operating system was reinstalled with the old agent state put back.
 
-Whoever has the copy can read what the server sends that device and report in its name.
+- **its device key was used without the hardware key it is bound to**, or **with another hardware
+  key**: a copy of the device's key was tried on another machine, and refused.
+- **the agent can't use the hardware key it is bound to**: either a complete copy of the agent's
+  state on another machine, or this device after its board was replaced or its TPM cleared.
+
+A device bound to a hardware key is not affected by a copy: the server refused it. Otherwise,
+whoever has the copy can read what the server sends that device and report in its name.
 
 ## Already done automatically (L0)
 
-- The alert stays until someone clears it; the activity log has `device.identity_suspect` with the
+- Refused uses of a hardware-bound key end the alert by themselves 24 hours after the last one; the
+  activity log has `device.hardware_key_refused`, with the address.
+- Any other identity alert stays until someone clears it; the activity log has `device.identity_suspect` with the
   first reason.
 - With `-device-clone-action block` the server refuses every copy of the device until an admin
   clears the alert. With the default (`alert`) the device keeps working.
@@ -39,7 +47,12 @@ Clearing the alert needs an admin.
 - **The disk moved to new hardware, or the OS was reinstalled with the old state**: nothing is
   wrong if this was planned. Clear the alert (keep the key rotation).
 - **Restored from a backup**: clear the alert; the device's numbering starts again.
-- To stop images carrying an identity, remove `state.json` and `trust.json` from the state directory
+- **The device was refused and is offline itself** (board replaced, TPM cleared or turned off in
+  the firmware settings): run `armada-agent doctor` on it. If its TPM is really a new or cleared one,
+  an admin unbinds the hardware key on the device page; the agent then makes a new one.
+- **A hardware-bound device checks in as usual but someone tried its key**: the copy is worth
+  nothing, but find out how it was taken, and rotate the device's key.
+- To stop images carrying an identity, remove `state.json`, `hardware-key.json` and `trust.json` from the state directory
   before taking the image, and enroll each machine with a token on first boot.
 
 ## Escalate (L3, engineering) when

@@ -133,7 +133,8 @@ and hold a root-key ceremony before the first release.
 - **Partly covered:**
   - stolen enrollment tokens: they expire and have use limits, but aren't bound to a device by
     default;
-  - device keys are still bearer secrets, with no hardware-backed keys (P2-7b);
+  - device keys can be bound to a TPM or the Android Keystore (P2-7b), but that is opt-in on Linux and
+    Windows, not possible on macOS, and not yet tried on physical hardware;
   - the agent runs as root by default. On Linux it can run as an ordinary user (`run_as`, P2-10b);
     macOS and Windows have no such split;
   - XSS is limited by a CSP, not ruled out;
@@ -303,7 +304,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
 | Android | Emulators only: no physical device, hardware attestation or license run |
 | High availability | One server only. A failed host is recovered from backup, so the RPO is the backup interval. |
 | Agent privileges | Runs as root by default; the hardened profile is opt-in |
-| Device keys | Bearer secrets, detected if copied but not hardware-bound |
+| Device keys | Hardware-bound on Android, and on Linux and Windows with `hardware_key` (opt-in). Otherwise a file: copies are detected, not prevented |
 | Load beyond 25,000 devices | The single SQLite writer is the limit (see [scaling.md](scaling.md)) |
 | Releases | None published yet; the attestation path is unexercised |
 
@@ -325,7 +326,7 @@ See [production-readiness.md](production-readiness.md) for the full table.
 2. **Close the platform gap:** run the Platforms workflow on every push rather than by hand.
 3. **Try `run_as` in the pilot** (P2-10b), then decide whether it becomes the default for new Linux
    devices.
-4. **Bind device keys to hardware** (P2-7b) where a TPM, the Keychain or CNG is available.
+4. **Try `hardware_key` on real devices with a TPM** (P2-7b), then turn it on for the fleet.
 5. **Only if a fleet needs more than one server:** batch writes first, then the multi-replica
    design in [scaling.md](scaling.md).
 6. **Tag a release candidate** to exercise attestation and publishing end to end.

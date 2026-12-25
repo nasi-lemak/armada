@@ -24,10 +24,12 @@ func TestAgentPostinstWritesConfig(t *testing.T) {
 		name, releaseRoot string
 		written           bool
 		user, runAs       string
+		hardwareKey       string
 	}{
 		{name: "agent user", releaseRoot: root, written: true, user: "nobody", runAs: "nobody"},
 		{name: "agent user root", written: true, user: "root"},
 		{name: "agent user quote", written: true, user: `a"b`},
+		{name: "hardware key", releaseRoot: root, written: true, user: "nobody", runAs: "nobody", hardwareKey: "1"},
 		{name: "no root", releaseRoot: "", written: true},
 		{name: "root", releaseRoot: root, written: true},
 		{name: "bad root", releaseRoot: "sha256:abc", written: false},
@@ -44,7 +46,7 @@ func TestAgentPostinstWritesConfig(t *testing.T) {
 			).Replace(agentPostinst)
 			cmd := exec.Command("sh", "-c", script, "postinst", "configure")
 			cmd.Env = append(os.Environ(), "ARMADA_SERVER_URL=https://fleet.example.com/", "ARMADA_ENROLLMENT_TOKEN=et_1",
-				"ARMADA_RELEASE_ROOT="+tc.releaseRoot, "ARMADA_AGENT_USER="+tc.user)
+				"ARMADA_RELEASE_ROOT="+tc.releaseRoot, "ARMADA_AGENT_USER="+tc.user, "ARMADA_HARDWARE_KEY="+tc.hardwareKey)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("postinst: %v\n%s", err, out)
@@ -65,6 +67,9 @@ func TestAgentPostinstWritesConfig(t *testing.T) {
 			}
 			if got, _ := cfg["run_as"].(string); got != tc.runAs {
 				t.Fatalf("run_as %q, want %q", got, tc.runAs)
+			}
+			if got, _ := cfg["hardware_key"].(bool); got != (tc.hardwareKey == "1") {
+				t.Fatalf("hardware_key %v with ARMADA_HARDWARE_KEY=%q", got, tc.hardwareKey)
 			}
 			if got, _ := cfg["release_root"].(string); got != tc.releaseRoot {
 				t.Fatalf("release_root %q, want %q", got, tc.releaseRoot)

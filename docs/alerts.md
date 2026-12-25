@@ -15,7 +15,7 @@ page or with the CLI.
 | `forecast` | at the current rate, a device's [disk fills, memory runs out, storage wears out or a sensor reaches 90 °C](health.md#trends) within `within_days` (default 7). `check_kinds` limits it to some of `disk_space`, `memory`, `storage`, `temperature`. Critical when it is close (disk and heat 7 days, memory 3, wear 30). | the trend stops (space freed, a program restarted) or the date moves out of the window |
 | `cert_expiry` | a managed certificate on a device is within N days of expiring (default 30; critical within 7) | it's renewed |
 | `server_cert_expiry` | the server's own TLS certificate is within N days of expiring (default 21; critical within 7), or devices may not trust it | it's renewed |
-| `device_identity` | a device's identity is [in question](security.md#copied-keys): two machines seem to use its key, or it reports different hardware. Not held by maintenance. Not for client rules. | an admin clears it |
+| `device_identity` | a device's identity is [in question](security.md#copied-keys): two machines seem to use its key, it reports different hardware, or its key was used without the [hardware key](security.md#hardware-bound-device-keys) it is bound to (then for 24 hours after the last try). Not held by maintenance. Not for client rules. | an admin clears it |
 | `config` | a device's configuration has failed to apply, or was [changed on the device](configuration.md#drift), for at least `for_minutes` (default 10). Drift the server puts straight back doesn't fire; drift on a report-only profile, or that keeps coming back, does. Not for client rules. | it is applied again |
 
 Alerts notify when they fire and when their severity escalates. They can repeat every N minutes, and

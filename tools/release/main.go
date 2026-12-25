@@ -324,11 +324,14 @@ if [ "$1" = configure ]; then
 				run_as_line=
 				[ -z "$run_as" ] || run_as_line="
   \"run_as\": \"$run_as\","
+				hardware_key_line=
+				[ "${ARMADA_HARDWARE_KEY:-}" != 1 ] || hardware_key_line='
+  "hardware_key": true,'
 				(umask 077 && cat >"$conf" <<JSON
 {
   "server_url": "${ARMADA_SERVER_URL%/}",
   "enrollment_token": "$ARMADA_ENROLLMENT_TOKEN",
-  "state_dir": "/var/lib/armada",$run_as_line$root_line
+  "state_dir": "/var/lib/armada",$run_as_line$hardware_key_line$root_line
   "auto_update": true,
   "allow_reboot": true,
   "allow_exec": false

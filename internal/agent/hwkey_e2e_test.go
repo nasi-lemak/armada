@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,10 +71,21 @@ func TestHardwareKeyCopied(t *testing.T) {
 
 	// The copy, on a machine with a TPM of its own, and on one without.
 	other := tpmtest.New(t)
-	for name, dev := range map[string]string{"another TPM": other.Path, "no TPM": filepath.Join(t.TempDir(), "none")} {
+	for _, m := range [][2]string{{"another TPM", other.Path}, {"no TPM", filepath.Join(t.TempDir(), "none")}} {
+		name, dev := m[0], m[1]
 		clone := newTestAgent(t, h, &Config{StateDir: copyState(t, dir), HardwareKey: true, TPMDevice: dev})
 		if clone.DeviceID() != id {
 			t.Fatal("the copy isn't one")
+		}
+		// Looking into it changes nothing, not even on the server.
+		if name == "another TPM" {
+			before := h.device(id).Device.HardwareKey.Refused
+			if c := doctorChecks(t, clone.cfg)["Device key"]; c.Status != DoctorFail {
+				t.Errorf("doctor: %+v", c)
+			}
+			if after := h.device(id).Device.HardwareKey.Refused; (before == nil) != (after == nil) {
+				t.Errorf("doctor reported a refusal: %+v", after)
+			}
 		}
 		var hk *hardwareKeyError
 		if err := clone.CheckIn(ctx); !errors.As(err, &hk) {
@@ -243,10 +255,14 @@ func TestHardwareKeyRequests(t *testing.T) {
 	}))
 	defer elsewhere.Close()
 	var bodies []string
+	var signIns atomic.Int32
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/moved" {
 			http.Redirect(w, r, strings.Replace(elsewhere.URL, "127.0.0.1", "localhost", 1), http.StatusFound)
 			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/api/v1/agent/session" {
+			signIns.Add(1)
 		}
 		if strings.HasSuffix(r.URL.Path, "/attachment") {
 			b, _ := io.ReadAll(r.Body)
@@ -298,10 +314,14 @@ func TestHardwareKeyRequests(t *testing.T) {
 	// The TPM is asked at most every signRetry while it fails.
 	tpm.Break(true)
 	p.session = ""
+	signIns.Store(0)
 	for range 3 {
 		if err := a.CheckIn(ctx); !errors.As(err, new(*hardwareKeyError)) {
 			t.Fatalf("with a broken TPM: %v", err)
 		}
+	}
+	if n := signIns.Load(); n != 1 {
+		t.Errorf("%d failures reported at once, want 1", n)
 	}
 	tpm.Break(false)
 	p.failedAt = time.Now().Add(-signRetry)

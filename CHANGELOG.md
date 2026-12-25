@@ -36,6 +36,9 @@ verified and how.
   on grants.
 - Customer isolation tested route by route; the customer label changes only by an audited transfer.
 - Copied device keys are detected (numbered check-ins, hardware changes) and can be blocked.
+- Devices can be bound to a key in their hardware, so a copied device key is refused: a TPM 2.0 on
+  Linux and Windows (`hardware_key`), the Keystore on Android (automatic). An administrator unbinds a
+  device whose board was replaced; `-device-hardware-keys required` turns the others away.
 - The activity log gets hourly signed checkpoints, copies off the server, `armadactl audit verify`
   and syslog forwarding.
 - Every request body is bounded; no HTTP client follows a redirect off TLS; the agent refuses links

@@ -39,6 +39,8 @@
 | `auto_update` | `true` | When `false`, the agent only reports that updates are available |
 | `maintenance_window` | any time | Local-time windows such as `02:00-05:00,13:00-14:00`; windows may cross midnight |
 | `run_as` | *(empty: root)* | Linux: the user the agent runs as, while its supervisor stays root. See [An agent that isn't root](#an-agent-that-isnt-root) |
+| `hardware_key` | `false` | Linux and Windows: bind the device to a key in its TPM 2.0, so a copy of its disk can't pass for it. See [Hardware-bound device keys](security.md#hardware-bound-device-keys) |
+| `tpm_device` | the system's TPM | Another TPM: a device file, or the socket of a software TPM |
 | `allow_reboot` / `allow_exec` | `true` / `false` | Which remote actions this device accepts |
 | `allow_screenshots` | `false` | Accept remote screenshots (the server needs `-screenshots` too) |
 | `screenshot_command` | auto | A command that writes a PNG of the screen to stdout, for setups the agent can't capture by itself |
@@ -266,6 +268,7 @@ usually need root. Two profiles:
 | Package hooks | ✅ | only if they write inside `ReadWritePaths`; **not** a package manager (apt, dnf, snap) |
 | `exec` actions | ✅ | run inside the sandbox; `sudo` refuses to run (`NoNewPrivileges`) |
 | Screenshots | ✅ | ✗ (`PrivateTmp` hides the display's socket) |
+| `hardware_key` (TPM) | ✅ | ✅ (`/dev/tpmrm0`; allow another `tpm_device` with `DeviceAllow`). A drop-in from an older release doesn't allow it: install again |
 | SMART on NVMe | ✅ | may need `CAP_SYS_ADMIN` (not granted) |
 
 The hardened profile also turns on `NoNewPrivileges`, a private `/tmp`, read-only home folders,

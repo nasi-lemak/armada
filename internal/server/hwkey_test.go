@@ -204,6 +204,20 @@ func TestHardwareKey(t *testing.T) {
 		t.Fatalf("after clearing: %+v", r)
 	}
 
+	// Left alone, it ends a day after the last try.
+	d.beat("")
+	e.clock = e.clock.Add(refusalWindow - time.Second)
+	if d.get().Identity == nil {
+		t.Fatal("the alert ended early")
+	}
+	e.clock = e.clock.Add(time.Second)
+	if a := d.get().Identity; a != nil {
+		t.Fatalf("a day after the last try: %+v", a)
+	}
+	if code, sess = d.session(); code != 200 || d.beat(sess) != 200 {
+		t.Fatalf("a new session a day later: %d", code)
+	}
+
 	// Sessions end; a new one takes a new signature.
 	e.clock = e.clock.Add(deviceSessionTTL)
 	if code := d.beat(sess); code != 401 {

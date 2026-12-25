@@ -15,6 +15,9 @@ and your app can't simply be copied to other phones. Customers can still install
    - the bootloader is locked and the OS is unmodified;
    - the key belongs to your agent app, signed with your certificate.
    The server checks the chain against Google's attestation roots and Google's revocation list.
+
+   The device then uses this key to sign in: a copy of the agent's data doesn't work on another
+   phone ([hardware-bound device keys](security.md#hardware-bound-device-keys)).
 3. **Silent updates.** Rollouts work as on Linux (stages, auto-pause on failures, channels and labels).
    Before installing, the agent checks three things:
    - the server's signature on the release;

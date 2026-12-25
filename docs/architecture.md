@@ -133,6 +133,32 @@ Each record: the decision, why, and what was rejected.
 - **What it doesn't:** a taken-over agent, like a compromised server, can still ask for anything the
   config allows; hook commands still run as root. macOS and Windows are not split.
 
+### ADR-8 Device keys bound to hardware (2026-12)
+- **Decision:** a device can bind its identity to a P-256 signing key that its hardware holds and
+  won't give out: a TPM 2.0 on Linux and Windows (`hardware_key`, opt-in), the Keystore on Android
+  (always). The device key stays, but for a bound device every request also needs a **session**: a
+  token good for an hour that the server gives for a signature over its challenge. The agent keeps
+  the session in memory only.
+- **Why not mTLS with per-device certificates:** many servers sit behind a proxy that ends TLS, so
+  the server would have to trust a header from it. A certificate also needs issuing, renewing and
+  revoking. With the key in hardware both prove the same thing; a header works through any proxy.
+- **Nothing to store.** Challenges and sessions are a time and an HMAC under a key derived from
+  the server's signing key. They survive a restart, cost no memory, work on several servers that
+  share that key, and don't depend on the device's clock.
+- **One way to bind**, for new and long-enrolled devices: `GET /api/v1/agent/session` gives a
+  challenge, `PUT /api/v1/agent/hardware-key` binds, `POST /api/v1/agent/session` signs in. The
+  first key offered is taken (trust on first use); an Android device can bind only the key it
+  proved at enrollment, if it did.
+- **The TPM key** is made under the TPM's storage root key and can't leave it. What is on disk
+  (`hardware-key.json`) is the TPM's encrypted form, which no other TPM can load. `internal/hwkey`
+  is pure Go. With `run_as` the supervisor uses the TPM, and signs only this kind of message.
+- **A refusal never blocks the device.** A bound device proves which one it is, so a copy only
+  raises the `device_identity` alert, even with `-device-clone-action block`.
+- **Self-updates:** an agent on trial after an update doesn't bind the device, since the version it
+  may go back to might not know how (unless the server insists on a hardware key).
+- **What it doesn't do:** see [the limits](security.md#hardware-bound-device-keys). There is no TPM
+  attestation, and macOS isn't covered: the Secure Enclave needs a signed app with an entitlement.
+
 ## Known structural debt
 
 - Large files mixing concerns: `cmd/armadactl/main.go` (2.4k lines), `internal/store/store.go`
