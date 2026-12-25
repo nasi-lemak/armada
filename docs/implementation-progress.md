@@ -22,6 +22,10 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 - **Verified:** full Go test suite; race detector on the vulnerability tests; browser smoke test with
   accessibility checks; 35 mutations, all caught after adding two missing cases (a device taken out
   of service between scans, the same package on two releases).
+- **From the real osv.dev** (Vulnerability data workflow on 9f92b4b): the first update brought 17,650
+  records for Alpine and Rocky Linux in 11 s; the next fetched exactly the 50 records removed before
+  it, in 0.7 s. The run also showed Ubuntu's export near the 1 GB limit on imports (956 MB, 920 MB
+  two weeks earlier), so the limit is now 4 GB.
 - **Not verified:** the weekly schedules (this scan and the vulnerability data check) only start once
   the branch is merged: GitHub reads schedules from the default branch.
 

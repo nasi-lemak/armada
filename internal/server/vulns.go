@@ -32,8 +32,9 @@ const (
 	// heartbeatMaxBody bounds a heartbeat (compressed and uncompressed): a
 	// full package list can be a few MB.
 	heartbeatMaxBody = 4 << 20
-	// vulnImportMaxBytes bounds an import upload.
-	vulnImportMaxBytes = 1 << 30
+	// vulnImportMaxBytes bounds an import, uploaded or downloaded (Ubuntu's
+	// export was 956 MB in December 2026, and grows by the week).
+	vulnImportMaxBytes = 4 << 30
 	// vulnRecordMaxBytes bounds one record in an import.
 	vulnRecordMaxBytes = 8 << 20
 	// vulnImportMaxEntries bounds the files in an import zip.

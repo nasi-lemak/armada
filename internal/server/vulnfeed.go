@@ -42,7 +42,6 @@ const (
 	vulnFeedMaxSingle = 2000
 	vulnFeedWorkers   = 8
 	// Limits on what is downloaded, and on how long a transfer may stall.
-	vulnFeedMaxZip   = 4 << 30
 	vulnFeedMaxList  = 512 << 20
 	vulnFeedStall    = 2 * time.Minute
 	vulnFeedMaxTime  = 12 * time.Hour
@@ -370,12 +369,12 @@ func (s *Server) fetchVulnExport(ctx context.Context, base, name string) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	n, err := io.Copy(f, io.LimitReader(body, vulnFeedMaxZip+1))
+	n, err := io.Copy(f, io.LimitReader(body, vulnImportMaxBytes+1))
 	if err != nil {
 		return fmt.Errorf("%s/all.zip: %w", base, err)
 	}
-	if n > vulnFeedMaxZip {
-		return fmt.Errorf("%s/all.zip is larger than %d GB", base, vulnFeedMaxZip>>30)
+	if n > vulnImportMaxBytes {
+		return fmt.Errorf("%s/all.zip is larger than %d GB", base, vulnImportMaxBytes>>30)
 	}
 	zr, err := zip.NewReader(f, n)
 	if err != nil {

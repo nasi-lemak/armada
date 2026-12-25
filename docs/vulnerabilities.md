@@ -63,7 +63,7 @@ armada-server ... -vuln-updates
 
 - **What is downloaded:** only data for the distributions your devices run. When a device with
   another one enrolls, its data is fetched within a minute or two.
-- **How much:** the first time, the distribution's complete export (920 MB for Ubuntu; the others are
+- **How much:** the first time, the distribution's complete export (956 MB for Ubuntu in December 2026, and growing; the others are
   much smaller). It needs that much free disk in the data directory while it is imported, and about
   1.5 GB more for the database if you use all five. After that, only the list of changes and the records that
   changed. If more than 2,000 changed, the complete export is downloaded again.
@@ -103,7 +103,7 @@ name is what the import history shows. For Rocky Linux the folder name has a spa
   Importing the same file twice changes nothing. Records for ecosystems Armada doesn't match
   (npm, PyPI, ...) are counted and skipped, so a full `all.zip` of every ecosystem also works.
   It is just bigger.
-- An upload can be up to 1 GB. Records over 8 MB are refused. Behind a reverse proxy, raise its
+- An upload can be up to 4 GB. Records over 8 MB are refused. Behind a reverse proxy, raise its
   body limit for this path (nginx: `client_max_body_size`).
 - You can also import a JSON array of records, or a single record.
 - Import fresh data regularly. The [setup check](operations.md) warns when devices report packages
@@ -186,7 +186,10 @@ Client accounts see their own devices only.
 - **Size and speed** (measured in that workflow, December 2026):
   - **Records:** 171,673 records naming 57 releases.
   - **Database:** about 1.5 GB of the database file.
-  - **Imports:** the 920 MB Ubuntu export took 3.5 minutes; the others take seconds.
+  - **Imports:** the Ubuntu export (920 to 956 MB) took 3.5 to 6 minutes; the others take 4 to 30
+    seconds.
+  - **Automatic updates:** the first for Alpine and Rocky Linux together took 11 s, and fetching 50
+    changed records after that 0.7 s.
   - **Memory:** the server's peak memory during the imports was 850 MB. Records stay in the
     database, looked up per package, so a server holds about 2 MB for them afterwards.
   - **Matching:** a device's report takes 6–44 ms.
