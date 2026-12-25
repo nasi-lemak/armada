@@ -34,7 +34,10 @@ type fakeOS struct {
 
 func (f *fakeOS) updater(root string) *osUpdater {
 	return &osUpdater{root: root, run: f.run, readOnly: func() bool { return false },
-		inventory: func(context.Context, string) (*api.SoftwareInventory, error) {
+		inventory: func(ctx context.Context, _ string) (*api.SoftwareInventory, error) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			inv := f.inv
@@ -44,6 +47,9 @@ func (f *fakeOS) updater(root string) *osUpdater {
 }
 
 func (f *fakeOS) run(ctx context.Context, argv, env []string) (string, int, error) {
+	if ctx.Err() != nil {
+		return "", -1, ctx.Err()
+	}
 	line := strings.Join(argv, " ")
 	f.mu.Lock()
 	f.commands = append(f.commands, line)
@@ -185,6 +191,27 @@ func TestOSUpdateOutcomes(t *testing.T) {
 				t.Errorf("last command %q", f.commands[len(f.commands)-1])
 			}
 		})
+	}
+}
+
+// TestOSUpdateTimeout: stopped halfway, it still puts the marks back and
+// says what had changed.
+func TestOSUpdateTimeout(t *testing.T) {
+	f := debian()
+	f.auto = "tzdata"
+	f.block, f.installs = make(chan struct{}), make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-f.installs
+		f.mu.Lock()
+		f.inv.Packages[3].Version = "2024b"
+		f.mu.Unlock()
+		cancel()
+	}()
+	out, err := f.updater(t.TempDir()).update(ctx, []string{"libssl3", "tzdata"})
+	if err == nil || !strings.Contains(err.Error(), "timed out") || !strings.Contains(out, "Updated 1 package:\n  tzdata 2024a → 2024b") ||
+		!strings.Contains(out, "$ apt-mark auto tzdata") || strings.Contains(err.Error(), "apt-mark") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 

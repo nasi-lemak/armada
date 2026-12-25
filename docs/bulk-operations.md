@@ -7,6 +7,7 @@ an operation and choose **Apply…**. The same operations are in the CLI (`armad
 | Operation | Who |
 |---|---|
 | `reboot`, `restart-agent`, `wake` (check in now), `netcheck`, `lock` (Android) | operators on the devices |
+| `os-update` ([install security updates](vulnerabilities.md#installing-the-fixes)) on devices that allow it | operators on the devices |
 | `set_labels`, `remove_labels`, `set_channel` | operators on the devices |
 | Start maintenance (dashboard; or `armadactl maintenance start` with several `--device`) | operators on the devices |
 | `exec` (run a command) | fleet-wide operators |

@@ -166,7 +166,7 @@ Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 Structured deployment workflows over hooks, device config snapshots and replacement restore,
 site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
 trends, declarative configuration (plan/apply), signed offline bundles for air-gapped sites.
-Status: done (P5-1 … P5-9).
+Status: done (P5-1 … P5-10).
 
 - **P5-1 Vulnerability inventory: done.** See [vulnerabilities.md](vulnerabilities.md).
   - The agent reads dpkg, apk or rpm and sends a hash each check-in; it sends the list only when
@@ -329,8 +329,23 @@ Status: done (P5-1 … P5-9).
     smoke test, 35 mutations, and in the Vulnerability data workflow an update from the real osv.dev.
     The first version took 89 ms per distinct package list, 37 minutes for 25,000; it now looks each
     package version up once and takes 19 s.
-  - Not done: Windows, macOS and Android; application dependencies; installing the updates (Armada
-    says which are needed); resuming an interrupted export.
+  - Not done: Windows, macOS and Android; application dependencies; resuming an interrupted
+    export. Installing the updates came with P5-10.
+
+- **P5-10 Installing security updates: done.** See
+  [vulnerabilities.md](vulnerabilities.md#installing-the-fixes).
+  - The `os-update` action has a Linux device's own package manager (apt, apk, dnf) update the installed
+    packages that have a known vulnerability with a published fix. Off by default on each device
+    (`allow_os_updates`). One device, in bulk or scheduled; by severity or package; dashboard, API, CLI.
+  - The server resolves the packages per device; the agent takes names only, updates only what is
+    installed, removes nothing, and reports what changed. With `run_as` the supervisor does it after
+    checking its own config. `armada-agent doctor` checks that it can work.
+  - Tested: `osupdate_test.go` in `internal/agent` and `internal/server`, the split-agent refusals, the
+    CLI, the browser smoke test, and `scripts/osupdate-live.sh` in the Vulnerability data workflow:
+    real agents, server, OSV data and repositories in older Debian, Ubuntu, Alpine, AlmaLinux and
+    Rocky Linux images.
+  - Not done: a staged rollout with health gates for OS updates (use labels or groups and bulk
+    operations); undoing one; Windows and macOS updates; a freeze doesn't stop one already queued.
 
 ## P6 — Scale and enterprise
 

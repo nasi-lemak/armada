@@ -1127,4 +1127,3 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 ## Known limitations carried forward
 
 - No physical hardware available in this environment: platform validation stops at hosted VMs.
-- No LICENSE file: owner decision.

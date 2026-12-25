@@ -123,6 +123,9 @@ verified and how.
   ([docs/vulnerabilities.md](docs/vulnerabilities.md)).
 - Automatic updates of the vulnerability data, off by default: with `-vuln-updates` the server
   downloads osv.dev's data for the distributions its devices run, then daily only what changed.
+- Security updates can be installed from Armada on Linux devices that allow it (`allow_os_updates` in the
+  agent config, off by default): `armadactl vulns fix`, **Install fixes** on the device page, in bulk
+  (`os-update`) or on a schedule ([docs/vulnerabilities.md](docs/vulnerabilities.md#installing-the-fixes)).
 - Alert rules can watch for serious vulnerabilities (`vulnerability`): one alert for the critical
   ones (or high too) found at the same time that an update fixes.
 

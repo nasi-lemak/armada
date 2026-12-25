@@ -42,6 +42,7 @@
 | `hardware_key` | `false` | Linux and Windows: bind the device to a key in its TPM 2.0, so a copy of its disk can't pass for it. See [Hardware-bound device keys](security.md#hardware-bound-device-keys) |
 | `tpm_device` | the system's TPM | Another TPM: a device file, or the socket of a software TPM |
 | `allow_reboot` / `allow_exec` | `true` / `false` | Which remote actions this device accepts |
+| `allow_os_updates` | `false` | Linux: let the server have the package manager (apt, apk or dnf) [install security updates](vulnerabilities.md#installing-the-fixes). Needs `software_inventory` and, with systemd, the full profile |
 | `allow_screenshots` | `false` | Accept remote screenshots (the server needs `-screenshots` too) |
 | `screenshot_command` | auto | A command that writes a PNG of the screen to stdout, for setups the agent can't capture by itself |
 | `allow_logs` | `true` | Whether the server may read the systemd journal and the files in `log_files` |
@@ -340,9 +341,10 @@ newest release it verified can be installed, and older ones only rolled back to.
 
 What someone who takes over the agent can still do:
 
-- anything the config allows a server to do: run commands if `allow_exec` is on, write any contents
-  into `managed_config` folders and `managed_certs` paths (don't manage a folder like
-  `/etc/cron.d`), restart services, read logs, reboot;
+- anything the config allows a server to do: run commands if `allow_exec` is on, update
+  installed OS packages if `allow_os_updates` is on, write any contents into `managed_config`
+  folders and `managed_certs` paths (don't manage a folder like `/etc/cron.d`), restart services,
+  read logs, reboot;
 - roll a package back to the version before, and stop reporting;
 - without a pinned `release_root`, and before the device's first check-in with the server, choose
   the release root the supervisor will trust. Pin it.
