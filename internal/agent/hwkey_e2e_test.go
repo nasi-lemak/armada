@@ -247,6 +247,13 @@ func TestHardwareKeyRequests(t *testing.T) {
 	ctx := context.Background()
 	target, _ := url.Parse(h.ts.URL)
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	var refused atomic.Int32 // requests answered 401
+	proxy.ModifyResponse = func(r *http.Response) error {
+		if r.StatusCode == http.StatusUnauthorized {
+			refused.Add(1)
+		}
+		return nil
+	}
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(api.SessionHeader) != "" || r.Header.Get("Authorization") != "" {
 			t.Errorf("credentials sent elsewhere: %v", r.Header)
@@ -303,8 +310,11 @@ func TestHardwareKeyRequests(t *testing.T) {
 		"tunnel": func() error { _, err := a.client.dialWS(ctx, "/api/v1/agent/tunnels/x"); return err },
 	} {
 		// Past authentication, these fail for want of a release or tunnel.
-		if err := do(); err == nil || strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "hardware") {
-			t.Errorf("%s: %v", name, err)
+		// What the server answered counts, not the error's text: that can
+		// have any number in it, such as the test server's port.
+		refused.Store(0)
+		if err := do(); err == nil || refused.Load() != 0 || strings.Contains(err.Error(), "hardware") {
+			t.Errorf("%s: %v (answered 401 %d times)", name, err, refused.Load())
 		}
 	}
 	if err := a.client.downloadTo(ctx, "/moved", filepath.Join(t.TempDir(), "f"), 5); err != nil {

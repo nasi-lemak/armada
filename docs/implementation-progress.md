@@ -23,6 +23,16 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 - **Not covered:** an Android agent APK that someone distributes needs the notices of its libraries
   (Tink and the Kotlin standard library, both Apache 2.0). The project publishes no APK.
 
+### 2026-12-25 — Security updates merged; a test that failed by chance fixed
+
+- [#13](https://github.com/nasi-lemak/armada/pull/13) brought P5-10 and the Windows fix into `main`
+  (1659593). CI, the Vulnerability data workflow, Windows, Linux amd64 and the Android emulators
+  passed on it.
+- Linux arm64 failed in `TestHardwareKeyRequests`: the test looked for "401" in an error's text, and
+  the test server's random port was 44015. It now counts what the server really answered. The agent
+  itself was right.
+- macOS didn't run: GitHub had no machine free, on the branch (twice) and on `main`.
+
 ### 2026-12-25 — P5-10 Installing security updates (done)
 
 - **What changed:** Armada can have Linux devices that allow it (`allow_os_updates`) install the
