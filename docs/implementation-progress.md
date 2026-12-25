@@ -23,6 +23,30 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 - **Not covered:** an Android agent APK that someone distributes needs the notices of its libraries
   (Tink and the Kotlin standard library, both Apache 2.0). The project publishes no APK.
 
+### 2026-12-25 — P5-10 Installing security updates (done)
+
+- **What changed:** Armada can have Linux devices that allow it (`allow_os_updates`) install the
+  updates that fix their known vulnerabilities: one device, in bulk, or on a schedule. See
+  [vulnerabilities.md](vulnerabilities.md#installing-the-fixes).
+- **Code:** `internal/server/osupdate.go` (which packages, and when not), `internal/agent/osupdate.go`
+  (apt, apk, dnf), `vuln.Fixable`, the `os-update` root job for `run_as`, a doctor check.
+- **Verified:** full Go test suite; browser smoke test; 26 mutations, all caught after adding a case
+  (an update stopped halfway).
+- **For real** (`scripts/osupdate-live.sh` in the Vulnerability data workflow, on 44febcf): agents,
+  server, `armadactl`, the full osv.dev data and the distributions' own repositories. Findings an
+  update fixes, before and after: Debian 12.1 135 → 0, Ubuntu 22.04 350 → 0, Alpine 3.18.0 22 → 0,
+  AlmaLinux 9.2 380 → 0, Rocky Linux 9.2 219 → 0. Reading that log showed that the check for a
+  held package had held nothing (the package wasn't in the image) and passed; it now uses one that
+  is there, and fails if it isn't.
+- **Not verified:** a physical or virtual machine with a kernel update and running services.
+
+### 2026-12-25 — Licence merged; a Windows failure on main fixed
+
+- [#12](https://github.com/nasi-lemak/armada/pull/12) brought the licence into `main` (26d21e6).
+- The Platforms run on it failed on Windows: the licence check found none for Go itself, because Go's
+  folder is a link on GitHub's Windows machines and `filepath.WalkDir` doesn't follow one. CI only
+  runs that test on Linux. Fixed in `tools/release/licenses.go`, with a test through a link.
+
 ### 2026-12-25 — Merged to main; every platform green
 
 - [#11](https://github.com/nasi-lemak/armada/pull/11) brought the programme into `main` (f3b85f1).

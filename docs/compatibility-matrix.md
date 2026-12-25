@@ -95,6 +95,16 @@ Through reverse proxies: needs WebSocket upgrades passed through (nginx config i
 | Windows, macOS, Android agents; older agents | Nothing reported. |
 | Older servers | Ignore the inventory; the agent notices and stops sending it. |
 
+Installing the fixes (`allow_os_updates`):
+
+| System | State |
+|---|---|
+| Debian, Ubuntu (apt) | Tested weekly in Debian 12.1 and Ubuntu 22.04 (April 2023) images, also with a package on hold and with the agent not as root. In containers, so without a kernel update or running services. Raspberry Pi OS not run. |
+| Alpine (apk) | Tested weekly in an Alpine 3.18.0 image, also with the agent not as root. |
+| AlmaLinux, Rocky Linux (dnf) | Tested weekly in 9.2 images. |
+| Hardened systemd profile, image-based systems | Refused with the reason: the system is read-only. |
+| Windows, macOS, Android; older agents | Not available. |
+
 ## Snapshots and restore
 
 | Agent / system | Restore |

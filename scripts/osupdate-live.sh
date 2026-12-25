@@ -66,12 +66,17 @@ try() {
 	fixable=$(fixable_count)
 	[ "$fixable" -gt 0 ] || { bad "nothing fixable to begin with"; return 1; }
 
+	if [ "$case" = split ]; then
+		in_c sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm)" = armada-agent ] && stat -c %U $p; done' | sort | uniq -c | tee "$conf/users"
+		grep -q nobody "$conf/users" && grep -q root "$conf/users" || { bad "the agent isn't split"; return 1; }
+	fi
+
 	local held="" auto_before=""
 	if in_c sh -c 'command -v apt-mark' >/dev/null; then
 		auto_before=$(in_c apt-mark showauto | sort)
 		if [ "$case" = held ]; then
-			held=$(in_c dpkg-query -W -f '${Version}' libssl3)
-			in_c apt-mark hold libssl3 >/dev/null
+			held=$(in_c dpkg-query -W -f '${Version}' libgnutls30)
+			[ -n "$held" ] && in_c apt-mark hold libgnutls30 >/dev/null || { bad "no package to hold"; return 1; }
 			in_c apt-mark auto libc6 >/dev/null
 			auto_before=$(in_c apt-mark showauto | sort)
 		fi
@@ -87,8 +92,8 @@ try() {
 	[ $rc -eq 0 ] || { bad "exit $rc"; return 1; }
 	[[ $out == *"Updated "*" package"* ]] || { bad "it doesn't say what was updated"; return 1; }
 	if [ -n "$held" ]; then
-		[[ $out == *"Held back on this device (apt-mark hold): libssl3"* ]] || { bad "the hold isn't reported"; return 1; }
-		[ "$(in_c dpkg-query -W -f '${Version}' libssl3)" = "$held" ] || { bad "a held package changed"; return 1; }
+		[[ $out == *"Held back on this device (apt-mark hold): libgnutls30"* ]] || { bad "the hold isn't reported"; return 1; }
+		[ "$(in_c dpkg-query -W -f '${Version}' libgnutls30)" = "$held" ] || { bad "a held package changed"; return 1; }
 	fi
 	if [ -n "$auto_before" ]; then
 		# A package only there for others still is.

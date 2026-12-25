@@ -558,13 +558,21 @@ func (c *cli) waitAction(device, action, what string, wait time.Duration) error 
 			}
 			switch x.Status {
 			case api.ActionSucceeded:
-				fmt.Fprint(c.out, x.Output)
+				printOutput(c.out, x.Output)
 				return nil
 			case api.ActionFailed, api.ActionRejected, api.ActionExpired, api.ActionUnknown:
-				fmt.Fprint(c.out, x.Output)
+				printOutput(c.out, x.Output)
 				return errors.New(what + ": " + x.Status)
 			}
 		}
 	}
 	return fmt.Errorf("no result yet: the device runs %s at its next check-in; see devices get %s", action, device)
+}
+
+// printOutput prints a device's output, ending with a newline.
+func printOutput(w io.Writer, s string) {
+	if s != "" && !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	fmt.Fprint(w, s)
 }
