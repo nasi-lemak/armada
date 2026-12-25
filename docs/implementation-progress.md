@@ -9,6 +9,15 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-25 — Merged to main; every platform green
+
+- [#11](https://github.com/nasi-lemak/armada/pull/11) brought the programme into `main` (f3b85f1).
+- **Verified on f3b85f1:** Platforms run 51759232398 passed on every machine: macOS, Windows, Linux
+  (amd64 and arm64; both profiles; the agent not as root) and Android 10, 12, 13, 15 and 16 emulators.
+  This is the first macOS pass that includes planned servicing and the vulnerability updates. CI, the
+  Vulnerability data workflow and the weekly dependency scan (started by hand once) passed too.
+- The weekly schedules are active from this commit; none has fired by itself yet.
+
 ### 2026-12-25 — P5-9 Automatic vulnerability updates and alerts (done)
 
 - **What changed:** with `-vuln-updates` the server keeps its vulnerability data current from osv.dev
