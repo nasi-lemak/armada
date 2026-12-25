@@ -154,6 +154,19 @@ func TestAndroid(t *testing.T) {
 		t.Errorf("the server took an emulator's key for an attested one: %v", a)
 	}
 
+	// The emulator's Keystore holds the key the server binds it to.
+	hardwareKey := func() string {
+		t.Helper()
+		k, _ := e.getDevice()["hardware_key"].(map[string]any)
+		if k == nil || k["kind"] != "android-keystore" || k["refused"] != nil {
+			t.Fatalf("hardware key: %v\nagent log:\n%s", k, agentLog(e))
+		}
+		t.Logf("bound to a key in its Keystore (%v)", k["detail"])
+		s, _ := k["public_key"].(string)
+		return s
+	}
+	bound := hardwareKey()
+
 	// 2. Install and update an app without anybody touching the device.
 	t.Log(deploy(upload(androidApp, "testapp", 1, true), "succeeded"))
 	wantInstalled(androidApp, "1.0.1")
@@ -235,6 +248,9 @@ func TestAndroid(t *testing.T) {
 	wantInstalled(androidApp, "1.0.5")
 	locked()
 	t.Log("checked in and installed an update before the first unlock")
+	if k := hardwareKey(); k != bound {
+		t.Errorf("bound to another key after the updates and the restart")
+	}
 
 	if out := adb(t, "logcat", "-d", "-b", "crash"); strings.Contains(out, androidAgent) {
 		t.Errorf("the agent crashed:\n%s", out)

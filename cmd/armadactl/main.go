@@ -74,6 +74,9 @@ Commands:
   devices clear-identity <id> --reason R [--keep-key]
                                              admin: clear an "identity in question" alert (a copied device key);
                                              gives the device a new key unless --keep-key
+  devices reset-hardware-key <id> --reason R
+                                             admin: unbind a device from the hardware key its device key works
+                                             with (its board was replaced or its TPM cleared)
   devices transfer <id> --customer C|--no-customer --reason R
                                              admin: move a device to another customer (the customer label
                                              changes only this way; waiting actions are cancelled)

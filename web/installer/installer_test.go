@@ -30,10 +30,10 @@ func TestShellConfig(t *testing.T) {
 	}
 	block := strings.Join(lines[start:end+1], "\n")
 	root := "sha256:" + strings.Repeat("0a", 32)
-	for _, tc := range [][2]string{{"", ""}, {root, ""}, {"", "armada-agent"}, {root, "armada-agent"}} {
-		releaseRoot, runAs := tc[0], tc[1]
+	for _, tc := range [][3]string{{"", "", ""}, {root, "", ""}, {"", "armada-agent", ""}, {root, "armada-agent", "1"}, {"", "", "1"}} {
+		releaseRoot, runAs, hardwareKey := tc[0], tc[1], tc[2]
 		dir := t.TempDir()
-		cmd := exec.Command("sh", "-c", "set -eu\nCONF_DIR=$1\nSTATE_DIR=/var/lib/armada\nroot=$2\nrun_as=$3\nlog_files=\n"+block, "sh", dir, releaseRoot, runAs)
+		cmd := exec.Command("sh", "-c", "set -eu\nCONF_DIR=$1\nSTATE_DIR=/var/lib/armada\nroot=$2\nrun_as=$3\nhardware_key=$4\nlog_files=\n"+block, "sh", dir, releaseRoot, runAs, hardwareKey)
 		cmd.Env = append(os.Environ(), "ARMADA_SERVER_URL=https://fleet.example.com", "ARMADA_ENROLLMENT_TOKEN=et_1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -45,6 +45,9 @@ func TestShellConfig(t *testing.T) {
 		}
 		if got, _ := cfg["run_as"].(string); got != runAs {
 			t.Fatalf("run_as %q, want %q", got, runAs)
+		}
+		if got, _ := cfg["hardware_key"].(bool); got != (hardwareKey != "") {
+			t.Fatalf("hardware_key %v with ARMADA_HARDWARE_KEY=%q", got, hardwareKey)
 		}
 		if got, _ := cfg["release_root"].(string); got != releaseRoot || cfg["server_url"] != "https://fleet.example.com" {
 			t.Fatalf("agent.json: %s", b)

@@ -26,6 +26,9 @@
 #                          if there is none) instead of root. Its supervisor
 #                          stays root and does the jobs that need it. See
 #                          docs/agent.md#an-agent-that-isnt-root.
+#   ARMADA_HARDWARE_KEY=1  Linux: bind the device to a key in its TPM 2.0, so
+#                          that a copy of its disk can't pass for it. See
+#                          docs/security.md#hardware-bound-device-keys.
 set -eu
 
 fail() { echo "armada install: $*" >&2; exit 1; }
@@ -45,6 +48,11 @@ esac
 run_as=${ARMADA_AGENT_USER:-}
 case "$run_as" in
   root|[!a-z_]*|*[!a-z0-9_-]*) fail "ARMADA_AGENT_USER must be an ordinary user's name (lower-case letters, digits, - and _)" ;;
+esac
+hardware_key=${ARMADA_HARDWARE_KEY:-}
+case "$hardware_key" in
+  ''|1) ;;
+  *) fail "ARMADA_HARDWARE_KEY must be 1 or not set, not $hardware_key" ;;
 esac
 BIN=/usr/local/bin/armada-agent
 CONF_DIR=/etc/armada
@@ -86,7 +94,8 @@ case "$os" in
   linux) [ -n "$download_only" ] || command -v systemctl >/dev/null || fail "systemd is required (or install the agent manually)" ;;
   darwin)
     [ "$profile" = full ] || fail "ARMADA_AGENT_PROFILE=hardened needs systemd (Linux)"
-    [ -z "$run_as" ] || fail "ARMADA_AGENT_USER works on Linux only" ;;
+    [ -z "$run_as" ] || fail "ARMADA_AGENT_USER works on Linux only"
+    [ -z "$hardware_key" ] || fail "ARMADA_HARDWARE_KEY needs a TPM, on Linux or Windows" ;;
   *) fail "unsupported system $os (install the agent manually)" ;;
 esac
 case "$(uname -m)" in
@@ -164,11 +173,14 @@ if [ ! -f "$CONF_DIR/agent.json" ]; then
   run_as_line=
   [ -z "$run_as" ] || run_as_line="
   \"run_as\": \"$run_as\","
+  hardware_key_line=
+  [ -z "$hardware_key" ] || hardware_key_line='
+  "hardware_key": true,'
   cat > "$CONF_DIR/agent.json" <<JSON
 {
   "server_url": "$ARMADA_SERVER_URL",
   "enrollment_token": "$ARMADA_ENROLLMENT_TOKEN",
-  "state_dir": "$STATE_DIR",$run_as_line$root_line
+  "state_dir": "$STATE_DIR",$run_as_line$hardware_key_line$root_line
   "auto_update": true,
   "allow_reboot": true,
   "allow_exec": false$log_files
@@ -182,6 +194,9 @@ else
   fi
   if [ -n "$run_as" ] && ! grep -q '"run_as"' "$CONF_DIR/agent.json"; then
     echo "armada install: warning: the agent still runs as root; add \"run_as\": \"$run_as\" to $CONF_DIR/agent.json, then: systemctl restart armada-agent" >&2
+  fi
+  if [ -n "$hardware_key" ] && ! grep -q '"hardware_key"' "$CONF_DIR/agent.json"; then
+    echo "armada install: warning: the device isn't bound to its TPM; add \"hardware_key\": true to $CONF_DIR/agent.json, then: systemctl restart armada-agent" >&2
   fi
 fi
 
@@ -272,6 +287,9 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
+# ProtectClock closes every device file except the usual few; hardware_key
+# needs the TPM.
+DeviceAllow=/dev/tpmrm0 rw
 ProtectHostname=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes

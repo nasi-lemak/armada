@@ -25,6 +25,7 @@ armadactl audit key                       # the audit key that signs activity lo
 armadactl audit checkpoint                # sign one now
 armadactl audit checkpoints --save FILE --key K   # append new checkpoints, after checking they follow
 armadactl audit verify --checkpoints FILE --key K # check the whole log here against them
+armadactl devices reset-hardware-key <id> --reason R          # admin: unbind a device whose board was replaced or TPM cleared
 armadactl devices clear-identity <id> --reason R [--keep-key]   # admin: clear a copied-key alert (new key unless --keep-key)
 armadactl devices transfer <id> --customer C|--no-customer --reason R   # admin: move to another customer
 armadactl tunnel <id> --to 127.0.0.1:22 --reason R [--listen ADDR] [--for 1h]   # remote support (docs/tunnels.md)

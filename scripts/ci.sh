@@ -99,6 +99,19 @@ job_go() {
 		endgroup
 	fi
 
+	# The TPM code against a TPM implementation that isn't ours.
+	if [ "$(uname -s)" = Linux ]; then
+		group "Hardware keys in a software TPM (swtpm)"
+		if command -v swtpm >/dev/null; then
+			test_tpm || rc=1
+		elif [ "${CI_STRICT:-}" = 1 ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+			fail "this test needs swtpm"; rc=1
+		else
+			echo "SKIPPED: it needs swtpm (apt install swtpm)"
+		fi
+		endgroup
+	fi
+
 	group "Cross-compile agents"
 	make --no-print-directory agents GO=go || rc=1
 	endgroup
@@ -128,6 +141,32 @@ test_split() {
 	if ! grep -q -- '--- PASS: TestSplitEndToEnd' "$d/out" || grep -q -- '--- SKIP' "$d/out"; then
 		fail "tests of an agent that isn't root didn't all run"; rc=1
 	fi
+	rm -rf "$d"
+	return $rc
+}
+
+# Two software TPMs: a key made in one must not work in the other.
+test_tpm() {
+	local d n rc pids=()
+	d=$(mktemp -d) || return 1
+	for n in 1 2; do
+		mkdir "$d/state$n"
+		swtpm socket --tpm2 --tpmstate dir="$d/state$n" --server type=unixio,path="$d/tpm$n" --flags not-need-init >"$d/log$n" 2>&1 &
+		pids+=($!)
+	done
+	for n in $(seq 1 50); do
+		[ -S "$d/tpm1" ] && [ -S "$d/tpm2" ] && break
+		sleep 0.1
+	done
+	ARMADA_TEST_TPM=$d/tpm1 ARMADA_TEST_TPM2=$d/tpm2 go test -count=1 -v -run TestRealTPM ./internal/hwkey >"$d/out" 2>&1
+	rc=$?
+	cat "$d/out"
+	if ! grep -q -- '--- PASS: TestRealTPM' "$d/out"; then
+		cat "$d"/log*
+		fail "the test with a software TPM didn't run"; rc=1
+	fi
+	kill "${pids[@]}" 2>/dev/null
+	wait "${pids[@]}" 2>/dev/null
 	rm -rf "$d"
 	return $rc
 }

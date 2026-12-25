@@ -737,6 +737,36 @@ async function visit(page, who, hash, expectHeading) {
   const cleared = (await api('GET', '/api/v1/events?type=device.identity_cleared'))[0];
   if (!cleared || !cleared.message.includes('mainboard swapped under RMA 4471') || !cleared.message.includes('new key')) fail(`identity cleared event: ${JSON.stringify(cleared)}`);
 
+  // Hardware key: the kiosk binds itself to one, then can't use it (its board
+  // was replaced); the page says so and an admin unbinds it.
+  const crypto = require('crypto');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const pub = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const asKiosk = async (method, path, body) => {
+    const r = await fetch(base + '/api/v1/agent/' + path, { method, headers: { Authorization: 'Bearer ' + deviceKeys.globex }, body: body && JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  };
+  const challenge = (await asKiosk('GET', 'session')).body.challenge;
+  const bound = await asKiosk('PUT', 'hardware-key', { kind: 'tpm', detail: 'IFX', public_key: pub, challenge,
+    signature: crypto.sign('sha256', Buffer.from(`armada-device-bind-v1\n${ids.globex}\n${challenge}\n${pub}\n`), privateKey).toString('base64') });
+  if (bound.status !== 200) fail(`bind a hardware key: ${bound.status} ${JSON.stringify(bound.body)}`);
+  const hwBox = '#view [data-section="hardware-key"]';
+  await visit(admin, 'admin', '#/devices', 'Devices');
+  await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
+  await admin.waitForSelector(hwBox + ' :text("TPM (IFX)")', { timeout: 5000 }).catch(e => fail('device page does not show the hardware key' + why(e)));
+  for (const p of await a11y.check(admin, 'admin device with a hardware key')) fail('accessibility: ' + p);
+  await asKiosk('POST', 'session', { challenge, failure: 'the TPM was cleared' });
+  await visit(admin, 'admin', '#/devices', 'Devices');
+  await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
+  await admin.waitForSelector('#view .banner:has-text("the TPM was cleared")', { timeout: 5000 }).catch(e => fail('device page does not say why the device was refused' + why(e)));
+  await admin.click(hwBox + ' button:has-text("Unbind hardware key…")');
+  await admin.fill(hwBox + ' input[aria-label="Why unbind it"]', 'board swapped under RMA 4472');
+  await admin.click(hwBox + ' button.danger:has-text("Unbind")');
+  await admin.waitForSelector(hwBox + ' :text("Not bound to the device")', { timeout: 5000 }).catch(e => fail('device still shown as bound' + why(e)));
+  await admin.waitForSelector('#view .banner:has-text("Identity in question")', { state: 'hidden', timeout: 5000 }).catch(e => fail('identity banner still shown after unbinding' + why(e)));
+  const unbound = (await api('GET', '/api/v1/events?type=device.hardware_key_reset'))[0];
+  if (!unbound || !unbound.message.includes('RMA 4472')) fail(`hardware key reset event: ${JSON.stringify(unbound)}`);
+
   await browser.close();
   if (failures.length) {
     console.error(`${failures.length} failure(s)`);

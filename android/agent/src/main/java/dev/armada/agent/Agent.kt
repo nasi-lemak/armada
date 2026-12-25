@@ -32,9 +32,11 @@ class Agent private constructor(private val context: Context) {
     private val dpm = context.getSystemService(DevicePolicyManager::class.java)
     private val admin = ComponentName(context, AdminReceiver::class.java)
 
-    private fun api(): ApiClient {
+    private val sessions = DeviceSession({ prefs.deviceId }, HardwareKey, { Log.i(TAG, it) }, SystemClock::elapsedRealtime)
+
+    fun api(): ApiClient {
         val url = prefs.serverUrl ?: throw IllegalStateException("server URL not configured; provision the device with the Armada QR code")
-        return ApiClient(url) { prefs.deviceKey }
+        return ApiClient(url, sessions) { prefs.deviceKey }
     }
 
     /**

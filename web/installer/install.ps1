@@ -19,6 +19,8 @@
 # Other settings:
 #   $env:ARMADA_DOWNLOAD_ONLY   download and verify, save to this file, install nothing
 #   $env:ARMADA_ALLOW_HTTP='1'  allow an http:// server URL (test networks only)
+#   $env:ARMADA_HARDWARE_KEY='1'  bind the device to a key in its TPM 2.0, so that
+#                               a copy of its disk can't pass for it
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is very slow with the progress bar
 
@@ -40,6 +42,8 @@ $version = $env:ARMADA_AGENT_VERSION
 if ($version -and $version -notmatch '^[A-Za-z0-9.+~_-]+$') { Fail 'ARMADA_AGENT_VERSION has characters a version can''t have' }
 $root = $env:ARMADA_RELEASE_ROOT
 if ($root -and $root -cnotmatch '^sha256:[0-9a-f]{64}$') { Fail 'ARMADA_RELEASE_ROOT must look like sha256:<64 hex digits>' }
+$hardwareKey = $env:ARMADA_HARDWARE_KEY
+if ($hardwareKey -and $hardwareKey -ne '1') { Fail "ARMADA_HARDWARE_KEY must be 1 or not set, not $hardwareKey" }
 $downloadOnly = $env:ARMADA_DOWNLOAD_ONLY
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -126,6 +130,7 @@ try {
     }
     if ($env:ARMADA_DEVICE_NAME) { $cfg.name = $env:ARMADA_DEVICE_NAME }
     if ($root) { $cfg.release_root = $root }
+    if ($hardwareKey) { $cfg.hardware_key = $true }
     # UTF-8 without a byte-order mark (Set-Content -Encoding UTF8 adds one in 5.1).
     [IO.File]::WriteAllText($conf, ($cfg | ConvertTo-Json))
     Write-Host "Wrote $conf"
@@ -133,6 +138,9 @@ try {
     Write-Host "Keeping existing $conf"
     if ($root -and -not (Select-String -Quiet -SimpleMatch '"release_root"' -Path $conf)) {
       Write-Warning "$conf doesn't pin the release root; add `"release_root`": `"$root`" to it"
+    }
+    if ($hardwareKey -and -not (Select-String -Quiet -SimpleMatch '"hardware_key"' -Path $conf)) {
+      Write-Warning "the device isn't bound to its TPM; add `"hardware_key`": true to $conf and restart the armada-agent service"
     }
   }
 

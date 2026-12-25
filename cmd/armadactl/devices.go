@@ -271,6 +271,24 @@ func (c *cli) devices(verb string, args []string) error {
 			fmt.Fprintf(c.out, "cleared; %s keeps its key\n", pos[0])
 		}
 		return nil
+	case "reset-hardware-key":
+		fs := flag.NewFlagSet("devices reset-hardware-key", flag.ContinueOnError)
+		reason := fs.String("reason", "", "")
+		pos, err := parse(fs, args)
+		if err != nil {
+			return err
+		}
+		if err := need(pos, 1, "device id"); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*reason) == "" {
+			return fmt.Errorf("say why: --reason <text> (kept in the activity log)")
+		}
+		if err := c.do("POST", "/api/v1/devices/"+url.PathEscape(pos[0])+"/hardware-key/reset", api.HardwareKeyResetRequest{Reason: *reason}, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "%s is no longer bound to its hardware key; the next one it offers is taken\n", pos[0])
+		return nil
 	case "transfer":
 		fs := flag.NewFlagSet("devices transfer", flag.ContinueOnError)
 		to := fs.String("customer", "", "")

@@ -477,6 +477,12 @@ function timelineCard(id) {
   return { el, refresh: () => load(Math.min(200, Math.max(PAGE, entries.length))) };
 }
 
+// What holds a device's hardware key, in words.
+function hardwareKeyHolder(k) {
+  const name = k.kind === 'android-keystore' ? 'Android Keystore' : k.kind === 'tpm' ? 'TPM' : k.kind;
+  return name + (k.detail ? ` (${k.detail})` : '') + (k.attested ? ', attested' : '');
+}
+
 async function viewDevice(root, id) {
   const head = h('div', {});
   // Screenshots (when the server allows them): loaded images are kept here
@@ -709,6 +715,22 @@ async function viewDevice(root, id) {
       if (!confirm('Give this device a new key at its next check-in? Its old key stops working as soon as it uses the new one. Use this if the key may have been copied (a cloned disk, a leaked backup).')) return;
       if (await guard(() => api('POST', `/api/v1/devices/${id}/rotate-key`), 'The device gets a new key at its next check-in')) refresh();
     } }, 'Rotate key'));
+  // The hardware key a device is bound to, and unbinding it.
+  const hwNow = h('div', {});
+  const hwWhy = h('input', { required: true, minlength: 3, maxlength: 500, placeholder: 'e.g. mainboard replaced, ticket 4471', 'aria-label': 'Why unbind it' });
+  const hwForm = h('form', { class: 'stack hidden mt', onsubmit: async e => {
+    e.preventDefault();
+    if (!await guard(() => api('POST', `/api/v1/devices/${id}/hardware-key/reset`, { reason: hwWhy.value.trim() }), `${dev.name} can bind to a new hardware key`)) return;
+    hwWhy.value = ''; hwForm.classList.add('hidden');
+    refresh();
+  } },
+  h('label', {}, 'Why (kept in the activity log)', hwWhy),
+  h('p', { class: 'muted' }, 'Until the device binds itself again, its device key alone is enough to pass for it, and the first hardware key offered is taken. Do this only once you know why the device can\'t use its hardware key.'),
+  h('div', { class: 'btn-row' }, h('button', { class: 'btn danger', type: 'submit' }, 'Unbind'),
+    h('button', { class: 'btn', type: 'button', onclick: () => hwForm.classList.add('hidden') }, 'Cancel')));
+  const hwOpen = h('button', { class: 'btn', onclick: () => { hwForm.classList.remove('hidden'); hwWhy.focus(); } }, 'Unbind hardware key…');
+  const hwBox = h('div', { class: 'mt', 'data-section': 'hardware-key' }, hwNow, hwOpen, hwForm);
+  append(keyBox, hwBox);
   // The support bundle: fresh agent logs first when the device is connected
   // (up to 20 s), then the zip.
   const supportBundle = async btn => {
@@ -772,7 +794,9 @@ async function viewDevice(root, id) {
     idBanner.classList.toggle('hidden', !ida);
     if (ida && idForm.classList.contains('hidden')) {
       replace(idBanner, h('strong', {}, 'Identity in question'), ` since ${ago(ida.since)}: ${ida.reason}.`,
-        h('div', { class: 'muted' }, 'Find the other machine using this device\'s key (a cloned disk or a copied state directory) and turn it off or wipe its agent state. Clearing the alert gives this device a new key; the copy that doesn\'t get it is locked out.'),
+        h('div', { class: 'muted' }, dev.hardware_key && dev.hardware_key.refused
+          ? 'This device is bound to a key in its hardware, so whoever tried was turned away. If this device itself is offline, its board may have been replaced or its TPM cleared: unbind its hardware key below, under Device key. If it checks in as usual, look for a copy of its agent state, and rotate its key.'
+          : 'Find the other machine using this device\'s key (a cloned disk or a copied state directory) and turn it off or wipe its agent state. Clearing the alert gives this device a new key; the copy that doesn\'t get it is locked out.'),
         h('div', { class: 'btn-row need-admin' + (can('access') ? '' : ' hidden') },
           h('button', { class: 'btn', onclick: () => { idForm.classList.remove('hidden'); idWhy.focus(); } }, 'Clear the alert…')),
         idForm);
@@ -781,6 +805,12 @@ async function viewDevice(root, id) {
     replace(keyNow, !kr ? 'The key it was given when it enrolled.'
       : kr.pending ? `Rotation requested ${ago(kr.requested_at)}${kr.requested_by ? ' by ' + kr.requested_by : ''}: ` + (kr.issued_at ? 'new key sent, waiting for the device to use it (agents before this version keep their key).' : 'waiting for its next check-in.')
       : `Last replaced ${ago(kr.completed_at)}.`);
+    const hk = dev.hardware_key;
+    hwOpen.classList.toggle('hidden', !hk || !can('access') || !hwForm.classList.contains('hidden'));
+    if (!hk) hwForm.classList.add('hidden');
+    replace(hwNow, hk ? h('p', { class: 'muted' }, `Works only together with a key held by this device's ${hardwareKeyHolder(hk)}: a copy of the agent's state can't check in. Bound ${ago(hk.bound_at)}, last proved ${ago(hk.proved_at)}.`)
+      : h('p', { class: 'muted' }, 'Not bound to the device\'s hardware: whoever copies the agent\'s state can pass for this device. ',
+        'On Linux and Windows with a TPM 2.0, set ', h('code', {}, '"hardware_key": true'), ' in the agent\'s config.'));
     certCard.classList.toggle('hidden', !(det.certificates || []).length);
     replace(certCard, h('h2', {}, 'Certificates ', h('a', { href: '#/certificates', class: 'muted' }, '(manage)')),
       table(['Service', 'Certificate', 'Expires', 'Renewal'], (det.certificates || []).map(c => h('tr', {},
@@ -865,11 +895,11 @@ async function viewDevice(root, id) {
           h('dt', {}, 'Platform'), h('dd', {}, `${d.info.os}/${d.info.arch}`, d.info.kernel ? ` · ${d.info.kernel}` : ''),
           h('dt', {}, 'IP addresses'), h('dd', { class: 'mono' }, (d.info.ips || []).join(', ') || '—'),
           h('dt', {}, 'Packages'), h('dd', {}, pkgChips(d.packages)),
-          h('dt', {}, 'Hardware key'), h('dd', {}, d.attestation
+          h('dt', {}, 'Hardware key'), h('dd', {}, d.hardware_key ? [badge('bound'), ` ${hardwareKeyHolder(d.hardware_key)}`, d.attestation ? h('br') : null] : null, d.attestation
             ? [badge(d.attestation.boot_state === 'verified' && d.attestation.device_locked ? 'attested' : 'attested (unlocked)'),
               ` ${d.attestation.security_level.toUpperCase()}, boot ${d.attestation.boot_state}`,
               d.attestation.os_patch_level ? `, patch ${String(d.attestation.os_patch_level).replace(/^(\d{4})(\d{2}).*/, '$1-$2')}` : '']
-            : h('span', { class: 'muted' }, 'none')),
+            : d.hardware_key ? null : h('span', { class: 'muted' }, 'none')),
           h('dt', {}, 'Enrolled'), h('dd', {}, new Date(d.enrolled_at).toLocaleString())),
         h('dl', { class: 'kv' },
           h('dt', {}, 'Uptime'), h('dd', {}, duration(m.uptime_seconds)),

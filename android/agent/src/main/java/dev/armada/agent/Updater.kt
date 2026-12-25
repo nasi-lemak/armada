@@ -79,7 +79,7 @@ class Updater(private val context: Context, private val agent: Agent) {
         val size = u.getLong("size")
         val dir = agent.prefs.downloadDir.apply { mkdirs() }
         val file = File(dir, u.getString("release_id").replace(Regex("[^A-Za-z0-9_]"), "_") + ".apk")
-        ApiClient(agent.prefs.serverUrl!!) { agent.prefs.deviceKey }.download(u.getString("artifact_path"), file, size)
+        agent.api().download(u.getString("artifact_path"), file, size)
         val actual = sha256Hex(file)
         if (file.length() != size || actual != sha) {
             file.delete()

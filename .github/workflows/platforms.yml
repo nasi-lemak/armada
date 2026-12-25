@@ -68,6 +68,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Hardware keys (docs/security.md): on Linux a software TPM behind the
+      # kernel's driver if the machine has none; on Windows only what is there.
+      - name: Give the machine a TPM
+        if: runner.os == 'Linux' && !inputs.legacy_ref
+        run: scripts/vtpm.sh && echo ARMADA_PLATFORM_HARDWARE_KEY=1 >> "$GITHUB_ENV"
+      - name: Look for a TPM
+        if: runner.os == 'Windows' && !inputs.legacy_ref
+        shell: pwsh
+        run: |
+          Get-Tpm | Format-List
+          if ((Get-Tpm).TpmReady) { 'ARMADA_PLATFORM_HARDWARE_KEY=1' >> $env:GITHUB_ENV }
+          else { '::notice::this Windows machine has no TPM: hardware keys were not tested on it' }
       - name: Install, restart and update the agent
         env:
           ARMADA_PLATFORM_TEST: install

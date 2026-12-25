@@ -53,6 +53,7 @@ type env struct {
 	dir    string
 	logs   *bytes.Buffer // server log
 	device string
+	hwkey  string // the public key the device is bound to
 }
 
 func TestPlatform(t *testing.T) {
@@ -113,6 +114,10 @@ func TestPlatform(t *testing.T) {
 	}
 	if e.agentUser() != "" {
 		e.checkAgentUser(pid, "1.0.0")
+	}
+
+	if e.hardwareKey() {
+		e.checkHardwareKey(v1)
 	}
 
 	// 2. Restart it from the dashboard.
@@ -195,6 +200,12 @@ func TestPlatform(t *testing.T) {
 	if e.agentUser() != "" {
 		e.checkAgentUser(e.servicePID(), "1.0.1")
 		e.backToRoot()
+	}
+	if e.hardwareKey() {
+		if k := e.boundKey(); k != e.hwkey {
+			t.Errorf("the device was bound to %s, and after the updates to %s", e.hwkey, k)
+		}
+		e.checkHardwareKeyDoctor()
 	}
 	if e.mode == "install" {
 		e.uninstall()
@@ -440,17 +451,21 @@ func (e *env) install(bin, token string) func() {
 		t.Fatal(err)
 	}
 	sum := fmt.Sprintf("%x", sha256.Sum256(b))
+	hwkey := ""
+	if e.hardwareKey() {
+		hwkey = "1"
+	}
 	switch runtime.GOOS {
 	case "windows":
-		script := fmt.Sprintf("$env:ARMADA_SERVER_URL='%s'; $env:ARMADA_ENROLLMENT_TOKEN='%s'; $env:ARMADA_AGENT_VERSION='1.0.0'; $env:ARMADA_AGENT_SHA256='%s'; irm %s/install.ps1 | iex", e.url, token, sum, e.url)
+		script := fmt.Sprintf("$env:ARMADA_SERVER_URL='%s'; $env:ARMADA_ENROLLMENT_TOKEN='%s'; $env:ARMADA_AGENT_VERSION='1.0.0'; $env:ARMADA_AGENT_SHA256='%s'; $env:ARMADA_HARDWARE_KEY='%s'; irm %s/install.ps1 | iex", e.url, token, sum, hwkey, e.url)
 		out := run(t, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
 		t.Log(out)
 		if !strings.Contains(out, "against the pinned SHA-256") {
 			t.Fatal("install.ps1 didn't check the pinned checksum")
 		}
 	default:
-		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s ARMADA_AGENT_PROFILE=%s ARMADA_AGENT_USER=%s sh",
-			e.url, e.url, token, sum, map[bool]string{true: "hardened", false: "full"}[e.hardened()], e.agentUser())
+		sh := fmt.Sprintf("curl -fsSL %s/install.sh | env ARMADA_SERVER_URL=%s ARMADA_ENROLLMENT_TOKEN=%s ARMADA_AGENT_VERSION=1.0.0 ARMADA_AGENT_SHA256=%s ARMADA_AGENT_PROFILE=%s ARMADA_AGENT_USER=%s ARMADA_HARDWARE_KEY=%s sh",
+			e.url, e.url, token, sum, map[bool]string{true: "hardened", false: "full"}[e.hardened()], e.agentUser(), hwkey)
 		out := sudo(t, "sh", "-c", sh)
 		t.Log(out)
 		if !strings.Contains(out, "against the pinned SHA-256") {
@@ -573,6 +588,67 @@ func (e *env) checkSandbox(pid string) {
 		t.Errorf("armada-agent doctor doesn't report the sandbox:\n%s", out)
 	}
 	t.Log("sandbox checked: state directory writable, /usr/local/bin, /etc and /root not")
+}
+
+// hardwareKey reports whether the agent is installed to use the machine's TPM.
+func (e *env) hardwareKey() bool {
+	return os.Getenv("ARMADA_PLATFORM_HARDWARE_KEY") == "1" && e.mode == "install"
+}
+
+// boundKey is the hardware key the server has bound the device to.
+func (e *env) boundKey() string {
+	k, _ := e.getDevice()["hardware_key"].(map[string]any)
+	if k == nil {
+		return ""
+	}
+	if k["kind"] != "tpm" {
+		e.t.Fatalf("hardware key: %v", k)
+	}
+	e.t.Logf("hardware key: held by TPM %v, last proved %v", k["detail"], k["proved_at"])
+	s, _ := k["public_key"].(string)
+	return s
+}
+
+func (e *env) checkHardwareKeyDoctor() {
+	var out []byte
+	if runtime.GOOS == "windows" {
+		out, _ = exec.Command(installedBinary(), "-config", filepath.Join(os.Getenv("ProgramData"), "Armada", "agent.json"), "doctor").CombinedOutput()
+	} else {
+		out, _ = exec.Command("sudo", "-n", installedBinary(), "doctor").CombinedOutput()
+	}
+	if !strings.Contains(string(out), "Bound to a key in the TPM") {
+		e.t.Errorf("armada-agent doctor doesn't report the hardware key:\n%s", out)
+	}
+}
+
+// checkHardwareKey checks the installed service bound the device to a key in
+// the TPM, and that a copy of its state gets nowhere without that TPM.
+func (e *env) checkHardwareKey(bin string) {
+	t := e.t
+	e.waitFor("the device to be bound to its TPM", func() bool { return e.boundKey() != "" })
+	e.hwkey = e.boundKey()
+	e.checkHardwareKeyDoctor()
+
+	state, dir := "/var/lib/armada", filepath.Join(e.dir, "copied")
+	if runtime.GOOS == "windows" {
+		state = filepath.Join(os.Getenv("ProgramData"), "Armada", "state")
+		if err := os.CopyFS(dir, os.DirFS(state)); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		sudo(t, "cp", "-r", state, dir)
+		sudo(t, "chown", "-R", fmt.Sprint(os.Getuid()), dir)
+	}
+	conf := filepath.Join(e.dir, "copied.json")
+	b, _ := json.Marshal(map[string]any{"server_url": e.url, "state_dir": dir, "hardware_key": true, "tpm_device": filepath.Join(e.dir, "no-tpm")})
+	if err := os.WriteFile(conf, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(bin, "-config", conf, "-once").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "hardware key") {
+		t.Errorf("a copy of the agent's state checked in without the TPM: %v\n%s", err, out)
+	}
+	t.Log("bound to the TPM; a copy of the agent's state was refused")
 }
 
 func (e *env) uninstall() {
