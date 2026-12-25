@@ -58,6 +58,9 @@ Commands:
   vulns import FILE...                       import OSV data offline: a zip per distribution from
                                              osv.dev (Debian/all.zip, Ubuntu/all.zip, ...) or JSON
   vulns update                               check osv.dev for new data now (servers with -vuln-updates)
+  vulns fix <id> [--severity high] [--package NAME]... [--no-wait]
+                                             install the updates that fix a device's known vulnerabilities
+                                             (Linux agents with allow_os_updates)
   vulns status                               the data held: records per release, updates, recent imports
   vulns packages <id>                        the OS packages a device reported
   devices action <id> lock                   Android: lock the screen
@@ -194,6 +197,7 @@ Monitoring and alerts:
 Bulk operations (pick devices with --device ID... | --label K=V... | --channel C | --group ID | --all;
 without --yes they only preview what would happen):
   bulk reboot|restart-agent|wake|lock|netcheck <devices> [--yes]
+  bulk os-update <devices> [--severity high] [--package NAME]... [--yes]   install security updates
   bulk exec <devices> [--yes] -- <command> [args...]
   bulk label K=V... <devices> [--yes]        add or change labels
   bulk unlabel KEY... <devices> [--yes]
@@ -263,7 +267,8 @@ Maintenance (alerts held and updates paused for the covered devices):
   caches list | caches remove ID             site caches: agents keeping release files for the devices near them
   caches add NAME --device ID --url http://ADDRESS:8089 --serve KEY=VALUE [--serve ...]
   site status | site export [-o FILE]        (on a site server: its reports to the central one)
-  schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C] [--group ID]
+  schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|netcheck|os-update|exec]
+                   [--label K=V]... [--channel C] [--group ID] [--severity high]
                    [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MINUTES] [--command "..."] [--paused]
   maintenance list [--all]
   maintenance start --device ID|--label K=V|--channel C|--group ID --for 2h [--note N] [--name N]

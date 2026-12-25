@@ -6,6 +6,8 @@ name: Vulnerability data
 # vulnerabilities, and current ones), matched against the complete OSV
 # exports for those distributions (internal/server TestVulnLiveData). Then a
 # server with -vuln-updates updates itself from osv.dev (TestVulnFeedLive).
+# Alongside, agents in such images install the fixes for what was found, with
+# the distributions' own package managers (scripts/osupdate-live.sh).
 #
 # It downloads the OSV data from osv.dev, so it runs weekly, by hand, and
 # on pushes that change the matching or the inventory code, not on every push.
@@ -18,6 +20,9 @@ on:
       - .github/workflows/vulndata.yml
       - internal/vuln/**
       - internal/agent/software*.go
+      - internal/agent/osupdate*.go
+      - internal/server/osupdate.go
+      - scripts/osupdate-live.sh
       - internal/server/vuln*.go
       - internal/store/software.go
 
@@ -64,3 +69,24 @@ jobs:
       - name: Summary
         if: always()
         run: cat live/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+  install:
+    name: Install the fixes in real images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Download the OSV exports
+        run: |
+          mkdir -p osv
+          for eco in Debian Ubuntu Alpine AlmaLinux "Rocky Linux"; do
+            curl -fsSL --retry 3 -o "osv/${eco// /-}.zip" "https://osv-vulnerabilities.storage.googleapis.com/${eco// /%20}/all.zip"
+          done
+      - name: Install security updates
+        run: |
+          scripts/osupdate-live.sh osv "debian:12.1" "debian:12.1 held" "debian:12.1 readonly" \
+            "ubuntu:jammy-20230425" "ubuntu:jammy-20230425 split" "alpine:3.18.0" "alpine:3.18.0 split" \
+            "almalinux:9.2" "rockylinux:9.2"

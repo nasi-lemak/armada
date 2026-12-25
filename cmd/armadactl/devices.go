@@ -455,26 +455,7 @@ func (c *cli) devices(verb string, args []string) error {
 		}
 		c.do("POST", "/api/v1/devices/"+id+"/wake", nil, nil)
 		fmt.Fprintln(os.Stderr, "waiting for the device to run the network check…")
-		for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-			var acts []api.Action
-			if err := c.do("GET", "/api/v1/devices/"+id+"/actions", nil, &acts); err != nil {
-				return err
-			}
-			for _, x := range acts {
-				if x.ID != a.ID {
-					continue
-				}
-				switch x.Status {
-				case api.ActionSucceeded:
-					fmt.Fprint(c.out, x.Output)
-					return nil
-				case api.ActionFailed, api.ActionRejected, api.ActionExpired, api.ActionUnknown:
-					fmt.Fprint(c.out, x.Output)
-					return errors.New("network check: " + x.Status)
-				}
-			}
-		}
-		return fmt.Errorf("no result yet: the device runs %s at its next check-in; see devices get %s", a.ID, args[0])
+		return c.waitAction(args[0], a.ID, "network check", 3*time.Minute)
 	case "logs", "log":
 		return c.deviceLogs(args)
 	case "bundle", "support-bundle":
@@ -561,4 +542,29 @@ func writeDevicesCSV(w io.Writer, devs []api.Device) error {
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// waitAction waits for an action's result and prints its output; what
+// names it in an error.
+func (c *cli) waitAction(device, action, what string, wait time.Duration) error {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+		var acts []api.Action
+		if err := c.do("GET", "/api/v1/devices/"+url.PathEscape(device)+"/actions", nil, &acts); err != nil {
+			return err
+		}
+		for _, x := range acts {
+			if x.ID != action {
+				continue
+			}
+			switch x.Status {
+			case api.ActionSucceeded:
+				fmt.Fprint(c.out, x.Output)
+				return nil
+			case api.ActionFailed, api.ActionRejected, api.ActionExpired, api.ActionUnknown:
+				fmt.Fprint(c.out, x.Output)
+				return errors.New(what + ": " + x.Status)
+			}
+		}
+	}
+	return fmt.Errorf("no result yet: the device runs %s at its next check-in; see devices get %s", action, device)
 }

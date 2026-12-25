@@ -131,7 +131,7 @@ function progressText(p) {
 
 // ---------- scheduled actions ----------
 
-const SCHEDULE_OPS = [['reboot', 'Reboot'], ['restart-agent', 'Restart the agent'], ['lock', 'Lock (Android)'], ['wake', 'Check in now'], ['netcheck', 'Network check'], ['exec', 'Run a command']];
+const SCHEDULE_OPS = [['reboot', 'Reboot'], ['restart-agent', 'Restart the agent'], ['lock', 'Lock (Android)'], ['wake', 'Check in now'], ['netcheck', 'Network check'], ['os-update', 'Install security updates'], ['exec', 'Run a command']];
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 function scheduleWhen(sa) {
   const days = !sa.days || !sa.days.length || sa.days.length === 7 ? 'every day' : sa.days.map(d => d[0].toUpperCase() + d.slice(1)).join(', ');
@@ -160,6 +160,15 @@ async function viewSchedules(root) {
   const opSel = h('select', { 'aria-label': 'Action' }, SCHEDULE_OPS.filter(([v]) => v !== 'exec' || fleetOperator).map(([v, l]) => h('option', { value: v }, l)));
   const cmdIn = h('input', { placeholder: 'systemctl restart kiosk', 'aria-label': 'Command', class: 'mono' });
   const cmdRow = h('label', { class: 'hidden' }, 'Command (runs as the agent\'s user)', cmdIn);
+  const sevSel = fixSeverity('Vulnerabilities to fix');
+  const sevRow = h('label', { class: 'hidden', title: 'Only devices whose agent config allows it (allow_os_updates)' }, 'Vulnerabilities to fix', sevSel);
+  const syncOp = () => {
+    cmdRow.classList.toggle('hidden', opSel.value !== 'exec');
+    sevRow.classList.toggle('hidden', opSel.value !== 'os-update');
+  };
+  const opArgs = () => opSel.value === 'exec' ? cmdIn.value.trim().split(/\s+/).filter(Boolean)
+    : opSel.value === 'os-update' ? [sevSel.value && 'severity=' + sevSel.value, ...pkgArgs].filter(Boolean) : [];
+  let pkgArgs = []; // package= limits, set over the API or CLI; kept when editing
   const labelsIn = h('input', { placeholder: 'site=sg role=kiosk', 'aria-label': 'Device labels' });
   const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Device channel' });
   const groupIn = groupPicker('Device group');
@@ -171,13 +180,16 @@ async function viewSchedules(root) {
   const enabledIn = h('input', { type: 'checkbox', checked: true });
   const formTitle = h('h2', {}, 'New scheduled action');
   let editing = null;
-  opSel.addEventListener('change', () => cmdRow.classList.toggle('hidden', opSel.value !== 'exec'));
+  opSel.addEventListener('change', syncOp);
   const openForm = sa => {
     editing = sa || null;
     formTitle.textContent = sa ? 'Edit ' + sa.name : 'New scheduled action';
     nameIn.value = sa ? sa.name : '';
     opSel.value = sa ? sa.operation : 'reboot';
-    cmdIn.value = sa && sa.args ? sa.args.join(' ') : '';
+    const args = (sa && sa.args) || [];
+    cmdIn.value = opSel.value === 'exec' ? args.join(' ') : '';
+    sevSel.value = (args.find(a => a.startsWith('severity=')) || '').slice(9);
+    pkgArgs = opSel.value === 'os-update' ? args.filter(a => !a.startsWith('severity=')) : [];
     labelsIn.value = sa ? sortedEntries(sa.selector.labels).map(([k, v]) => k + '=' + v).join(' ') : '';
     chanIn.value = sa ? sa.selector.channel || '' : '';
     groupIn.value = sa ? sa.selector.group || '' : '';
@@ -187,7 +199,7 @@ async function viewSchedules(root) {
     for (const b of dayBoxes) b.checked = !!(sa && sa.days && sa.days.includes(b.value));
     holdIn.value = sa && sa.hold_alerts_minutes !== undefined ? sa.hold_alerts_minutes : 30;
     enabledIn.checked = sa ? sa.enabled : true;
-    cmdRow.classList.toggle('hidden', opSel.value !== 'exec');
+    syncOp();
     formCard.classList.remove('hidden');
     nameIn.focus();
   };
@@ -196,7 +208,7 @@ async function viewSchedules(root) {
     let labels;
     try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
     const body = {
-      name: nameIn.value.trim(), operation: opSel.value, args: opSel.value === 'exec' ? cmdIn.value.trim().split(/\s+/).filter(Boolean) : [],
+      name: nameIn.value.trim(), operation: opSel.value, args: opArgs(),
       selector: { labels, channel: chanIn.value.trim() || undefined, group: groupIn.value || undefined, device_ids: editing ? editing.selector.device_ids : undefined },
       all: allIn.checked, at: atIn.value, time_zone: tzIn.value.trim(), days: dayBoxes.filter(b => b.checked).map(b => b.value),
       hold_alerts_minutes: parseInt(holdIn.value || '0', 10), enabled: enabledIn.checked,
@@ -209,7 +221,7 @@ async function viewSchedules(root) {
     refresh();
   } },
   h('div', { class: 'form-grid' },
-    h('label', {}, 'Name', nameIn), h('label', {}, 'Action', opSel), cmdRow,
+    h('label', {}, 'Name', nameIn), h('label', {}, 'Action', opSel), cmdRow, sevRow,
     h('label', {}, 'Devices with labels', labelsIn), h('label', {}, 'Channel', chanIn), h('label', {}, 'In group', groupIn),
     h('label', {}, 'Time', atIn), h('label', {}, 'Time zone', tzIn),
     h('label', { title: 'A maintenance window on the devices from each run, so a reboot doesn\'t page anyone. 0: none.' }, 'Hold alerts (minutes)', holdIn)),
@@ -318,7 +330,7 @@ async function viewLabels(root, query) {
 function bulkBar(selected, done) {
   const fleetOp = !!me && (ROLE_RANK[me.fleet_role] || 0) >= ROLE_RANK.operator;
   const ops = [
-    ['reboot', 'Reboot'], ['restart-agent', 'Restart agent'], ['wake', 'Check in now'], ['netcheck', 'Network check'], ['lock', 'Lock screen (Android)'],
+    ['reboot', 'Reboot'], ['restart-agent', 'Restart agent'], ['wake', 'Check in now'], ['netcheck', 'Network check'], ['os-update', 'Install security updates'], ['lock', 'Lock screen (Android)'],
     fleetOp && ['exec', 'Run command…'], ['set_labels', 'Add labels…'], ['remove_labels', 'Remove labels…'], ['set_channel', 'Set channel…'],
     ['maintenance', 'Start maintenance…'], ['labels', 'Print QR labels'],
     fleetOp && ['lifecycle:spare', 'Mark as spare'], fleetOp && ['lifecycle:repair', 'Send for repair'],
@@ -328,6 +340,7 @@ function bulkBar(selected, done) {
   const arg = h('input', { 'aria-label': 'Bulk operation value' });
   const dur = h('select', { 'aria-label': 'Maintenance duration' },
     [['1', '1 hour'], ['2', '2 hours'], ['4', '4 hours'], ['8', '8 hours'], ['24', '1 day'], ['72', '3 days']].map(([v, l]) => h('option', { value: v }, l)));
+  const fixSev = fixSeverity('Vulnerabilities to fix');
   const label = h('strong', {});
   const placeholders = { exec: 'systemctl restart myapp', set_labels: 'floor=2 zone=east', remove_labels: 'floor zone', set_channel: 'beta', maintenance: 'note (optional)' };
   const sync = () => {
@@ -335,6 +348,7 @@ function bulkBar(selected, done) {
     arg.classList.toggle('hidden', !(op in placeholders));
     arg.placeholder = placeholders[op] || '';
     dur.classList.toggle('hidden', op !== 'maintenance');
+    fixSev.classList.toggle('hidden', op !== 'os-update');
   };
   opSel.addEventListener('change', sync);
   const run = async () => {
@@ -356,6 +370,7 @@ function bulkBar(selected, done) {
       } else if (op === 'set_labels') Object.assign(req, { operation: op, labels: parseLabels(v) });
       else if (op === 'remove_labels') Object.assign(req, { operation: op, label_keys: v.split(/[\s,]+/).filter(Boolean) });
       else if (op === 'set_channel') Object.assign(req, { operation: op, channel: v });
+      else if (op === 'os-update') Object.assign(req, { operation: op, args: fixSev.value ? ['severity=' + fixSev.value] : [] });
       else req.operation = op;
     } catch (err) { return toast(err.message, true); }
     const prev = await guard(() => api('POST', '/api/v1/bulk', { ...req, dry_run: true }));
@@ -377,7 +392,7 @@ function bulkBar(selected, done) {
     if (b.progress) location.hash = '#/bulk/' + b.id;
     else done();
   };
-  const el = h('div', { class: 'bulk-bar need-operator hidden' }, label, opSel, arg, dur,
+  const el = h('div', { class: 'bulk-bar need-operator hidden' }, label, opSel, arg, dur, fixSev,
     h('button', { class: 'btn primary', onclick: run }, 'Apply…'),
     h('button', { class: 'btn', onclick: () => { selected.clear(); done(); } }, 'Clear selection'));
   sync();
@@ -518,7 +533,7 @@ async function viewDevice(root, id) {
   const certCard = h('div', { class: 'card flush hidden' });
   const tunnels = tunnelsCard(id);
   const servicing = deviceServicing(id, () => dev, () => refresh());
-  const vulns = vulnsCard(id);
+  const vulns = vulnsCard(id, () => refresh());
   const snapshots = snapshotsCard(id);
   const hist = historySection(id);
   // Identity alert: two copies of this device's key seem to be in use.
@@ -954,7 +969,7 @@ async function viewDevice(root, id) {
       'This device has not received any updates.'));
     replace(actionLog, h('h2', {}, 'Actions'), table(['Action', 'Status', 'Updated', 'Output'],
       (det.actions || []).map(a => h('tr', {},
-        h('td', { class: 'mono' }, a.type, a.args && a.args.length ? ' ' + a.args.join(' ') : ''),
+        h('td', { class: 'mono' }, a.type, a.type === 'os-update' ? h('div', { class: 'muted' }, shortList((a.args || []).map(x => x.replace(/^package=/, '')), 6)) : a.args && a.args.length ? ' ' + a.args.join(' ') : ''),
         h('td', {}, badge(a.status)),
         h('td', { class: 'nowrap' }, ago(a.updated_at)),
         h('td', {}, a.output ? h('pre', { class: 'out' }, a.output) : h('span', { class: 'muted' }, actionPending(a.status) ? (a.status === 'running' ? 'running on the device' : 'waiting for device') : '—'),

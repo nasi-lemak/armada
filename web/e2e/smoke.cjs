@@ -94,7 +94,7 @@ async function seed() {
   const ch = await api('POST', '/api/v1/channels', { name: 'smoke', type: 'webhook', webhook: { url: 'https://hooks.example.invalid/x' } });
   await api('POST', '/api/v1/alert-rules', { name: 'Disk', enabled: true, condition: 'health', min_severity: 'warning', channels: [ch.id] });
   await fetch(base + '/api/v1/agent/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + keys.acme },
-    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-ACME' }, packages: { myapp: '1.0.0' },
+    body: JSON.stringify({ info: { os: 'linux', arch: 'arm64', serial: 'SN-ACME', os_updates: true }, packages: { myapp: '1.0.0' },
       health: [{ name: 'disk /', kind: 'storage', status: 'critical', message: '99% full' }] }) });
   // Planned servicing, due today on the kiosks of both customers.
   await api('POST', '/api/v1/service-plans', { name: 'Clean the fans', enabled: true, every: 6, unit: 'months', first_due: new Date().toISOString().slice(0, 10),
@@ -383,6 +383,13 @@ async function visit(page, who, hash, expectHeading) {
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
   await admin.waitForSelector('[data-section="vulns"] td:has-text("DEBIAN-CVE-2024-6387")', { timeout: 5000 })
     .catch(e => fail('device vulnerabilities card does not list the finding' + why(e)));
+  // This device lets the server install the fix: the action names the
+  // installed package, not the source package the record is about.
+  await admin.selectOption('select[aria-label="Fixes to install"]', 'high');
+  if (process.env.ARMADA_SHOTS) await (await admin.$('[data-section="vulns"]')).screenshot({ path: process.env.ARMADA_SHOTS + '/vulnerability-fix.png' });
+  admin.once('dialog', d => d.accept());
+  await admin.click('[data-section="vulns"] button:has-text("Install fixes")');
+  await admin.waitForSelector('#view tr:has-text("os-update"):has-text("openssh-server")', { timeout: 5000 }).catch(e => fail('security update not queued' + why(e)));
 
   // Asset label: the device page's Print label opens a QR label with its
   // asset tag and serial.
@@ -633,6 +640,18 @@ async function visit(page, who, hash, expectHeading) {
 
   // Scheduled actions: create a nightly reboot for acme, then run it now.
   await visit(admin, 'admin', '#/schedules', 'Scheduled actions');
+  // Security updates every week: the severity goes along, and comes back
+  // when it is edited.
+  await admin.click('button:has-text("New scheduled action")');
+  await admin.fill('#view input[aria-label="Name"]', 'Patch night');
+  await admin.selectOption('select[aria-label="Action"]', 'os-update');
+  await admin.selectOption('select[aria-label="Vulnerabilities to fix"]', 'high');
+  await admin.fill('input[aria-label="Device labels"]', 'customer=acme');
+  await admin.click('#view form button:has-text("Save")');
+  await admin.waitForSelector('#view tr:has-text("Patch night"):has-text("severity=high")', { timeout: 5000 }).catch(e => fail('scheduled security updates not listed' + why(e)));
+  await admin.click('#view tr:has-text("Patch night") button:has-text("Edit")');
+  if (await admin.inputValue('select[aria-label="Vulnerabilities to fix"]') !== 'high') fail('editing scheduled security updates loses the severity');
+  await admin.click('#view form button:has-text("Cancel")');
   await admin.click('#view button:has-text("New scheduled action")');
   await admin.fill('input[aria-label="Name"]', 'Smoke nightly reboot');
   await admin.fill('input[aria-label="Device labels"]', 'customer=acme');

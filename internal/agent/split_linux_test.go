@@ -538,6 +538,7 @@ func TestSplitRefusesTheRest(t *testing.T) {
 	e.refuse(t, "exec", "exec", commandRequest{[]string{"touch", e.root + "/exec"}}, "allow_exec")
 	e.refuse(t, "reboot", "reboot", none{}, "allow_reboot")
 	e.refuse(t, "screenshot", "screenshot", none{}, "allow_screenshots")
+	e.refuse(t, "OS updates", "os-update", commandRequest{[]string{"bash"}}, "allow_os_updates")
 	e.refuse(t, "a log not listed", "logs", commandRequest{[]string{"file", "name=" + e.root + "/secret"}}, "no log file named")
 	if _, err := e.restartService(t.Context(), "--root=/tmp"); err == nil || !strings.Contains(err.Error(), "refusing service name") {
 		t.Errorf("an option as a service: %v", err)

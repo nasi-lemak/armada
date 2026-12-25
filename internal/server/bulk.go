@@ -41,7 +41,7 @@ type bulkOp struct {
 	wake bool
 }
 
-func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int, error) {
+func (s *Server) bulkOperation(ctx context.Context, p *principal, req *api.BulkRequest) (*bulkOp, int, error) {
 	bad := func(format string, a ...any) (*bulkOp, int, error) {
 		return nil, http.StatusBadRequest, fmt.Errorf(format, a...)
 	}
@@ -64,7 +64,7 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 	}
 
 	switch req.Operation {
-	case api.ActionReboot, api.ActionRestartAgent, api.ActionLock, api.ActionExec, api.ActionNetCheck:
+	case api.ActionReboot, api.ActionRestartAgent, api.ActionLock, api.ActionExec, api.ActionNetCheck, api.ActionOSUpdate:
 		if req.Operation == api.ActionExec {
 			if len(req.Args) == 0 {
 				return bad("exec needs args: the command and its arguments")
@@ -76,18 +76,23 @@ func (s *Server) bulkOperation(p *principal, req *api.BulkRequest) (*bulkOp, int
 				return nil, http.StatusForbidden, errPermission(api.PermExec)
 			}
 		}
+		if req.Operation == api.ActionOSUpdate {
+			if _, _, err := osUpdateFilter(req.Args); err != nil {
+				return bad("%v", err)
+			}
+		}
 		summary := describeAction(&api.Action{Type: req.Operation, Args: req.Args})
 		return &bulkOp{summary: summary, wake: true,
 			check: func(d *api.Device) string {
 				ar := api.CreateActionRequest{Type: req.Operation, Args: append([]string(nil), req.Args...)}
-				if _, err := s.checkAction(p, d, &ar); err != nil {
+				if _, err := s.checkAction(ctx, p, d, &ar); err != nil {
 					return err.Error()
 				}
 				return ""
 			},
 			apply: func(ctx context.Context, d *api.Device, batch string) (string, error) {
 				ar := api.CreateActionRequest{Type: req.Operation, Args: append([]string(nil), req.Args...)}
-				if _, err := s.checkAction(p, d, &ar); err != nil {
+				if _, err := s.checkAction(ctx, p, d, &ar); err != nil {
 					return "", err
 				}
 				a, err := s.queueAction(ctx, d, ar, batch)
@@ -193,7 +198,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 // scheduled runs don't.
 func (s *Server) runBulk(ctx context.Context, p *principal, req *api.BulkRequest, needExpect bool) (*api.BulkOperation, int, error) {
 	req.Note = strings.TrimSpace(req.Note)
-	op, code, err := s.bulkOperation(p, req)
+	op, code, err := s.bulkOperation(ctx, p, req)
 	if err != nil {
 		return nil, code, err
 	}

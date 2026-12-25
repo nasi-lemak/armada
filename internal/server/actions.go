@@ -44,7 +44,7 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "the support role can check in, reboot, restart the agent, run a network check, read logs and take screenshots; "+req.Type+" needs operator")
 		return
 	}
-	if code, err := s.checkAction(principalFrom(r.Context()), d, &req); err != nil {
+	if code, err := s.checkAction(r.Context(), principalFrom(r.Context()), d, &req); err != nil {
 		writeError(w, code, err.Error())
 		return
 	}
@@ -69,7 +69,7 @@ var supportActions = map[string]bool{
 // checkAction validates an action for a device (normalizing its args) and
 // checks the caller may send it. The caller has already checked the
 // operator role on the device.
-func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionRequest) (int, error) {
+func (s *Server) checkAction(ctx context.Context, p *principal, d *api.Device, req *api.CreateActionRequest) (int, error) {
 	bad := func(msg string) (int, error) { return http.StatusBadRequest, errors.New(msg) }
 	if req.ExpiresInSeconds < 0 || req.ExpiresInSeconds > 90*24*3600 {
 		return bad("expires_in_seconds must be between 0 (the server's default) and 90 days")
@@ -102,8 +102,12 @@ func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionR
 		} else if len(req.Args) != 1 || req.Args[0] != "confirm="+d.ID {
 			return bad("wipe erases the device: confirm with args [\"confirm=" + d.ID + "\"]")
 		}
+	case api.ActionOSUpdate:
+		if _, _, err := osUpdateFilter(req.Args); err != nil {
+			return bad(err.Error())
+		}
 	default:
-		return bad("unknown action type; use reboot, restart-agent, netcheck, screenshot, exec, logs, lock or wipe")
+		return bad("unknown action type; use reboot, restart-agent, netcheck, screenshot, exec, logs, os-update, lock or wipe")
 	}
 	if d.ParentID != "" {
 		return bad("peripherals run no agent; send actions to their gateway")
@@ -128,6 +132,9 @@ func (s *Server) checkAction(p *principal, d *api.Device, req *api.CreateActionR
 		}
 	} else if !p.allowsOn(perm, minRole, d) {
 		return http.StatusForbidden, errPermission(perm)
+	}
+	if req.Type == api.ActionOSUpdate {
+		return s.resolveOSUpdate(ctx, d, req)
 	}
 	return 0, nil
 }
@@ -163,6 +170,8 @@ func describeAction(a *api.Action) string {
 		return "network check"
 	case api.ActionScreenshot:
 		return "screenshot"
+	case api.ActionOSUpdate:
+		return describeOSUpdate(a.Args)
 	case api.ActionTunnel:
 		if len(a.Args) == 2 {
 			return "remote support tunnel to " + a.Args[1]

@@ -63,13 +63,14 @@ func (c *cli) schedules(verb string, args []string) error {
 		tz := fs.String("tz", "", "")
 		hold := fs.Int("hold", 30, "")
 		command := fs.String("command", "", "")
+		fixes := osUpdateFlags(fs)
 		client := fs.String("client", "", "")
 		paused := fs.Bool("paused", false, "")
 		if _, err := parse(fs, args); err != nil {
 			return err
 		}
 		if *name == "" || *at == "" {
-			return errors.New("usage: schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|exec] [--label K=V]... [--channel C] [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MIN] [--command \"...\"]")
+			return errors.New("usage: schedules create --name N --at HH:MM [--op reboot|restart-agent|lock|wake|netcheck|os-update|exec] [--label K=V]... [--channel C] [--all] [--days mon,tue] [--tz Asia/Singapore] [--hold MIN] [--severity high] [--command \"...\"]")
 		}
 		sa := api.ScheduledAction{Name: *name, Operation: *op, All: *all, At: *at, TimeZone: *tz, HoldAlertsMinutes: hold, Enabled: !*paused,
 			Selector: api.Selector{Channel: *channel, Group: *group}}
@@ -78,6 +79,12 @@ func (c *cli) schedules(verb string, args []string) error {
 		}
 		if *command != "" {
 			sa.Args = strings.Fields(*command)
+		}
+		if f := fixes(); len(f) > 0 {
+			if sa.Operation != api.ActionOSUpdate {
+				return errors.New("--severity and --package go with --op os-update")
+			}
+			sa.Args = f
 		}
 		for _, l := range labels {
 			k, v, ok := strings.Cut(l, "=")

@@ -136,6 +136,11 @@ type Config struct {
 	AllowReboot *bool `json:"allow_reboot,omitempty"`
 	// AllowExec permits the "exec" action, which runs arbitrary commands (default false).
 	AllowExec bool `json:"allow_exec,omitempty"`
+	// AllowOSUpdates permits the "os-update" action (Linux, default false):
+	// the server names installed OS packages with known vulnerabilities,
+	// and the agent has apt, apk or dnf update them from the repositories
+	// this device already uses. It needs software_inventory.
+	AllowOSUpdates bool `json:"allow_os_updates,omitempty"`
 	// AllowScreenshots permits the "screenshot" action (default false):
 	// whoever runs this device agrees to remote screenshots by setting it.
 	AllowScreenshots bool `json:"allow_screenshots,omitempty"`

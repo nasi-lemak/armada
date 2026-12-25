@@ -26,6 +26,9 @@ type DeviceInfo struct {
 	// Model and Protocol describe peripherals (hardware model, firmware update method).
 	Model    string `json:"model,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
+	// OSUpdates: the device lets the server have OS package updates
+	// installed (allow_os_updates in the agent's config, Linux).
+	OSUpdates bool `json:"os_updates,omitempty"`
 }
 
 // Metrics is a point-in-time health snapshot reported with every heartbeat.
@@ -803,6 +806,12 @@ const (
 	// on the server and allow_screenshots in the agent's config; the image
 	// is uploaded separately and kept for a limited time.
 	ActionScreenshot = "screenshot"
+	// ActionOSUpdate has the device's package manager update the installed
+	// packages with known vulnerabilities that an update fixes. In a
+	// request, args narrow that down: severity=critical (or high, medium,
+	// low: that or worse) and package=NAME, which may be repeated. The
+	// action itself lists the packages, as package=NAME.
+	ActionOSUpdate = "os-update"
 )
 
 // WaitResponse answers an agent's long-poll.
