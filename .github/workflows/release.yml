@@ -27,6 +27,8 @@ jobs:
         with:
           go-version: stable # releases get the latest standard-library fixes
           check-latest: true
+      - name: Software TPM for the hardware-key tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq swtpm
       - name: gofmt, vet, race tests, cross-builds
         run: scripts/ci.sh go
       - name: Build binaries and packages
