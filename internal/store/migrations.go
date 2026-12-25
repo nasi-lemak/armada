@@ -397,6 +397,14 @@ CREATE INDEX IF NOT EXISTS service_records_device ON service_records(device_id, 
 CREATE INDEX IF NOT EXISTS service_records_date ON service_records(date);
 CREATE INDEX IF NOT EXISTS service_records_due ON service_records(kind, plan_id, device_id, date, until);
 `},
+	{Version: 41, Name: "when serious vulnerabilities were first found", SQL: `
+CREATE TABLE IF NOT EXISTS vuln_seen (
+	vuln_id TEXT NOT NULL,
+	level TEXT NOT NULL,
+	seen_at INTEGER NOT NULL,
+	PRIMARY KEY (vuln_id, level)
+) WITHOUT ROWID;
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

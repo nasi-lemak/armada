@@ -9,6 +9,22 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-25 — P5-9 Automatic vulnerability updates and alerts (done)
+
+- **What changed:** with `-vuln-updates` the server keeps its vulnerability data current from osv.dev
+  by itself; an alert condition (`vulnerability`) tells about new serious ones; Armada's own
+  dependencies are scanned weekly. See [vulnerabilities.md](vulnerabilities.md#automatic-updates).
+- **Code:** `internal/server/vulnfeed.go` (updates), `internal/server/vulnalerts.go` (background
+  scan and alerts), the importer in `vulns.go` shared by both ways in, migration 41 (`vuln_seen`),
+  `.github/workflows/vulncheck.yml`.
+- **Found while testing:** the scan was far too slow when every device has a different package list
+  (2 min 13 s for 1,500); it now looks each package version up once (1.5 s; 19 s for 25,000).
+- **Verified:** full Go test suite; race detector on the vulnerability tests; browser smoke test with
+  accessibility checks; 35 mutations, all caught after adding two missing cases (a device taken out
+  of service between scans, the same package on two releases).
+- **Not verified:** the weekly schedules (this scan and the vulnerability data check) only start once
+  the branch is merged: GitHub reads schedules from the default branch.
+
 ### 2026-12-25 — Platforms runs on its own
 
 - The Platforms workflow (real installs on hosted Windows, macOS and Linux, and the Android

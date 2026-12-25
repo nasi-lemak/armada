@@ -1,15 +1,19 @@
 # Vulnerability inventory
 
 Linux agents report the OS packages installed on each device. The server matches them against
-vulnerability records that you import, and shows which devices have which known
-vulnerabilities, how bad they are and which package version fixes them.
+published vulnerability records, and shows which devices have which known vulnerabilities, how
+bad they are and which package version fixes them. An [alert rule](#alerts) can tell you about new
+serious ones.
 
-Nothing is fetched from the internet: you download the records yourself and import them. This
-works the same on an air-gapped network.
+The records come from [osv.dev](https://osv.dev). There are two ways to get them:
+- **[Automatic updates](#automatic-updates):** the server downloads them and keeps them current.
+  Off by default.
+- **[By hand](#importing-by-hand):** you download files and import them. By default the server
+  fetches nothing from the internet, so this works on an air-gapped network.
 
 ## What is covered
 
-| Distribution | Package database read | Records to import (OSV ecosystem) |
+| Distribution | Package database read | Records (OSV ecosystem) |
 |---|---|---|
 | Debian, Raspberry Pi OS | `/var/lib/dpkg/status` | `Debian` |
 | Ubuntu | `/var/lib/dpkg/status` | `Ubuntu` |
@@ -45,7 +49,39 @@ The list holds package names, versions, architectures and source package names. 
 contents or configuration. Up to 20,000 packages are sent. A server older than this release
 ignores the list, and the agent stops sending it.
 
-## Importing vulnerability data
+## Automatic updates
+
+```bash
+armada-server ... -vuln-updates
+```
+
+| Flag | Environment | Default |
+|---|---|---|
+| `-vuln-updates` | `ARMADA_VULN_UPDATES` | off |
+| `-vuln-updates-every` | `ARMADA_VULN_UPDATES_EVERY` | `24h` (at least `1h`) |
+| `-vuln-updates-url` | `ARMADA_VULN_UPDATES_URL` | `https://osv-vulnerabilities.storage.googleapis.com` |
+
+- **What is downloaded:** only data for the distributions your devices run. When a device with
+  another one enrolls, its data is fetched within a minute or two.
+- **How much:** the first time, the distribution's complete export (920 MB for Ubuntu; the others are
+  much smaller). It needs that much free disk in the data directory while it is imported, and about
+  1.5 GB more for the database if you use all five. After that, only the list of changes and the records that
+  changed. If more than 2,000 changed, the complete export is downloaded again.
+- **Failures:** tried again every hour. What was missed is taken in when it works again. The first failure is in
+  the activity log (`vulns.update_failed`), and the [setup check](operations.md) warns once a
+  distribution has missed two updates. An interrupted download starts over.
+- **What osv.dev learns:** your server's IP address and which distributions you use. No device,
+  package or customer names are sent.
+- **Network:** outgoing HTTPS to that one host. A proxy is taken from `HTTPS_PROXY`.
+- **Mirror:** `-vuln-updates-url` can point to a copy with the same layout: `<distribution>/all.zip`,
+  `<distribution>/modified_id.csv` and `<distribution>/<record ID>.json`. It must be HTTPS, as the
+  records aren't signed.
+- **To check now:** `armadactl vulns update`, or **Check for updates now** on the Vulnerabilities
+  page (admin). `armadactl vulns status` shows how each distribution stands.
+
+Importing by hand still works with this on.
+
+## Importing by hand
 
 The records are in the [OSV](https://osv.dev) format. osv.dev publishes one zip per ecosystem:
 
@@ -78,6 +114,29 @@ armadactl vulns status
 ```
 
 `vulns status` lists the records held per release and the recent imports.
+
+## Alerts
+
+An [alert rule](alerts.md) with the condition `vulnerability` fires when devices have packages with
+known **critical** vulnerabilities that an update fixes. With `min_severity` set to `warning`
+("high" in the dashboard), high ones count too.
+
+```bash
+armadactl rules create --name "Critical CVEs" --condition vulnerability --channel CHANNEL_ID
+```
+
+- **One alert for what was found at the same time.** A day's new vulnerabilities notify once, whatever
+  the number of devices. The next day's notify again, also while the first aren't fixed. The first
+  alert after you add a rule covers everything that is already there.
+- **What counts as new:** a vulnerability none of your devices had before, one that gets a fix, or
+  one whose rating is raised to the level the rule watches.
+- **It clears** when the last device it covers has the fixed packages, looked at every five minutes.
+- Vulnerabilities without a fix don't fire: there is nothing to install. They stay on the
+  Vulnerabilities page.
+- Maintenance windows don't hold it. Devices that are spare, in repair or retired don't count.
+- Clients can have their own rules, for their own devices.
+
+Alerts work with either way of getting the data, but are only as timely as the data is.
 
 ## Reading the results
 
@@ -121,7 +180,9 @@ Client accounts see their own devices only.
   workflow imports the complete osv.dev exports for AlmaLinux, Alpine, Debian, Rocky Linux and
   Ubuntu every week. It then matches the real package databases of nine container images:
   current and older releases of each, read by `armada-agent inventory`. It checks that known
-  vulnerable packages are found and that an up-to-date image shows few findings.
+  vulnerable packages are found and that an up-to-date image shows few findings. Last, a server
+  with `-vuln-updates` updates itself from osv.dev. Automatic updates are also tested against a
+  stand-in for osv.dev: failures, withdrawn and broken records, and wrong contents.
 - **Size and speed** (measured in that workflow, December 2026):
   - **Records:** 171,673 records naming 57 releases.
   - **Database:** about 1.5 GB of the database file.
@@ -129,6 +190,10 @@ Client accounts see their own devices only.
   - **Memory:** the server's peak memory during the imports was 850 MB. Records stay in the
     database, looked up per package, so a server holds about 2 MB for them afterwards.
   - **Matching:** a device's report takes 6–44 ms.
+  - **Looking for alerts:** 19 s for 25,000 devices whose package lists all differ (400 packages
+    each, 2,000 records), after new data. It runs in the background; the alert engine then takes about
+    0.1 s per pass. Devices built from one image cost almost nothing extra.
+- **Records osv.dev deletes** without marking them withdrawn stay in the database.
 - **AlmaLinux records carry their rating in the title** ("Important: openssl security
   update") rather than in a field. Armada reads it from there when a record has no other rating.
 
@@ -139,5 +204,6 @@ Client accounts see their own devices only.
 | `GET /api/v1/vulnerabilities` | Across the devices you can see (`?severity=high`, `?fixable=1`, `?limit=`) |
 | `GET /api/v1/devices/{id}/vulnerabilities` | One device |
 | `GET /api/v1/devices/{id}/software` | The packages a device reported |
-| `GET /api/v1/vulnerabilities/status` | Records held per release, recent imports |
+| `GET /api/v1/vulnerabilities/status` | Records held per release, automatic updates, recent imports |
+| `POST /api/v1/vulnerabilities/update` | Check for new data now, in the background (with `-vuln-updates`); admin |
 | `POST /api/v1/vulnerabilities/import` | The file as the request body (`?file=` names it); admin |

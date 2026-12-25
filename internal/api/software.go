@@ -132,6 +132,32 @@ type VulnDBStatus struct {
 	Ecosystems map[string]int `json:"ecosystems"` // records per ecosystem
 	ImportedAt *time.Time     `json:"imported_at,omitempty"`
 	Imports    []VulnImport   `json:"imports,omitempty"`
+	// CurrentAt is when the data was last known to be up to date: with
+	// automatic updates, the last successful check of the distribution
+	// checked longest ago (nil until every one was); otherwise the last
+	// import, or such a check if it was later.
+	CurrentAt *time.Time `json:"current_at,omitempty"`
+	// Updates describes automatic updates (accounts limited to some
+	// devices only see whether they are on).
+	Updates VulnUpdates `json:"updates"`
+}
+
+// VulnUpdates is how automatic updates of the vulnerability data stand.
+type VulnUpdates struct {
+	Enabled    bool             `json:"enabled"`
+	Source     string           `json:"source,omitempty"`
+	EveryHours float64          `json:"every_hours,omitempty"`
+	Running    bool             `json:"running,omitempty"`
+	Feeds      []VulnFeedStatus `json:"feeds,omitempty"`
+}
+
+// VulnFeedStatus is one distribution's data, among those devices run.
+type VulnFeedStatus struct {
+	Name     string     `json:"name"` // as osv.dev names it: Debian, Ubuntu, Rocky Linux, ...
+	TriedAt  *time.Time `json:"tried_at,omitempty"`
+	OKAt     *time.Time `json:"ok_at,omitempty"`     // last successful check, whether or not anything had changed
+	Error    string     `json:"error,omitempty"`     // why the last check failed, if it did
+	NewestAt *time.Time `json:"newest_at,omitempty"` // the newest change seen
 }
 
 // VulnImport records one import of OSV data.

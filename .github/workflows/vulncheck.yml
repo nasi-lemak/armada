@@ -1,0 +1,27 @@
+name: Vulnerability scan
+
+# Looks for known vulnerabilities in the Go standard library and the modules
+# Armada uses, with govulncheck. CI does the same for every change; this
+# finds the ones published while nobody is changing the code. A failed run
+# of a schedule is emailed to whoever last changed it.
+on:
+  schedule:
+    - cron: "29 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      - name: govulncheck
+        run: scripts/ci.sh vulncheck

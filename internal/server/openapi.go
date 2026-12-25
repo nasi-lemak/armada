@@ -63,6 +63,7 @@ var summaryOverrides = map[string]string{
 	"GET /api/v1/devices/{id}/vulnerabilities":    "Known vulnerabilities in a device's OS packages (?severity=high, ?fixable=1)",
 	"GET /api/v1/vulnerabilities":                 "Vulnerabilities across the devices you can see, worst and most widespread first (?severity=, ?fixable=1, ?limit=)",
 	"GET /api/v1/vulnerabilities/status":          "The imported vulnerability data: records per distribution release, recent imports",
+	"POST /api/v1/vulnerabilities/update":         "Check osv.dev for new vulnerability data now (with -vuln-updates); it runs in the background",
 	"POST /api/v1/vulnerabilities/import":         "Import OSV vulnerability records: a zip as osv.dev publishes per ecosystem, a JSON array or one record (?file=name)",
 }
 

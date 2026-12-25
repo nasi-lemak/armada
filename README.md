@@ -85,9 +85,10 @@ It has three parts, all in Go with no external services:
   through the server (`armadactl tunnel`), with no inbound port on the device. Opt-in on the
   server and per device (`tunnel_targets`), limited in time, every one in the activity log.
 - **Vulnerability inventory** ([details](docs/vulnerabilities.md)). Linux agents report their OS
-  packages (dpkg, apk, rpm); the server matches them against OSV records you import offline
+  packages (dpkg, apk, rpm); the server matches them against OSV records
   (Debian, Ubuntu, Alpine, AlmaLinux, Rocky Linux) and lists which devices have which known
-  vulnerabilities, and the version that fixes each.
+  vulnerabilities, and the version that fixes each. The records are imported offline, or downloaded
+  daily if you turn that on. An alert rule tells you about new serious ones.
 - **Predicted failures** ([details](docs/health.md#trends)). From the health history: which disks will
   fill, which programs leak memory, which SSDs wear out and which devices run hotter, with a date,
   on the overview, in alerts and in `armadactl forecasts`.
@@ -362,7 +363,7 @@ Each topic has its own page. Start with [Quick start](#quick-start) and [Concept
 | [Remote support tunnels](docs/tunnels.md) | SSH, RDP or a local web UI on a device through the server, opt-in and audited |
 | [Configuration as a file](docs/declarative.md) | Plan, apply and export alert rules, channels, groups, profiles and other settings as JSON |
 | [Site caches](docs/artifact-caches.md) | Release files kept at a site for the devices there |
-| [Vulnerability inventory](docs/vulnerabilities.md) | OS packages on Linux devices matched against offline OSV data |
+| [Vulnerability inventory](docs/vulnerabilities.md) | OS packages on Linux devices matched against OSV data, downloaded automatically or imported offline; alerts for new serious ones |
 | [Bulk operations](docs/bulk-operations.md) | Actions on many devices at once, and scheduled actions |
 | [Certificates on devices](docs/certificates.md) | Certificates on devices: inventory, renewal, policies |
 | [Customer reports](docs/reports.md) | Customer reports: availability, software, certificates, disconnections |

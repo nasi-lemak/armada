@@ -32,6 +32,7 @@ armadactl tunnel <id> --to 127.0.0.1:22 --reason R [--listen ADDR] [--for 1h]   
 armadactl tunnel list [--device ID]
 armadactl tunnel close <tunnel-id>
 armadactl vulns [--device ID] [--severity high] [--fixable]   # known vulnerabilities (docs/vulnerabilities.md)
+armadactl vulns update                       # check osv.dev for new data now (servers with -vuln-updates)
 armadactl vulns import Debian.zip Ubuntu.zip                  # OSV data, downloaded separately
 armadactl vulns status
 armadactl vulns packages <id>

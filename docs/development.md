@@ -74,7 +74,8 @@ Dependabot (`.github/dependabot.yml`) opens one grouped pull request a month per
 modules, GitHub Actions, the Android build (Gradle), the browser test (npm) and the Docker base
 images. Turn on **Dependabot security updates** in the repository's settings so fixes for published
 advisories arrive straight away rather than at the next monthly run. CI checks each pull request
-like any other; the vulnerability scan (`govulncheck`) also runs on every change.
+like any other; the vulnerability scan (`govulncheck`) also runs on every change, and every Tuesday on
+`main`, to find advisories published while nobody is changing the code.
 
 ## Releasing
 

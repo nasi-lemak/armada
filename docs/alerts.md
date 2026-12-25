@@ -14,6 +14,7 @@ page or with the CLI.
 | `deployment_paused` | a rollout auto-paused (or was paused) | it is resumed or aborted |
 | `forecast` | at the current rate, a device's [disk fills, memory runs out, storage wears out or a sensor reaches 90 °C](health.md#trends) within `within_days` (default 7). `check_kinds` limits it to some of `disk_space`, `memory`, `storage`, `temperature`. Critical when it is close (disk and heat 7 days, memory 3, wear 30). | the trend stops (space freed, a program restarted) or the date moves out of the window |
 | `service_due` | [planned servicing](servicing.md) is overdue, or due within `within_days` (default 0: only what is overdue). One alert per plan and customer, however many devices. Maintenance doesn't hold it, as the work is often done in one | the work is recorded, or postponed, on every device it names |
+| `vulnerability` | devices have packages with known critical [vulnerabilities](vulnerabilities.md#alerts) that an update fixes; with `min_severity` `warning`, high ones too. One alert for what was found at the same time, however many devices, so new ones always notify. Not held by maintenance. | the last device it covers has the fixed packages |
 | `cert_expiry` | a managed certificate on a device is within N days of expiring (default 30; critical within 7) | it's renewed |
 | `server_cert_expiry` | the server's own TLS certificate is within N days of expiring (default 21; critical within 7), or devices may not trust it | it's renewed |
 | `device_identity` | a device's identity is [in question](security.md#copied-keys): two machines seem to use its key, it reports different hardware, or its key was used without the [hardware key](security.md#hardware-bound-device-keys) it is bound to (then for 24 hours after the last try). Not held by maintenance. Not for client rules. | an admin clears it |
@@ -195,7 +196,7 @@ client's.
 - **A client's alerts only go to that client's channels**, and vendor alerts only to vendor channels.
   No notification about one customer's devices can reach another customer.
 - Client rules can watch `device_offline`, `health`, `cert_expiry`, `flaky_connectivity`,
-  `site_outage`, `forecast` and `service_due` on their own devices. `update_failed` and `deployment_paused` summarise rollouts
+  `site_outage`, `forecast`, `service_due` and `vulnerability` on their own devices. `update_failed` and `deployment_paused` summarise rollouts
   across customers, and `server_cert_expiry` is about the vendor's server, so those stay
   vendor-only.
 - Everyone with access to a client sees its rules and channels. Its operators can change them, and

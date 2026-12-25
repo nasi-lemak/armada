@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -147,4 +148,78 @@ func TestVulnsCommand(t *testing.T) {
 			t.Errorf("%v: no error", bad)
 		}
 	}
+}
+
+// TestVulnsUpdateCommand: a server that updates from a mirror, started and
+// watched with armadactl.
+func TestVulnsUpdateCommand(t *testing.T) {
+	const token = "test-admin-token"
+	mirror := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(mirror.Close)
+	start := func(t *testing.T, on bool) (*server.Server, func() (*cli, *syncBuffer)) {
+		cfg := server.DefaultConfig()
+		cfg.DataDir = t.TempDir()
+		cfg.AdminTokens = []string{token}
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		cfg.VulnUpdates = server.VulnUpdatesConfig{Enabled: on, URL: mirror.URL}
+		srv, err := server.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(func() { ts.CloseClientConnections(); ts.Close(); srv.Close() })
+		return srv, func() (*cli, *syncBuffer) {
+			out := &syncBuffer{}
+			return &cli{server: ts.URL, token: token, out: out, errOut: &syncBuffer{}}, out
+		}
+	}
+
+	t.Run("off", func(t *testing.T) {
+		_, newCLI := start(t, false)
+		c, out := newCLI()
+		if err := c.vulns("update", nil); err == nil || !strings.Contains(err.Error(), "-vuln-updates") {
+			t.Errorf("update: %v", err)
+		}
+		if err := c.vulns("status", nil); err != nil || strings.Contains(out.String(), "utomatic") {
+			t.Errorf("status: %v\n%s", err, out)
+		}
+	})
+	t.Run("on", func(t *testing.T) {
+		_, newCLI := start(t, true)
+		c, out := newCLI()
+		var tok api.EnrollmentToken
+		if err := c.do("POST", "/api/v1/tokens", api.CreateTokenRequest{}, &tok); err != nil {
+			t.Fatal(err)
+		}
+		dev, _ := newCLI()
+		dev.token = "not-needed"
+		var er api.EnrollResponse
+		if err := dev.do("POST", "/api/v1/agent/enroll", api.EnrollRequest{Token: tok.Token, Name: "web-1", Info: api.DeviceInfo{OS: "linux"}}, &er); err != nil {
+			t.Fatal(err)
+		}
+		dev.token = er.DeviceKey
+		inv := api.SoftwareInventory{Ecosystem: "Alpine:v3.19", Format: "apk", Packages: []api.OSPackage{{Name: "musl", Version: "1.2.4-r2"}}}
+		if err := dev.do("POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux"}, SoftwareHash: inv.Hash(), Software: &inv}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.vulns("update", nil); err != nil {
+			t.Fatal(err)
+		}
+		if want := "Checking " + mirror.URL + " for new vulnerability data (Alpine)."; !strings.Contains(out.String(), want) {
+			t.Errorf("update:\n%s", out)
+		}
+		// The mirror has nothing: status says what is wrong.
+		eventually(t, "the failure in the status", func() bool {
+			c, out = newCLI()
+			if err := c.vulns("status", nil); err != nil {
+				t.Fatal(err)
+			}
+			return strings.Contains(out.String(), "/Alpine/modified_id.csv: not found")
+		})
+		for _, want := range []string{"Automatic updates every 24 h from " + mirror.URL, "never"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("status lacks %q:\n%s", want, out)
+			}
+		}
+	})
 }

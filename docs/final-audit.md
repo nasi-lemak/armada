@@ -208,7 +208,8 @@ and hold a root-key ceremony before the first release.
   - remote tunnels, refusable on the device;
   - incident and attention views;
   - health forecasts;
-  - a vulnerability inventory from OSV data imported offline.
+  - a vulnerability inventory from OSV data, imported offline or (opt-in) updated daily, with alerts
+    for new serious ones.
 - **Multi-server:** sites report to a central server, or are imported from snapshot files when
   air-gapped.
 

@@ -46,6 +46,7 @@
 | `-screenshots`, `-screenshot-retention` | `ARMADA_SCREENSHOTS`, `ARMADA_SCREENSHOT_RETENTION` | off, `168h` (remote screenshots; devices must also allow them) |
 | `-group-labels` | `ARMADA_GROUP_LABELS` | `customer,project` (label keys the dashboard's picker offers) |
 | `-attestation-status-file` | `ARMADA_ATTESTATION_STATUS_FILE` | — (offline copy of Google's attestation revocation list) |
+| `-vuln-updates`, `-vuln-updates-every`, `-vuln-updates-url` | `ARMADA_VULN_UPDATES`, `ARMADA_VULN_UPDATES_EVERY`, `ARMADA_VULN_UPDATES_URL` | off, `24h`, osv.dev's exports ([download vulnerability data](vulnerabilities.md#automatic-updates) for the distributions devices run) |
 | `-check-public-cert` | `ARMADA_CHECK_PUBLIC_CERT` | `true`: behind a reverse proxy, check hourly the certificate `-public-url` presents |
 | `-disable-admin-token` | `ARMADA_DISABLE_ADMIN_TOKEN` | `false` |
 | `-rotate-admin-token` | | replace the generated token at startup |

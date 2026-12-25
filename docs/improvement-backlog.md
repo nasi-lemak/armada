@@ -166,7 +166,7 @@ Status: done (P4-1 … P4-6, splits). Not validated on physical hardware.
 Structured deployment workflows over hooks, device config snapshots and replacement restore,
 site-local artifact cache, vulnerability inventory (OSV, offline import), predictive maintenance
 trends, declarative configuration (plan/apply), signed offline bundles for air-gapped sites.
-Status: done (P5-1 … P5-8).
+Status: done (P5-1 … P5-9).
 
 - **P5-1 Vulnerability inventory: done.** See [vulnerabilities.md](vulnerabilities.md).
   - The agent reads dpkg, apk or rpm and sends a hash each check-in; it sends the list only when
@@ -314,6 +314,23 @@ Status: done (P5-1 … P5-8).
     At 25,000 devices with three plans and 75,000 records the list answers in 145 ms.
   - Not done: photos on a record, spare-part stock, assigning a visit to a technician, a calendar
     feed.
+
+- **P5-9 Automatic vulnerability updates and alerts: done.** See
+  [vulnerabilities.md](vulnerabilities.md#automatic-updates).
+  - Off by default (`-vuln-updates`). The server downloads osv.dev's complete export for each
+    distribution its devices run, then daily only the records on its list of changes. State is kept
+    per distribution; failures are retried hourly, shown in the setup check, on the Vulnerabilities
+    page and by `armadactl vulns status`. `armadactl vulns update` checks at once.
+  - The `vulnerability` alert condition: critical (or high too) with a fix published, one alert for
+    what was found at the same time, for vendor and client rules, with a runbook. Migration 41
+    keeps when each was first found.
+  - Armada's own code is scanned weekly for known vulnerabilities (`vulncheck.yml`), as well as on every change.
+  - Tested: `vulnfeed_test.go` (a stand-in for osv.dev), `vulnalerts_test.go`, the CLI, the browser
+    smoke test, 35 mutations, and in the Vulnerability data workflow an update from the real osv.dev.
+    The first version took 89 ms per distinct package list, 37 minutes for 25,000; it now looks each
+    package version up once and takes 19 s.
+  - Not done: Windows, macOS and Android; application dependencies; installing the updates (Armada
+    says which are needed); resuming an interrupted export.
 
 ## P6 — Scale and enterprise
 

@@ -150,6 +150,9 @@ func run() error {
 	encryptTo := flag.String("backup-encrypt-to", env("ARMADA_BACKUP_ENCRYPT_TO", ""), "encrypt automatic backups for these age recipients (age1..., comma-separated, or a file of them); required with -backup-s3-url")
 	backupIdentity := flag.String("backup-identity", env("ARMADA_BACKUP_IDENTITY", ""), "with -restore or -verify-backup: the age identity file that decrypts an encrypted backup")
 	flag.StringVar(&cfg.Backup.S3Region, "backup-s3-region", env("ARMADA_BACKUP_S3_REGION", "us-east-1"), "region for -backup-s3-url")
+	flag.BoolVar(&cfg.VulnUpdates.Enabled, "vuln-updates", envBool("ARMADA_VULN_UPDATES", false), "download vulnerability data from osv.dev for the Linux distributions devices run, and keep it up to date (off: import it by hand)")
+	flag.DurationVar(&cfg.VulnUpdates.Every, "vuln-updates-every", envDur("ARMADA_VULN_UPDATES_EVERY", 24*time.Hour), "how often to check for new vulnerability data (at least 1h)")
+	flag.StringVar(&cfg.VulnUpdates.URL, "vuln-updates-url", env("ARMADA_VULN_UPDATES_URL", server.DefaultVulnUpdatesURL), "where to download vulnerability data: osv.dev's exports or a mirror with the same layout")
 	flag.StringVar(&cfg.Central.URL, "central-url", env("ARMADA_CENTRAL_URL", ""), "report this server's overview to a central Armada server (its URL); the site token goes in ARMADA_CENTRAL_TOKEN")
 	flag.DurationVar(&cfg.Central.Every, "central-every", envDur("ARMADA_CENTRAL_EVERY", 5*time.Minute), "how often to report to the central server")
 	flag.BoolVar(&cfg.Screenshots, "screenshots", envBool("ARMADA_SCREENSHOTS", false), "allow remote screenshots (devices must also set allow_screenshots in their agent config)")
@@ -214,6 +217,12 @@ func run() error {
 		if !server.SecureURL(cfg.Backup.S3URL) {
 			return errors.New("-backup-s3-url must be https (http only to localhost)")
 		}
+	}
+	if cfg.VulnUpdates.Enabled && !server.SecureURL(cfg.VulnUpdates.URL) {
+		return errors.New("-vuln-updates-url must be https (http only to localhost): the data isn't signed")
+	}
+	if cfg.VulnUpdates.Enabled && cfg.VulnUpdates.Every < time.Hour {
+		return errors.New("-vuln-updates-every must be at least 1h")
 	}
 	if cfg.Central.URL != "" && !server.SecureURL(cfg.Central.URL) {
 		return errors.New("-central-url must be https (http only to localhost): the site token travels with every report")

@@ -118,6 +118,10 @@ verified and how.
   Ubuntu, Alpine, AlmaLinux and Rocky Linux. `armadactl vulns`, the Vulnerabilities page and a
   card on each device show findings with severity and the fixing version
   ([docs/vulnerabilities.md](docs/vulnerabilities.md)).
+- Automatic updates of the vulnerability data, off by default: with `-vuln-updates` the server
+  downloads osv.dev's data for the distributions its devices run, then daily only what changed.
+- Alert rules can watch for serious vulnerabilities (`vulnerability`): one alert for the critical
+  ones (or high too) found at the same time that an update fixes.
 
 ### Performance
 - At 25,000 devices, 99% of check-ins answer within 21–626 ms instead of 655–2,615 ms, and the

@@ -128,6 +128,8 @@ type Config struct {
 	// Backups: automatic backups go to BackupDir and/or S3-compatible
 	// storage every BackupEvery, keeping the newest BackupKeep.
 	Backup BackupConfig
+	// VulnUpdates downloads vulnerability data from osv.dev (off by default).
+	VulnUpdates VulnUpdatesConfig
 	// Screenshots allows the screenshot action (devices must allow it too);
 	// images are kept for ScreenshotRetention.
 	Screenshots         bool
@@ -327,6 +329,15 @@ type Server struct {
 	}
 	sso *ssoState
 	bg  sync.WaitGroup // background work Close waits for
+	// bgCtx ends when the server closes, for background work that may take
+	// long and can be cut short.
+	bgCtx  context.Context
+	stopBg context.CancelFunc
+
+	vulnFeeds       vulnFeeds
+	vulnFeedClient  *http.Client
+	vulnFeedBackoff time.Duration
+	vulnScan        vulnScanState
 	// hooks delivers events to event webhooks.
 	hooks eventHookState
 	// apiRoutes is the admin API's route table, for the OpenAPI document.
@@ -492,6 +503,9 @@ func New(cfg Config) (*Server, error) {
 	s.history.last = map[string]time.Time{}
 	s.notifyClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: noTLSDowngrade}
 	s.clientNotifyClient = s.newClientNotifyClient()
+	s.bgCtx, s.stopBg = context.WithCancel(context.Background())
+	s.vulnFeedClient = &http.Client{CheckRedirect: noTLSDowngrade} // vulnGet bounds the time
+	s.vulnFeedBackoff = 2 * time.Second
 	def := DefaultConfig()
 	if s.cfg.NotifyWorkers < 1 {
 		s.cfg.NotifyWorkers = def.NotifyWorkers
@@ -541,6 +555,7 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.closeAllTunnels()
 		s.push.close()
+		s.stopBg()
 		s.bg.Wait()
 		s.stopOutbox()
 		s.stopEventHooks()
@@ -707,6 +722,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(scopedOK, "GET /api/v1/vulnerabilities", s.handleFleetVulns)
 	viewer(scopedOK, "GET /api/v1/vulnerabilities/status", s.handleVulnStatus)
 	admin("POST /api/v1/vulnerabilities/import", s.stepUp("import vulnerability data", s.handleVulnImport))
+	admin("POST /api/v1/vulnerabilities/update", s.handleVulnUpdate)
 	operator(fleetOnly, "DELETE /api/v1/devices/{id}", s.handleDeleteDevice)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/lifecycle", s.handleSetLifecycle)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/replace", s.handleReplaceDevice)
@@ -1108,6 +1124,10 @@ func (s *Server) Tick(ctx context.Context) error {
 	s.serverCertTick(ctx, now)
 	s.backupTick(ctx, now)
 	s.centralTick(ctx, now)
+	s.vulnFeedTick(ctx, now)
+	if err := s.vulnScanTick(ctx, now); err != nil {
+		return err
+	}
 	if err := s.store.PruneSessions(ctx, now); err != nil {
 		return err
 	}

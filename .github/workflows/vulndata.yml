@@ -4,7 +4,8 @@ name: Vulnerability data
 # armada-agent's package inventory taken inside real Debian, Ubuntu, Alpine,
 # AlmaLinux and Rocky Linux images (older ones with known, since-fixed
 # vulnerabilities, and current ones), matched against the complete OSV
-# exports for those distributions (internal/server TestVulnLiveData).
+# exports for those distributions (internal/server TestVulnLiveData). Then a
+# server with -vuln-updates updates itself from osv.dev (TestVulnFeedLive).
 #
 # It downloads the OSV data from osv.dev, so it runs weekly, by hand, and
 # on pushes that change the matching or the inventory code, not on every push.
@@ -17,7 +18,7 @@ on:
       - .github/workflows/vulndata.yml
       - internal/vuln/**
       - internal/agent/software*.go
-      - internal/server/vulns*.go
+      - internal/server/vuln*.go
       - internal/store/software.go
 
 permissions:
@@ -56,6 +57,10 @@ jobs:
         env:
           ARMADA_OSV_LIVE: ${{ github.workspace }}/live
         run: go test -count=1 -v -timeout 30m -run TestVulnLiveData ./internal/server
+      - name: Automatic updates from osv.dev
+        env:
+          ARMADA_OSV_FEED_LIVE: "1"
+        run: go test -count=1 -v -timeout 15m -run TestVulnFeedLive ./internal/server
       - name: Summary
         if: always()
         run: cat live/summary.md >> "$GITHUB_STEP_SUMMARY" || true

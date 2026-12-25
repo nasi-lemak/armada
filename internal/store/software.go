@@ -428,6 +428,106 @@ func rateVulnsBySummary(ctx context.Context, tx *sql.Tx) error {
 	}
 }
 
+// VulnsModified returns when each of the records held was last modified;
+// records not held are missing from the result.
+func (s *Store) VulnsModified(ctx context.Context, ids []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(ids))
+	const batch = 400
+	for len(ids) > 0 {
+		n := min(batch, len(ids))
+		args := make([]any, n)
+		for i, id := range ids[:n] {
+			args[i] = id
+		}
+		ids = ids[n:]
+		rows, err := s.db.QueryContext(ctx, `SELECT id, modified FROM vulns WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?,", n), ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var mod int64
+			if err := rows.Scan(&id, &mod); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = fromTS(mod)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// SoftwareEcosystems lists the ecosystems devices' inventories are for.
+func (s *Store) SoftwareEcosystems(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ecosystem FROM software_sets
+		WHERE ecosystem<>'' AND EXISTS (SELECT 1 FROM device_software d WHERE d.hash=software_sets.hash)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// VulnSeen is a vulnerability found on a device at a severity level.
+type VulnSeen struct{ ID, Level string }
+
+// MarkVulnsSeen records the ones not found before as found now, and
+// returns when each was first found.
+func (s *Store) MarkVulnsSeen(ctx context.Context, found map[VulnSeen]bool, now time.Time) (map[VulnSeen]time.Time, error) {
+	out := make(map[VulnSeen]time.Time, len(found))
+	rows, err := s.db.QueryContext(ctx, `SELECT vuln_id, level, seen_at FROM vuln_seen`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var v VulnSeen
+		var at int64
+		if err := rows.Scan(&v.ID, &v.Level, &at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if found[v] {
+			out[v] = fromTS(at)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == len(found) {
+		return out, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for v := range found {
+		if _, known := out[v]; known {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO vuln_seen (vuln_id, level, seen_at) VALUES (?,?,?)`, v.ID, v.Level, ts(now)); err != nil {
+			return nil, err
+		}
+		out[v] = fromTS(ts(now))
+	}
+	return out, tx.Commit()
+}
+
 // AddVulnImport records an import.
 func (s *Store) AddVulnImport(ctx context.Context, im api.VulnImport) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO vuln_imports (at, actor, file, records, added, updated, skipped, withdrawn) VALUES (?,?,?,?,?,?,?,?)`,

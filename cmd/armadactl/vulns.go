@@ -30,6 +30,8 @@ func (c *cli) vulns(verb string, args []string) error {
 		return c.importVulns(args)
 	case "status":
 		return c.vulnStatus()
+	case "update":
+		return c.updateVulns()
 	case "packages", "software":
 		if len(args) != 1 {
 			return errors.New("usage: armadactl vulns packages DEVICE_ID")
@@ -39,7 +41,7 @@ func (c *cli) vulns(verb string, args []string) error {
 	if strings.HasPrefix(verb, "-") {
 		return c.listVulns(append([]string{verb}, args...))
 	}
-	return fmt.Errorf("unknown vulns command %q (list, import, status, packages)", verb)
+	return fmt.Errorf("unknown vulns command %q (list, import, update, status, packages)", verb)
 }
 
 func (c *cli) listVulns(args []string) error {
@@ -121,8 +123,12 @@ func (c *cli) printDeviceVulns(dv api.DeviceVulns, limit int) error {
 func (c *cli) printFleetVulns(fv api.FleetVulns) error {
 	if fv.Database.Records == 0 {
 		fmt.Fprintln(c.out, "No vulnerability data imported yet: armadactl vulns import FILE (see docs/vulnerabilities.md).")
-	} else if fv.Database.ImportedAt != nil {
-		fmt.Fprintf(c.out, "Vulnerability data: %d records, imported %s.\n", fv.Database.Records, ago(*fv.Database.ImportedAt))
+	} else if at := fv.Database.CurrentAt; at != nil {
+		how := "imported"
+		if fv.Database.Updates.Enabled {
+			how = "checked"
+		}
+		fmt.Fprintf(c.out, "Vulnerability data: %d records, %s %s.\n", fv.Database.Records, how, ago(*at))
 	}
 	reports := "report their"
 	if fv.Devices == 1 {
@@ -194,6 +200,53 @@ func (c *cli) importVulns(args []string) error {
 	return nil
 }
 
+func (c *cli) updateVulns() error {
+	var st api.VulnDBStatus
+	if err := c.do("POST", "/api/v1/vulnerabilities/update", nil, &st); err != nil {
+		return err
+	}
+	if c.json {
+		return c.printJSON(st)
+	}
+	names := make([]string, len(st.Updates.Feeds))
+	for i, f := range st.Updates.Feeds {
+		names[i] = f.Name
+	}
+	fmt.Fprintf(c.out, "Checking %s for new vulnerability data (%s). The server does it in the background: see armadactl vulns status.\n", st.Updates.Source, strings.Join(names, ", "))
+	return nil
+}
+
+// printVulnUpdates shows how automatic updates stand.
+func (c *cli) printVulnUpdates(up api.VulnUpdates) {
+	if !up.Enabled {
+		return
+	}
+	if up.Source == "" { // an account limited to some devices
+		fmt.Fprintln(c.out, "Automatic updates are on.")
+		return
+	}
+	running := ""
+	if up.Running {
+		running = "; an update is running"
+	}
+	fmt.Fprintf(c.out, "Automatic updates every %g h from %s%s.\n", up.EveryHours, up.Source, running)
+	rows := [][]string{}
+	for _, f := range up.Feeds {
+		at := "never"
+		if f.OKAt != nil {
+			at = ago(*f.OKAt)
+		}
+		problem := f.Error
+		if problem == "" {
+			problem = "none"
+		}
+		rows = append(rows, []string{f.Name, at, problem})
+	}
+	if len(rows) > 0 {
+		c.table("DISTRIBUTION\tLAST UPDATED\tPROBLEM", rows)
+	}
+}
+
 func (c *cli) vulnStatus() error {
 	var st api.VulnDBStatus
 	if err := c.do("GET", "/api/v1/vulnerabilities/status", nil, &st); err != nil {
@@ -202,6 +255,7 @@ func (c *cli) vulnStatus() error {
 	if c.json {
 		return c.printJSON(st)
 	}
+	c.printVulnUpdates(st.Updates)
 	if st.Records == 0 {
 		fmt.Fprintln(c.out, "No vulnerability data imported yet: armadactl vulns import FILE (see docs/vulnerabilities.md).")
 		return nil

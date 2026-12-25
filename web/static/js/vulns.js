@@ -1,4 +1,4 @@
-// Armada dashboard: Vulnerabilities: Linux devices' OS packages matched against imported OSV data.
+// Armada dashboard: Vulnerabilities: Linux devices' OS packages matched against OSV data.
 'use strict';
 
 // ---------- vulnerabilities ----------
@@ -45,6 +45,22 @@ async function viewVulns(root) {
     h('div', { class: 'toolbar' }, search, sev, h('label', { class: 'check' }, fixable, ' Fix published')),
     list, h('div', { class: 'spacer' }), data);
 
+  // Automatic updates: how each distribution's stands. Accounts limited to
+  // some devices only learn that they are on.
+  function feedsBlock(up) {
+    if (!up.enabled) return null;
+    const updateNow = async () => {
+      if (await guard(() => api('POST', '/api/v1/vulnerabilities/update'), 'Checking for new vulnerability data…')) setTimeout(() => guard(refresh), 1500);
+    };
+    const feeds = up.feeds || [];
+    return h('div', { class: 'mb' },
+      h('p', {}, 'Updated automatically' + (up.every_hours ? ` every ${up.every_hours === 24 ? 'day' : up.every_hours + ' hours'} from ${up.source}` : '') + (up.running ? '. An update is running.' : '.')),
+      feeds.length ? table(['Distribution', 'Last updated', 'Problem'], feeds.map(f => h('tr', {},
+        h('td', {}, f.name), h('td', {}, f.ok_at ? ago(f.ok_at) : 'never'),
+        h('td', {}, f.error ? h('span', {}, badge('failed'), ' ', f.error) : h('span', { class: 'muted' }, 'none'))))) : null,
+      up.source ? h('p', { class: 'need-admin' }, h('button', { class: 'btn', type: 'button', disabled: up.running || !feeds.length, onclick: updateNow }, 'Check for updates now')) : null);
+  }
+
   function render() {
     const q = search.value.trim().toLowerCase();
     const shown = fv.vulns.filter(v => !q || [v.id, v.package, v.summary, ...(v.aliases || [])].some(x => (x || '').toLowerCase().includes(q)));
@@ -56,7 +72,7 @@ async function viewVulns(root) {
       h('td', {}, h('details', {}, h('summary', {}, `${v.devices} device${v.devices === 1 ? '' : 's'}`),
         h('ul', { class: 'plain' }, (v.device_ids || []).map(id => h('li', {}, h('a', { href: '#/devices/' + id }, names[id] || id)))),
         v.devices > (v.device_ids || []).length ? h('div', { class: 'muted' }, `and ${v.devices - v.device_ids.length} more`) : null)))),
-      fv.devices ? (fv.database.records ? 'No known vulnerabilities match.' : 'Nothing to match against: import vulnerability data first.')
+      fv.devices ? (fv.database.records ? 'No known vulnerabilities match.' : 'Nothing to match against until there is vulnerability data.')
         : 'No device has reported its packages yet. Linux agents from this release do.'));
   }
 
@@ -68,8 +84,8 @@ async function viewVulns(root) {
     const [res, devs] = await Promise.all([api('GET', '/api/v1/vulnerabilities?' + p), api('GET', '/api/v1/devices')]);
     fv = res;
     names = Object.fromEntries((devs || []).map(d => [d.id, d.name]));
-    const db = fv.database;
-    replace(count, `${fv.devices} device${fv.devices === 1 ? '' : 's'} reporting packages` + (db.imported_at ? ` · data imported ${ago(db.imported_at)}` : ''));
+    const db = fv.database, up = db.updates || {};
+    replace(count, `${fv.devices} device${fv.devices === 1 ? '' : 's'} reporting packages` + (db.current_at ? ` · data ${up.enabled ? 'checked' : 'imported'} ${ago(db.current_at)}` : ''));
     const tile = (label, value, hint, bad) => h('div', { class: 'card stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value),
       h('div', { class: 'hint' + (bad ? ' bad' : '') }, hint));
     replace(tiles,
@@ -78,16 +94,24 @@ async function viewVulns(root) {
       tile('High', fv.by_severity.high || 0, 'distinct vulnerabilities', false),
       tile('Fix published', fv.fixable, 'update the package to fix', false));
     const n = [];
-    if (!db.records) n.push(h('div', { class: 'callout mb' }, 'No vulnerability data is imported, so nothing is matched. Download the OSV data for your distributions (for example ',
+    const failing = (up.feeds || []).filter(f => f.error);
+    if (failing.length) n.push(h('div', { class: 'callout mb' }, `Updating the vulnerability data for ${failing.map(f => f.name).join(', ')} failed; it is tried again every hour. See below for why.`));
+    if (!db.records && up.enabled) {
+      if (!failing.length) n.push(h('div', { class: 'callout mb' }, up.running ? 'Downloading the vulnerability data for the first time. This can take some minutes.'
+        : 'The vulnerability data is downloaded once a device reports the packages of a distribution it exists for.'));
+    } else if (!db.records) n.push(h('div', { class: 'callout mb' }, 'No vulnerability data is imported, so nothing is matched. Download the OSV data for your distributions (for example ',
       h('span', { class: 'mono' }, 'Debian/all.zip'), ' from osv-vulnerabilities.storage.googleapis.com) and import it below or with ',
-      h('span', { class: 'mono' }, 'armadactl vulns import'), '.'));
-    else if (db.imported_at && Date.now() - Date.parse(db.imported_at) > 30 * 86400e3) n.push(h('div', { class: 'callout mb' }, `The vulnerability data was imported ${ago(db.imported_at)}: newer advisories are missing. Import a fresh copy.`));
+      h('span', { class: 'mono' }, 'armadactl vulns import'), ', or start the server with ', h('span', { class: 'mono' }, '-vuln-updates'), ' to have it done for you.'));
+    else if (db.current_at && Date.now() - Date.parse(db.current_at) > 30 * 86400e3) n.push(h('div', { class: 'callout mb' }, up.enabled
+      ? `The vulnerability data was last updated ${ago(db.current_at)}: newer advisories are missing.`
+      : `The vulnerability data was imported ${ago(db.current_at)}: newer advisories are missing. Import a fresh copy.`));
     if ((fv.uncovered || []).length) n.push(h('div', { class: 'callout mb' }, `No records imported for ${fv.uncovered.join(', ')}: devices on ${fv.uncovered.length === 1 ? 'that release' : 'those releases'} aren't checked.`));
     replace(notes, ...n);
     const ecos = Object.entries(db.ecosystems || {}).sort();
     replace(data, h('section', { class: 'card', 'aria-label': 'Vulnerability data' }, h('h2', {}, 'Vulnerability data'),
       db.records ? h('p', {}, `${db.records} record${db.records === 1 ? '' : 's'}: ` + ecos.map(([e, c]) => `${e} (${c})`).join(', ') + '.') : h('p', { class: 'muted' }, 'None imported yet.'),
       (db.imports || []).length ? h('p', { class: 'muted' }, `Last import: ${db.imports[0].file} by ${db.imports[0].actor}, ${ago(db.imports[0].at)}.`) : null,
+      feedsBlock(up),
       h('form', { class: 'stack need-admin', onsubmit: doImport },
         h('p', { class: 'muted' }, 'Import OSV records: the zip osv.dev publishes per distribution (Debian, Ubuntu, Alpine, AlmaLinux, Rocky Linux), or JSON. Newer records replace older copies; withdrawn ones are removed.'),
         h('div', { class: 'inline' }, importIn, h('button', { class: 'btn primary', type: 'submit' }, 'Import'))),

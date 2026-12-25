@@ -273,7 +273,12 @@ async function visit(page, who, hash, expectHeading) {
       // A servicing rule: 0 days ahead (only what is overdue) by default.
       await admin.selectOption('select[aria-label="Condition"]', 'service_due');
       if ((await admin.inputValue('input[aria-label="Days ahead"]')) !== '0' || await admin.isVisible('input[aria-label="Check kinds"]')) fail('servicing rule fields');
+      // A vulnerability rule offers critical, or high too.
+      await admin.selectOption('select[aria-label="Condition"]', 'vulnerability');
+      const sevs = await admin.$$eval('select[aria-label="Minimum severity"] option', o => o.map(x => x.textContent).join());
+      if (!await admin.isVisible('select[aria-label="Minimum severity"]') || sevs !== 'critical,high') fail('vulnerability rule fields: ' + sevs);
       await admin.selectOption('select[aria-label="Condition"]', 'health');
+      if ((await admin.$$eval('select[aria-label="Minimum severity"] option', o => o.map(x => x.textContent).join())) !== 'critical,warning') fail('health rule severities');
       admin.once('dialog', d => d.accept('looking into it'));
       await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
       await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(e => fail('acknowledgement not shown' + why(e)));
@@ -348,6 +353,33 @@ async function visit(page, who, hash, expectHeading) {
     if (!vulnPage.includes(want)) fail(`vulnerabilities page lacks "${want}"`);
   }
   for (const p of await a11y.check(admin, 'admin #/vulnerabilities after import')) fail('accessibility: ' + p);
+  // Automatic updates: this server has them off (it mustn't download in a
+  // test), so how they stand and the answer to the button are stubbed.
+  await admin.route('**/api/v1/vulnerabilities?*', async route => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.database.updates = { enabled: true, source: 'https://osv.example.com', every_hours: 24, feeds: [
+      { name: 'Alpine', tried_at: new Date().toISOString(), error: 'https://osv.example.com/Alpine/modified_id.csv: the server answered 503 Service Unavailable' },
+      { name: 'Debian', tried_at: new Date().toISOString(), ok_at: new Date(Date.now() - 7200e3).toISOString() }] };
+    await route.fulfill({ response: res, json: body });
+  });
+  await visit(admin, 'admin', '#/devices', 'Devices');
+  await visit(admin, 'admin', '#/vulnerabilities', 'Vulnerabilities');
+  await admin.waitForSelector('#view tr:has-text("Alpine"):has-text("503")', { timeout: 5000 }).catch(e => fail('failing update not shown' + why(e)));
+  const updPage = await admin.textContent('#view');
+  for (const want of ['Updated automatically every day from https://osv.example.com', 'vulnerability data for Alpine failed', '2h ago']) {
+    if (!updPage.includes(want)) fail(`vulnerabilities page with updates lacks "${want}"`);
+  }
+  for (const p of await a11y.check(admin, 'admin #/vulnerabilities with updates')) fail('accessibility: ' + p);
+  if (process.env.ARMADA_SHOTS) await admin.screenshot({ path: process.env.ARMADA_SHOTS + '/vulnerability-updates.png', fullPage: true });
+  let updatePosts = 0;
+  await admin.route('**/api/v1/vulnerabilities/update', route => { updatePosts++; return route.fulfill({ status: 202, json: {} }); });
+  await admin.click('#view button:has-text("Check for updates now")');
+  await admin.waitForSelector(':text("Checking for new vulnerability data")', { timeout: 5000 }).catch(e => fail('update by hand not confirmed' + why(e)));
+  if (updatePosts !== 1) fail(`${updatePosts} requests to update, want 1`);
+  await admin.waitForTimeout(1700); // the page reloads its data
+  await admin.unroute('**/api/v1/vulnerabilities/update');
+  await admin.unroute('**/api/v1/vulnerabilities?*');
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
   await admin.waitForSelector('[data-section="vulns"] td:has-text("DEBIAN-CVE-2024-6387")', { timeout: 5000 })
     .catch(e => fail('device vulnerabilities card does not list the finding' + why(e)));

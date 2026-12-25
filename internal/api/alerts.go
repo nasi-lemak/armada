@@ -98,6 +98,11 @@ const (
 	// with WithinDays, due within that many days. One alert per service
 	// plan and customer, however many devices.
 	ConditionServiceDue = "service_due"
+	// ConditionVulnerability: devices have packages with known critical
+	// vulnerabilities (with MinSeverity warning, high ones too) that an
+	// update fixes. One alert for the vulnerabilities found at the same
+	// time, however many devices, so new ones always notify.
+	ConditionVulnerability = "vulnerability"
 )
 
 // AlertRule decides when to notify whom.
@@ -115,7 +120,8 @@ type AlertRule struct {
 	// ForMinutes is how long a config problem must last before it fires
 	// (config rules; default 10).
 	ForMinutes int `json:"for_minutes,omitempty"`
-	// MinSeverity is warning or critical (health, default critical).
+	// MinSeverity is warning or critical (health and vulnerability, default
+	// critical; for vulnerabilities, warning adds the high ones).
 	MinSeverity string `json:"min_severity,omitempty"`
 	// ExpiryDays is how early a cert_expiry rule fires (default 30).
 	ExpiryDays int `json:"expiry_days,omitempty"`

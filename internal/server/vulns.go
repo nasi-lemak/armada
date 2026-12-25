@@ -24,8 +24,9 @@ import (
 // Vulnerability inventory: agents report the OS packages installed; an
 // admin imports OSV records offline (a zip from the OSV bucket, or JSON);
 // the server matches the two. Records are read from the database per
-// package, so memory doesn't grow with the imported data. Nothing is
-// fetched from the internet by the server.
+// package, so memory doesn't grow with the imported data. The server
+// fetches nothing from the internet unless automatic updates are turned on
+// (vulnfeed.go).
 
 const (
 	// heartbeatMaxBody bounds a heartbeat (compressed and uncompressed): a
@@ -37,6 +38,8 @@ const (
 	vulnRecordMaxBytes = 8 << 20
 	// vulnImportMaxEntries bounds the files in an import zip.
 	vulnImportMaxEntries = 1_000_000
+	// vulnImportTemp names the temporary files imports are read from.
+	vulnImportTemp = ".vulnimport-*"
 	// vulnDBStaleAfter is when the setup check calls the database old.
 	vulnDBStaleAfter = 30 * 24 * time.Hour
 	// fleetVulnDeviceIDs caps the device IDs listed per fleet finding.
@@ -433,6 +436,8 @@ func (s *Server) handleFleetVulns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// vulnDBStatus describes the data held. An account limited to some devices
+// doesn't see which distributions the others run, or the server's errors.
 func (s *Server) vulnDBStatus(ctx context.Context, imports int) (api.VulnDBStatus, error) {
 	ix, _, err := s.vulnIndex(ctx)
 	if err != nil {
@@ -445,6 +450,17 @@ func (s *Server) vulnDBStatus(ctx context.Context, imports int) (api.VulnDBStatu
 	if len(st.Imports) > 0 {
 		at := st.Imports[0].At
 		st.ImportedAt = &at
+	}
+	up, checked, err := s.vulnUpdates(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.Updates, st.CurrentAt = up, checked
+	if !up.Enabled && st.ImportedAt != nil && (checked == nil || checked.Before(*st.ImportedAt)) {
+		st.CurrentAt = st.ImportedAt
+	}
+	if p := principalFrom(ctx); p != nil && p.scoped() {
+		st.Updates = api.VulnUpdates{Enabled: up.Enabled}
 	}
 	return st, nil
 }
@@ -472,7 +488,7 @@ func (s *Server) handleVulnImport(w http.ResponseWriter, r *http.Request) {
 		name = "upload"
 	}
 	name = truncate(name, 200)
-	f, err := os.CreateTemp(s.cfg.DataDir, ".vulnimport-*")
+	f, err := os.CreateTemp(s.cfg.DataDir, vulnImportTemp)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -491,6 +507,12 @@ func (s *Server) handleVulnImport(w http.ResponseWriter, r *http.Request) {
 	}
 	im := api.VulnImport{At: s.now(), Actor: principalFrom(ctx).name, File: name}
 	imp := &vulnImporter{s: s, ctx: ctx, im: &im}
+	done := false
+	defer func() {
+		if imp.stored && !done { // refused part-way: what it stored counts
+			s.vulnDataChanged(ctx)
+		}
+	}()
 	head := make([]byte, 4)
 	f.ReadAt(head, 0)
 	if bytes.HasPrefix(head, []byte("PK")) {
@@ -499,27 +521,13 @@ func (s *Server) handleVulnImport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "not a valid zip: "+err.Error())
 			return
 		}
-		if len(zr.File) > vulnImportMaxEntries {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("the zip has %d files (at most %d)", len(zr.File), vulnImportMaxEntries))
-			return
-		}
-		for _, zf := range zr.File {
-			if zf.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(zf.Name), ".json") {
-				continue
-			}
-			b, err := readZipEntry(zf)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, zf.Name+": "+err.Error())
-				return
-			}
-			if err := imp.add(b); err != nil {
-				writeError(w, http.StatusBadRequest, zf.Name+": "+err.Error())
-				return
-			}
-			if err := imp.flushIfFull(); err != nil {
+		if err := imp.addZip(zr); err != nil {
+			if errors.As(err, new(badImport)) {
+				writeError(w, http.StatusBadRequest, err.Error())
+			} else {
 				s.internalError(w, err)
-				return
 			}
+			return
 		}
 	} else {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -573,24 +581,43 @@ func (s *Server) handleVulnImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no OSV records in the file")
 		return
 	}
-	if err := s.store.AddVulnImport(ctx, im); err != nil {
+	if err := s.finishVulnImport(ctx, &im); err != nil {
 		s.internalError(w, err)
 		return
 	}
-	// Count the records now (seconds for a full export) rather than on the
-	// next page view; cached findings are stale.
+	done = true
+	writeJSON(w, http.StatusOK, im)
+}
+
+// finishVulnImport records an import once its records are stored.
+func (s *Server) finishVulnImport(ctx context.Context, im *api.VulnImport) error {
+	s.vulnDataChanged(ctx)
+	if err := s.store.AddVulnImport(ctx, *im); err != nil {
+		return err
+	}
+	s.event(ctx, "vulns.imported", "", "", fmt.Sprintf("imported vulnerability data from %s: %d records (%d new, %d updated, %d withdrawn removed, %d for other ecosystems skipped)",
+		im.File, im.Records, im.Added, im.Updated, im.Withdraw, im.Skipped))
+	return nil
+}
+
+// vulnDataChanged forgets what was worked out from the records held before,
+// and counts them now (seconds for a full export) rather than on the next
+// page view.
+func (s *Server) vulnDataChanged(ctx context.Context) {
 	total, ecos, err := s.store.VulnStats(ctx)
 	s.vulns.mu.Lock()
+	defer s.vulns.mu.Unlock()
 	s.vulns.stats, s.vulns.cache = nil, nil
 	if err == nil {
 		s.vulns.stats = &vulnStats{records: total, ecosystems: ecos}
 	}
 	s.vulns.gen++
-	s.vulns.mu.Unlock()
-	s.event(ctx, "vulns.imported", "", "", fmt.Sprintf("imported vulnerability data from %s: %d records (%d new, %d updated, %d withdrawn removed, %d for other ecosystems skipped)",
-		im.File, im.Records, im.Added, im.Updated, im.Withdraw, im.Skipped))
-	writeJSON(w, http.StatusOK, im)
 }
+
+// badImport is an error in the file, not in the server.
+type badImport struct{ error }
+
+func (e badImport) Unwrap() error { return e.error }
 
 func readZipEntry(zf *zip.File) ([]byte, error) {
 	if zf.UncompressedSize64 > vulnRecordMaxBytes {
@@ -619,28 +646,93 @@ type vulnImporter struct {
 	seen      int
 	batch     []*vuln.Vuln
 	withdrawn []string
+	stored    bool // something was
+	// lenient leaves out records that can't be read instead of failing:
+	// one bad record at the source mustn't stop automatic updates.
+	lenient  bool
+	bad      int
+	firstBad error
 }
 
 const vulnImportBatch = 2000
+
+// addZip adds the records in a zip of JSON files.
+func (v *vulnImporter) addZip(zr *zip.Reader) error {
+	if len(zr.File) > vulnImportMaxEntries {
+		return badImport{fmt.Errorf("the zip has %d files (at most %d)", len(zr.File), vulnImportMaxEntries)}
+	}
+	for _, zf := range zr.File {
+		if zf.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(zf.Name), ".json") {
+			continue
+		}
+		b, err := readZipEntry(zf)
+		if err == nil {
+			err = v.add(b)
+		}
+		if err != nil && !v.skipBad(zf.Name, err) {
+			return badImport{fmt.Errorf("%s: %w", zf.Name, err)}
+		}
+		if err := v.flushIfFull(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addNamed adds the record that was asked for by its ID.
+func (v *vulnImporter) addNamed(id string, b []byte) error {
+	rec, err := vuln.ParseRecord(b)
+	if err == nil && rec.ID != id {
+		err = fmt.Errorf("the record is %s", rec.ID)
+	}
+	if err != nil {
+		if v.skipBad(id, err) {
+			return nil
+		}
+		return badImport{fmt.Errorf("%s: %w", id, err)}
+	}
+	v.addRecord(rec)
+	return nil
+}
+
+func (v *vulnImporter) skipBad(name string, err error) bool {
+	if !v.lenient {
+		return false
+	}
+	if v.bad++; v.firstBad == nil {
+		v.firstBad = fmt.Errorf("%s: %w", name, err)
+	}
+	return true
+}
+
+func (v *vulnImporter) logBad(name string) {
+	if v.bad > 0 {
+		v.s.log.Warn("left out vulnerability records that can't be read", "distribution", name, "records", v.bad, "first", v.firstBad)
+	}
+}
 
 func (v *vulnImporter) add(b []byte) error {
 	rec, err := vuln.ParseRecord(b)
 	if err != nil {
 		return fmt.Errorf("not an OSV record: %w", err)
 	}
+	v.addRecord(rec)
+	return nil
+}
+
+func (v *vulnImporter) addRecord(rec *vuln.Record) {
 	v.seen++
 	if rec.Withdrawn != nil {
 		v.withdrawn = append(v.withdrawn, rec.ID)
-		return nil
+		return
 	}
 	red, ok := vuln.Reduce(rec)
 	if !ok {
 		v.im.Skipped++
-		return nil
+		return
 	}
 	v.im.Records++
 	v.batch = append(v.batch, &red)
-	return nil
 }
 
 func (v *vulnImporter) flushIfFull() error {
@@ -658,6 +750,7 @@ func (v *vulnImporter) flush() error {
 	if err != nil {
 		return err
 	}
+	v.stored = true
 	v.im.Added += res.Added
 	v.im.Updated += res.Updated
 	v.im.Withdraw += res.Withdrawn
@@ -680,15 +773,48 @@ func (s *Server) checkVulnData(ctx context.Context) api.SetupCheck {
 	if err != nil {
 		return setupCheck(id, title, api.SetupWarn, "Couldn't read the vulnerability data: "+err.Error(), "", "")
 	}
+	if up := st.Updates; up.Enabled {
+		return s.checkVulnUpdates(id, title, st)
+	}
 	switch {
 	case st.Records == 0:
 		return setupCheck(id, title, api.SetupWarn, fmt.Sprintf("%s report their packages, but no vulnerability data is imported, so nothing is matched.", verb(len(refs), "1 device", strconv.Itoa(len(refs))+" devices")), fix, "")
-	case st.ImportedAt != nil && s.now().Sub(*st.ImportedAt) > vulnDBStaleAfter:
-		return setupCheck(id, title, api.SetupWarn, "The vulnerability data was last imported "+ago(s.now(), *st.ImportedAt)+"; newer advisories are missing.", fix, "")
+	case st.CurrentAt != nil && s.now().Sub(*st.CurrentAt) > vulnDBStaleAfter:
+		return setupCheck(id, title, api.SetupWarn, "The vulnerability data was last imported "+ago(s.now(), *st.CurrentAt)+"; newer advisories are missing.", fix, "")
 	}
 	detail := fmt.Sprintf("%d records for %d distribution releases", st.Records, len(st.Ecosystems))
-	if st.ImportedAt != nil {
-		detail += ", imported " + ago(s.now(), *st.ImportedAt)
+	if st.CurrentAt != nil {
+		detail += ", imported " + ago(s.now(), *st.CurrentAt)
 	}
 	return setupCheck(id, title, api.SetupOK, detail+".", "", "")
+}
+
+// checkVulnUpdates is the setup check with automatic updates on.
+func (s *Server) checkVulnUpdates(id, title string, st api.VulnDBStatus) api.SetupCheck {
+	const fix = "Check that the server can reach the address over HTTPS (or its proxy, HTTPS_PROXY), and that there is room on its disk. It tries again every hour. To import a file instead, see docs/vulnerabilities.md."
+	late := 2*s.cfg.VulnUpdates.every() + vulnFeedRetry
+	var failing, waiting []string
+	for _, f := range st.Updates.Feeds {
+		switch {
+		case f.Error != "" && (f.OKAt == nil || s.now().Sub(*f.OKAt) > late):
+			since := "never updated"
+			if f.OKAt != nil {
+				since = "last updated " + ago(s.now(), *f.OKAt)
+			}
+			failing = append(failing, fmt.Sprintf("%s (%s): %s", f.Name, since, f.Error))
+		case f.OKAt == nil:
+			waiting = append(waiting, f.Name)
+		case s.now().Sub(*f.OKAt) > late:
+			failing = append(failing, fmt.Sprintf("%s (last updated %s)", f.Name, ago(s.now(), *f.OKAt)))
+		}
+	}
+	switch {
+	case len(failing) > 0:
+		return setupCheck(id, title, api.SetupWarn, "Automatic updates of the vulnerability data are failing: "+strings.Join(failing, "; "), fix, "")
+	case len(waiting) > 0:
+		return setupCheck(id, title, api.SetupInfo, "Downloading the vulnerability data for "+strings.Join(waiting, ", ")+" for the first time.", "", "")
+	case len(st.Updates.Feeds) == 0:
+		return setupCheck(id, title, api.SetupInfo, "Automatic updates are on, but no device runs a distribution there is data for.", "", "")
+	}
+	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%d records for %d distribution releases, updated automatically; last checked %s.", st.Records, len(st.Ecosystems), ago(s.now(), *st.CurrentAt)), "", "")
 }

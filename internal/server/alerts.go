@@ -65,6 +65,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			needDevices, needForecasts = true, true
 		case api.ConditionServiceDue:
 			needDevices, needServicing = true, true
+		case api.ConditionVulnerability:
+			needDevices = true
 		case api.ConditionDeploymentPaused:
 			needDeployments = true
 		}
@@ -146,6 +148,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		}
 	}
 
+	vscan := s.lastVulnScan()
 	want := map[string]candidate{}
 	for _, r := range rules {
 		if !r.Enabled {
@@ -173,6 +176,10 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			}
 		case api.ConditionServiceDue:
 			s.serviceCandidates(r, services, want)
+		case api.ConditionVulnerability:
+			if vscan != nil {
+				s.vulnCandidates(r, devices, vscan, want)
+			}
 		case api.ConditionForecast:
 			within := float64(r.WithinDays)
 			if within == 0 {
@@ -343,8 +350,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 			}
 			continue
 		}
-		if a.Condition == api.ConditionServiceDue && c.device != nil {
-			a.DeviceID, a.DeviceName = c.device.ID, c.device.Name // the one now due first
+		if coversSeveral(a.Condition) && c.device != nil {
+			a.DeviceID, a.DeviceName = c.device.ID, c.device.Name // the one now first
 		}
 		wasGrouped := a.GroupedUnder != ""
 		a.GroupedUnder = parent
@@ -406,8 +413,11 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 		if _, still := want[a.Key]; still {
 			continue
 		}
-		if held[a.DeviceID] && a.DeploymentID == "" && a.Condition != api.ConditionServiceDue {
+		if held[a.DeviceID] && a.DeploymentID == "" && !coversSeveral(a.Condition) {
 			continue // in maintenance: neither repeats nor resolves until it ends
+		}
+		if r := ruleByID[a.RuleID]; a.Condition == api.ConditionVulnerability && vscan == nil && r != nil && r.Enabled {
+			continue // the server just started: not known yet
 		}
 		if a.Condition == api.ConditionUpdateFailed && now.Sub(a.UpdatedAt) < eventAlertWindow {
 			continue // event-based: stays open for the folding window
@@ -535,6 +545,8 @@ func (s *Server) dispatchTo(ctx context.Context, r *api.AlertRule, a *api.Alert,
 			n.URL = base + "/#/devices/" + a.DeviceID
 		case a.DeploymentID != "":
 			n.URL = base + "/#/deployments/" + a.DeploymentID
+		case a.Condition == api.ConditionVulnerability:
+			n.URL = base + "/#/vulnerabilities"
 		}
 	}
 	n.RunbookURL = runbookURL(r, s.cfg.Android.PublicURL)
@@ -1169,11 +1181,17 @@ func (s *Server) validateClientChannel(c *api.NotificationChannel) error {
 var (
 	allConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity,
 		api.ConditionSiteOutage, api.ConditionServerCertExpiry, api.ConditionUpdateFailed, api.ConditionDeploymentPaused, api.ConditionSiteSilent, api.ConditionConfig,
-		api.ConditionDeviceIdentity, api.ConditionForecast, api.ConditionServiceDue}
+		api.ConditionDeviceIdentity, api.ConditionForecast, api.ConditionServiceDue, api.ConditionVulnerability}
 	// clientConditions are about a client's own devices.
 	clientConditions = []string{api.ConditionDeviceOffline, api.ConditionHealth, api.ConditionCertExpiry, api.ConditionFlakyConnectivity, api.ConditionSiteOutage,
-		api.ConditionForecast, api.ConditionServiceDue}
+		api.ConditionForecast, api.ConditionServiceDue, api.ConditionVulnerability}
 )
+
+// coversSeveral: one alert stands for several devices. It names one of
+// them only so that a client's users can see it, whichever is first now.
+func coversSeveral(condition string) bool {
+	return condition == api.ConditionServiceDue || condition == api.ConditionVulnerability
+}
 
 func ruleWindow(r *api.AlertRule) time.Duration {
 	if r.WindowHours > 0 {

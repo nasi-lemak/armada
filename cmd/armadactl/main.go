@@ -57,7 +57,8 @@ Commands:
                                              worst and most widespread first (docs/vulnerabilities.md)
   vulns import FILE...                       import OSV data offline: a zip per distribution from
                                              osv.dev (Debian/all.zip, Ubuntu/all.zip, ...) or JSON
-  vulns status                               the imported data: records per release, recent imports
+  vulns update                               check osv.dev for new data now (servers with -vuln-updates)
+  vulns status                               the data held: records per release, updates, recent imports
   vulns packages <id>                        the OS packages a device reported
   devices action <id> lock                   Android: lock the screen
   devices action <id> wipe confirm=<id>      Android: factory reset (lost or stolen devices)

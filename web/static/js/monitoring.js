@@ -71,6 +71,7 @@ async function viewMonitoring(root) {
     ['flaky_connectivity', 'Device keeps losing its connection'], ['site_outage', 'Many devices at a site offline at once'],
     ['forecast', 'Predicted to fail soon (disk, memory, storage wear, heat)'],
     ['service_due', 'Planned servicing overdue, or due soon'],
+    ['vulnerability', 'Serious vulnerability (CVE) that an update fixes'],
     ...(isAdmin ? [['update_failed', 'Update failed'], ['deployment_paused', 'Rollout paused'], ['server_cert_expiry', "Server's own certificate expiring"], ['site_silent', 'A site server stopped reporting'],
       ['config', 'Configuration failed or changed on the device'], ['device_identity', 'Two devices share one identity (copied key)']] : [])].map(([v, l]) => h('option', { value: v }, l)));
   const rSev = h('select', { 'aria-label': 'Minimum severity' }, ['critical', 'warning'].map(v => h('option', { value: v }, v)));
@@ -96,7 +97,9 @@ async function viewMonitoring(root) {
     label: h('input', { placeholder: i === 1 ? 'L2' : 'L3', 'aria-label': `Escalation step ${i}: name` }),
   }));
   const syncCond = () => {
-    rSev.closest('label').classList.toggle('hidden', rCond.value !== 'health');
+    rSev.closest('label').classList.toggle('hidden', !['health', 'vulnerability'].includes(rCond.value));
+    // Vulnerabilities are critical or high, not warnings.
+    rSev.options[1].textContent = rCond.value === 'vulnerability' ? 'high' : 'warning';
     rKinds.closest('label').classList.toggle('hidden', rCond.value !== 'health' && rCond.value !== 'forecast');
     rKinds.placeholder = rCond.value === 'forecast' ? 'any, or disk_space memory storage temperature' : 'any, or storage power temperature';
     rWithin.closest('label').classList.toggle('hidden', !['forecast', 'service_due'].includes(rCond.value));
@@ -452,7 +455,7 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
       'No self-healing rules yet.'));
     const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring",
-      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent', device_identity: 'identity in question', forecast: 'predicted to fail', service_due: 'servicing due' };
+      config: 'configuration not applied', flaky_connectivity: 'flaky connection', site_outage: 'site outage', site_silent: 'site silent', device_identity: 'identity in question', forecast: 'predicted to fail', service_due: 'servicing due', vulnerability: 'serious vulnerability' };
     const forCell = sc => scopeText(sc) ? labelChips(sc.labels) : h('span', { class: 'muted' }, 'vendor-wide');
     replace(rulesBox, table(['Rule', 'For', 'When', 'Devices', 'Notify', ''],
       rules.map(r => h('tr', {},
@@ -464,6 +467,7 @@ async function viewMonitoring(root) {
           r.condition === 'cert_expiry' ? h('div', { class: 'muted' }, `${r.expiry_days || 30} days before`) : null,
           r.condition === 'forecast' ? h('div', { class: 'muted' }, `within ${r.within_days || 7} days${(r.check_kinds || []).length ? ' · ' + r.check_kinds.join(', ') : ''}`) : null,
           r.condition === 'service_due' ? h('div', { class: 'muted' }, r.within_days ? `overdue, or due within ${r.within_days} days` : 'overdue') : null,
+          r.condition === 'vulnerability' ? h('div', { class: 'muted' }, r.min_severity === 'warning' ? 'critical or high, with a fix' : 'critical, with a fix') : null,
           r.condition === 'site_silent' ? h('div', { class: 'muted' }, `silent ${r.offline_minutes || 30} min`) : null,
           r.condition === 'flaky_connectivity' ? h('div', { class: 'muted' }, `${r.disconnections || 5}+ drops in ${r.window_hours || 24} h`) : null,
           r.condition === 'site_outage' ? h('div', { class: 'muted' }, `${r.min_devices || 3}+ devices and ${r.min_percent || 50}%+ per ${r.group_by || 'site'}, offline ${r.offline_minutes || 5} min`) : null,
