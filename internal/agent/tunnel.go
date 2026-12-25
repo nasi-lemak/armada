@@ -44,7 +44,13 @@ func (c *client) wsTransport() *http.Transport {
 }
 
 func (c *client) dialWS(ctx context.Context, path string) (*ws.Conn, error) {
-	return ws.Dial(ctx, c.wsTransport(), c.base+path, http.Header{"Authorization": {"Bearer " + c.key()}})
+	h := http.Header{"Authorization": {"Bearer " + c.key()}}
+	if s, err := c.prover.proof(ctx, ""); err != nil {
+		return nil, err
+	} else if s != "" {
+		h.Set(api.SessionHeader, s)
+	}
+	return ws.Dial(ctx, c.wsTransport(), c.base+path, h)
 }
 
 // openTunnel runs the tunnel action: it returns once the control

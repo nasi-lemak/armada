@@ -373,6 +373,9 @@ CREATE TABLE IF NOT EXISTS artifact_caches (
 );
 CREATE INDEX IF NOT EXISTS device_updates_release ON device_updates(release_id);
 `},
+	{Version: 39, Name: "hardware-bound device keys", SQL: `
+ALTER TABLE devices ADD COLUMN bound_key TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

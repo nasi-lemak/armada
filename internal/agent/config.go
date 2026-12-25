@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/rollout"
 )
 
@@ -108,6 +109,13 @@ type Config struct {
 	// root and does the jobs that need it, checked against this config.
 	// Empty: the agent runs as the user that started it, usually root.
 	RunAs string `json:"run_as,omitempty"`
+	// HardwareKey binds this device to a key held by its TPM 2.0 (Linux,
+	// Windows): its device key then works only together with it, so a copy
+	// of the state directory or the disk can't pass for this device.
+	HardwareKey bool `json:"hardware_key,omitempty"`
+	// TPMDevice is the TPM to use, if not the system's: a device file, or
+	// the socket of a software TPM.
+	TPMDevice string `json:"tpm_device,omitempty"`
 	// SigningPublicKey pins the server's release-signing key (base64 ed25519).
 	// If empty, the key received at enrollment is trusted from then on.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
@@ -276,6 +284,9 @@ func (c *Config) Validate() error {
 		if !filepath.IsAbs(c.StateDir) || filepath.Clean(c.StateDir) == "/" {
 			return errors.New("run_as needs state_dir to be an absolute path other than /")
 		}
+	}
+	if c.HardwareKey && c.TPMDevice == "" && hwkey.SystemDevice == "" {
+		return errors.New("hardware_key needs a TPM, on Linux or Windows")
 	}
 	if ac := c.ArtifactCache; ac != nil {
 		if ac.Listen == "" {

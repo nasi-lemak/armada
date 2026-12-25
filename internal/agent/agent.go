@@ -64,6 +64,7 @@ type Agent struct {
 	mu       sync.Mutex
 	epoch    int64 // this run's check-in epoch (0 until the first check-in)
 	seq      int64 // heartbeats sent in this epoch
+	mustBind bool  // the server only serves devices with a hardware key
 	busy     bool
 	status   string
 	interval time.Duration
@@ -115,6 +116,7 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.client.prover = newProver(cfg, a.client, a.root, a.DeviceID, log)
 	if cfg.ArtifactCache != nil {
 		a.cache = newSiteCache(*cfg.ArtifactCache, cfg.StateDir, a.client, log)
 	}
@@ -136,6 +138,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.Enroll(ctx); err != nil {
 		return err
 	}
+	a.bindHardwareKey(ctx)
 	a.log.Info("agent running", "device_id", a.DeviceID(), "version", Version, "server", a.cfg.ServerURL)
 	// Take (or move forward) the release root now rather than at the first
 	// update, so a root offered by the server is pinned as early as possible.
@@ -181,7 +184,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		wait := jitter(a.currentInterval())
 		if err != nil && ctx.Err() == nil {
 			a.log.Warn("heartbeat failed", "err", err, "retry_in", backoff)
-			if IsStatus(err, 401) {
+			if hk := (*hardwareKeyError)(nil); errors.As(err, &hk) || proofWanted(err) == "required" {
+				a.log.Error("this device can't check in without the hardware key it is bound to. If its board was replaced or its TPM cleared, " +
+					"an administrator can unbind it on its page in the dashboard (armadactl devices reset-hardware-key)")
+			} else if IsStatus(err, 401) {
 				a.log.Error("server does not recognise this device; it may have been deleted. Remove " +
 					filepath.Join(a.cfg.StateDir, "state.json") + " and restart to re-enroll")
 			} else if IsStatus(err, 403) {
@@ -306,6 +312,7 @@ func (a *Agent) enroll(ctx context.Context) error {
 // CheckIn sends one heartbeat and acts on the response. Updates and actions
 // run in the background.
 func (a *Agent) CheckIn(ctx context.Context) error {
+	a.bindHardwareKey(ctx)
 	// Deliver queued update results first, so the server never judges an
 	// update from the versions in this heartbeat before hearing its outcome
 	// (e.g. an image that booted but failed its health check).
@@ -340,6 +347,11 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	}
 	var resp api.HeartbeatResponse
 	if err := a.client.do(ctx, "POST", "/api/v1/agent/heartbeat", req, &resp); err != nil {
+		if proofWanted(err) == "bind" {
+			a.mu.Lock()
+			a.mustBind = true
+			a.mu.Unlock()
+		}
 		a.health.putBack(req.SelfHealing)
 		if a.software != nil && a.software.failed(&req, err) {
 			a.log.Warn("the server refused the package inventory as too large; not sending it until it changes", "packages", len(req.Software.Packages))
@@ -1325,7 +1337,8 @@ type connTracker struct {
 // worked (the server answered), so it doesn't count.
 func (c *connTracker) failed(err error) bool {
 	var he *HTTPError
-	if errors.As(err, &he) || errors.Is(err, context.Canceled) {
+	var hk *hardwareKeyError // the server was asked, and answered
+	if errors.As(err, &he) || errors.As(err, &hk) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	c.mu.Lock()

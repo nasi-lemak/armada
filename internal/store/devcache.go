@@ -272,6 +272,9 @@ func cloneDevice(d *api.Device) *api.Device {
 		a := *d.Attestation
 		c.Attestation = &a
 	}
+	if d.HardwareKey != nil {
+		c.HardwareKey = cloneHardwareKey(d.HardwareKey)
+	}
 	if d.Maintenance != nil {
 		m := *d.Maintenance
 		if m.Until != nil {

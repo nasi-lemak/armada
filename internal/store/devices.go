@@ -12,14 +12,14 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver
 )
 
-const deviceCols = `id, name, channel, labels, info, metrics, packages, agent_status, enrolled_at, last_seen_at, attestation, license_revoked, health, parent_id, lifecycle, lifecycle_info, inventory, customer_since`
+const deviceCols = `id, name, channel, labels, info, metrics, packages, agent_status, enrolled_at, last_seen_at, attestation, license_revoked, health, parent_id, lifecycle, lifecycle_info, inventory, customer_since, bound_key`
 
 func scanDevice(sc scanner) (*api.Device, error) {
 	var d api.Device
-	var labels, info, metrics, packages, attestation, health, lifeInfo, inventory string
+	var labels, info, metrics, packages, attestation, health, lifeInfo, inventory, boundKey string
 	var enrolled, seen, customerSince int64
 	var revoked int
-	if err := sc.Scan(&d.ID, &d.Name, &d.Channel, &labels, &info, &metrics, &packages, &d.AgentStatus, &enrolled, &seen, &attestation, &revoked, &health, &d.ParentID, &d.Lifecycle, &lifeInfo, &inventory, &customerSince); err != nil {
+	if err := sc.Scan(&d.ID, &d.Name, &d.Channel, &labels, &info, &metrics, &packages, &d.AgentStatus, &enrolled, &seen, &attestation, &revoked, &health, &d.ParentID, &d.Lifecycle, &lifeInfo, &inventory, &customerSince, &boundKey); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -53,6 +53,12 @@ func scanDevice(sc scanner) (*api.Device, error) {
 	if inventory != "" {
 		d.Inventory = &api.Inventory{}
 		_ = json.Unmarshal([]byte(inventory), d.Inventory)
+	}
+	if boundKey != "" {
+		d.HardwareKey = &api.DeviceHardwareKey{}
+		// Unreadable, it stays a key, one no signature fits: a bound device
+		// never becomes an unbound one by accident.
+		_ = json.Unmarshal([]byte(boundKey), d.HardwareKey)
 	}
 	if customerSince > 0 {
 		t := fromTS(customerSince)
@@ -222,8 +228,8 @@ func (s *Store) setDeviceLifecycle(ctx context.Context, devs []*api.Device) erro
 			return err
 		}
 		if d.Lifecycle == api.LifecycleRetired {
-			d.LicenseRevoked = true
-			if _, err := tx.ExecContext(ctx, `UPDATE devices SET key_hash=?, hw_key='', license_revoked=1 WHERE id=?`, "retired:"+d.ID, d.ID); err != nil {
+			d.LicenseRevoked, d.HardwareKey = true, nil
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET key_hash=?, hw_key='', bound_key='', license_revoked=1 WHERE id=?`, "retired:"+d.ID, d.ID); err != nil {
 				return err
 			}
 		}

@@ -23,6 +23,9 @@ import (
 type HTTPError struct {
 	Status  int
 	Message string
+	// Proof is the server's api.ProofHeader: what it wants besides the
+	// device key.
+	Proof string
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("server returned %d: %s", e.Status, e.Message) }
@@ -45,6 +48,10 @@ type client struct {
 	// the transport changes its own copy on first use (HTTP/2 setup), so
 	// reading that one from another goroutine races.
 	tls *tls.Config
+	// tr is the transport itself, and prover adds what a hardware-bound
+	// device needs to its requests (nil: nothing).
+	tr     *http.Transport
+	prover *prover
 	// gzipBodies: the server said it accepts compressed request bodies.
 	// Check-ins are mostly health results that compress to well under
 	// half, which matters on metered links.
@@ -77,14 +84,23 @@ func newClient(cfg *Config, key func() string) (*client, error) {
 	}
 	cacheTr := tr.Clone()
 	cacheTr.ResponseHeaderTimeout = 30 * time.Second
-	return &client{
-		base:     cfg.ServerURL,
-		tls:      tlsConf,
-		key:      key,
-		api:      &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)},
-		download: &http.Client{Transport: tr, CheckRedirect: redirectPolicy(false)}, // bounded by context instead
-		cache:    &http.Client{Transport: cacheTr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-	}, nil
+	c := &client{
+		base:  cfg.ServerURL,
+		tls:   tlsConf,
+		tr:    tr,
+		key:   key,
+		cache: &http.Client{Transport: cacheTr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}
+	proving := &provingTransport{base: tr, c: c}
+	c.api = &http.Client{Transport: proving, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)}
+	c.download = &http.Client{Transport: proving, CheckRedirect: redirectPolicy(false)} // bounded by context instead
+	return c, nil
+}
+
+// plain is do with the device key alone: the requests that get a session.
+func (c *client) plain(ctx context.Context, method, path string, in, out any) error {
+	p := &client{base: c.base, key: c.key, api: &http.Client{Transport: c.tr, Timeout: 30 * time.Second, CheckRedirect: redirectPolicy(true)}}
+	return p.do(ctx, method, path, in, out)
 }
 
 // maxResponse bounds a JSON response from the server: a damaged or hostile
@@ -219,7 +235,7 @@ func readHTTPError(resp *http.Response) error {
 	if json.Unmarshal(b, &er) == nil && er.Error != "" {
 		msg = er.Error
 	}
-	return &HTTPError{Status: resp.StatusCode, Message: msg}
+	return &HTTPError{Status: resp.StatusCode, Message: msg, Proof: resp.Header.Get(api.ProofHeader)}
 }
 
 // downloadTo fetches path into dst, resuming a partial download if dst

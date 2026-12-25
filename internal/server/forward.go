@@ -140,7 +140,7 @@ func syslogHostname(h string) string {
 func syslogMessage(hostname string, e *eventchain.Event) []byte {
 	sev := 5 // notice
 	switch e.Type {
-	case "activity_log.broken", "device.identity_suspect":
+	case "activity_log.broken", "device.identity_suspect", "device.hardware_key_refused":
 		sev = 4 // warning
 	}
 	msgid := e.Type

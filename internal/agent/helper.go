@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/trust"
 )
 
@@ -179,6 +180,23 @@ type filesRequest struct {
 	Target    string          `json:"target,omitempty"`
 	Names     []string        `json:"names,omitempty"`
 	PrevNames []string        `json:"prev_names,omitempty"`
+}
+
+type hardwareSignRequest struct {
+	Key     *hwkey.Key `json:"key"`
+	Message []byte     `json:"message"`
+}
+
+type signatureResponse struct {
+	Signature []byte `json:"signature,omitempty"`
+	// OtherTPM: hwkey.ErrOtherTPM, which the agent has to tell apart.
+	OtherTPM bool `json:"other_tpm,omitempty"`
+}
+
+type hardwareKeyResponse struct {
+	Key *hwkey.Key `json:"key,omitempty"`
+	// NoTPM is hwkey.ErrNoTPM, with its details.
+	NoTPM string `json:"no_tpm,omitempty"`
 }
 
 type none struct{}
@@ -431,6 +449,31 @@ func (c *helperClient) slotState(ctx context.Context) (*SlotState, error) {
 	var st *SlotState
 	err := c.call(ctx, "slots", none{}, &st)
 	return st, err
+}
+
+func (c *helperClient) hardwareKeyCreate(ctx context.Context) (*hwkey.Key, error) {
+	var r hardwareKeyResponse
+	err := c.call(ctx, "hardware-key-create", none{}, &r)
+	switch {
+	case err != nil:
+		return nil, err
+	case r.NoTPM != "":
+		return nil, fmt.Errorf("%w (%s)", hwkey.ErrNoTPM, r.NoTPM)
+	case r.Key == nil:
+		return nil, errors.New("the supervisor made no hardware key")
+	}
+	return r.Key, nil
+}
+
+func (c *helperClient) hardwareKeySign(ctx context.Context, k *hwkey.Key, msg []byte) ([]byte, error) {
+	var r signatureResponse
+	if err := c.call(ctx, "hardware-key-sign", hardwareSignRequest{k, msg}, &r); err != nil {
+		return nil, err
+	}
+	if r.OtherTPM {
+		return nil, hwkey.ErrOtherTPM
+	}
+	return r.Signature, nil
 }
 
 func (c *helperClient) reboot(ctx context.Context) error {

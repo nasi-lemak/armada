@@ -101,7 +101,7 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 	}
 	var identity map[string]*api.IdentityAlert
 	if needIdentity {
-		if identity, err = s.store.IdentityAlerts(ctx); err != nil {
+		if identity, err = s.identityAlerts(ctx, devices); err != nil {
 			return err
 		}
 	}

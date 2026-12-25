@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -96,6 +97,9 @@ type Config struct {
 	// "alert" (the default) raises an alert; "block" also refuses the
 	// device until an admin clears it.
 	DeviceCloneAction string
+	// DeviceHardwareKeys is api.HardwareKeysOptional (the default) or
+	// HardwareKeysRequired, which refuses devices not bound to a hardware key.
+	DeviceHardwareKeys string
 	// HistoryResolution is how often a sample of each check/metric is kept (0 disables history).
 	HistoryResolution time.Duration
 	// HistoryRawRetention keeps full-resolution samples; older data is kept as hourly summaries.
@@ -270,18 +274,19 @@ type Server struct {
 	offerMu sync.Mutex
 	// trustMu serialises changes to the release root and delegations;
 	// trustCache holds the checked set-up for a little while.
-	trustMu     sync.Mutex
-	trustCache  atomic.Pointer[cachedTrust]
-	configSince sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
-	driftNoted  sync.Map // device ID, key and message -> time.Time of the last drift event
-	cfg         Config
-	store       *store.Store
-	signKey     ed25519.PrivateKey
-	auditKey    ed25519.PrivateKey // signs activity log checkpoints; derived from signKey
-	pubKey      ed25519.PublicKey
-	log         *slog.Logger
-	now         func() time.Time
-	artifactDir string
+	trustMu      sync.Mutex
+	trustCache   atomic.Pointer[cachedTrust]
+	configSince  sync.Map // device ID, key and state -> when a config problem was first seen (config alerts)
+	driftNoted   sync.Map // device ID, key and message -> time.Time of the last drift event
+	cfg          Config
+	store        *store.Store
+	signKey      ed25519.PrivateKey
+	deviceMACKey []byte             // for device sessions; derived from signKey
+	auditKey     ed25519.PrivateKey // signs activity log checkpoints; derived from signKey
+	pubKey       ed25519.PublicKey
+	log          *slog.Logger
+	now          func() time.Time
+	artifactDir  string
 
 	licenseKey  ed25519.PrivateKey
 	verifier    *attestation.Verifier
@@ -423,7 +428,21 @@ func New(cfg Config) (*Server, error) {
 		cfg.DeviceCloneAction = CloneAlert
 	case CloneAlert, CloneBlock:
 	default:
+		st.Close()
 		return nil, fmt.Errorf("device clone action must be alert or block, not %q", cfg.DeviceCloneAction)
+	}
+	switch cfg.DeviceHardwareKeys {
+	case "":
+		cfg.DeviceHardwareKeys = api.HardwareKeysOptional
+	case api.HardwareKeysOptional, api.HardwareKeysRequired:
+	default:
+		st.Close()
+		return nil, fmt.Errorf("device hardware keys must be optional or required, not %q", cfg.DeviceHardwareKeys)
+	}
+	deviceMACKey, err := hkdf.Key(sha256.New, key.Seed(), nil, "armada device sessions v1", 32)
+	if err != nil {
+		st.Close()
+		return nil, err
 	}
 	if cfg.RolloutApproval != "" && cfg.RolloutApproval != "second-person" {
 		st.Close()
@@ -446,22 +465,23 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		cfg:         cfg,
-		store:       st,
-		signKey:     key,
-		auditKey:    eventchain.DeriveKey(key.Seed()),
-		pubKey:      key.Public().(ed25519.PublicKey),
-		log:         cfg.Logger,
-		now:         func() time.Time { return time.Now().UTC() },
-		artifactDir: artifactDir,
-		licenseKey:  licKey,
-		verifier:    verifier,
-		revocations: revocations,
-		challenges:  newChallengeStore(),
-		push:        newPushHub(),
-		tunnels:     newTunnelHub(),
-		metrics:     newMetrics(),
-		secrets:     secrets,
+		cfg:          cfg,
+		store:        st,
+		signKey:      key,
+		deviceMACKey: deviceMACKey,
+		auditKey:     eventchain.DeriveKey(key.Seed()),
+		pubKey:       key.Public().(ed25519.PublicKey),
+		log:          cfg.Logger,
+		now:          func() time.Time { return time.Now().UTC() },
+		artifactDir:  artifactDir,
+		licenseKey:   licKey,
+		verifier:     verifier,
+		revocations:  revocations,
+		challenges:   newChallengeStore(),
+		push:         newPushHub(),
+		tunnels:      newTunnelHub(),
+		metrics:      newMetrics(),
+		secrets:      secrets,
 	}
 	if cfg.OIDC.Issuer != "" {
 		if s.sso, err = newSSO(cfg.OIDC); err != nil {
@@ -592,6 +612,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/agent/whoami", s.deviceAuth(func(w http.ResponseWriter, r *http.Request, dev *api.Device) {
 		writeJSON(w, http.StatusOK, api.AgentWhoami{DeviceID: dev.ID, Name: dev.Name, Lifecycle: dev.Lifecycle, ServerTime: s.now().UTC()})
 	}))
+	mux.Handle("GET /api/v1/agent/session", s.deviceKeyAuth(s.handleSessionChallenge))
+	mux.Handle("POST /api/v1/agent/session", s.deviceKeyAuth(s.handleSession))
+	mux.Handle("PUT /api/v1/agent/hardware-key", s.deviceKeyAuth(s.handleBindHardwareKey))
 	mux.Handle("GET /api/v1/agent/releases/{id}/chunks", s.deviceAuth(s.handleAgentChunks))
 	mux.Handle("POST /api/v1/agent/license", s.deviceAuth(s.handleLicense))
 	mux.Handle("GET /api/v1/agent/trust", s.deviceAuth(s.handleAgentTrust))
@@ -692,6 +715,7 @@ func (s *Server) Handler() http.Handler {
 	operator(scopedOK, "POST /api/v1/devices/{id}/snapshots", s.handleTakeSnapshot)
 	operator(scopedOK, "DELETE /api/v1/devices/{id}/snapshots/{sid}", s.handleDeleteSnapshot)
 	operator(fleetOnly, "POST /api/v1/devices/{id}/restore", s.handleRestoreDevice)
+	admin("POST /api/v1/devices/{id}/hardware-key/reset", s.stepUp("unbind a device from its hardware key", s.handleResetHardwareKey))
 	admin("POST /api/v1/devices/{id}/identity/clear", s.stepUp("clear a device identity alert", s.handleClearIdentity))
 	admin("POST /api/v1/devices/{id}/transfer", s.stepUp("move a device to another customer", s.handleTransferDevice))
 	// Bulk operations: every device is checked as if changed on its own.
@@ -880,7 +904,19 @@ func bearer(r *http.Request) string {
 	return ""
 }
 
+// deviceAuth serves a device: its key, and a session if it is bound to a
+// hardware key.
 func (s *Server) deviceAuth(next func(http.ResponseWriter, *http.Request, *api.Device)) http.Handler {
+	return s.deviceKeyAuth(func(w http.ResponseWriter, r *http.Request, dev *api.Device) {
+		if s.proved(w, r, dev) {
+			next(w, r, dev)
+		}
+	})
+}
+
+// deviceKeyAuth wants the device key alone. Only the requests that get a
+// session use it directly.
+func (s *Server) deviceKeyAuth(next func(http.ResponseWriter, *http.Request, *api.Device)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		offerGzip(w, r)
 		tok := bearer(r)

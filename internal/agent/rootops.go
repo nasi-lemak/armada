@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/trust"
 )
 
@@ -44,6 +45,10 @@ type rootOps interface {
 	activate(ctx context.Context, req activation) error
 	confirmBoot(ctx context.Context, version string) error
 	slotState(ctx context.Context) (*SlotState, error)
+
+	// hardwareKeyCreate and hardwareKeySign use the TPM.
+	hardwareKeyCreate(ctx context.Context) (*hwkey.Key, error)
+	hardwareKeySign(ctx context.Context, k *hwkey.Key, msg []byte) ([]byte, error)
 
 	reboot(ctx context.Context) error
 	exec(ctx context.Context, argv []string) (out string, code int, err error)

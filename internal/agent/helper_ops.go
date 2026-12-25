@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/trust"
 )
 
@@ -342,6 +343,26 @@ func init() { // (opNames reads it: an initialiser would be a cycle)
 			}
 			return none{}, errors.Join(c.h.offerSigningKey(c.ops.cfg, r.SigningKey),
 				c.h.trust.offer(b, c.ops.cfg.ReleaseRoot, c.h.now(), c.log))
+		}),
+
+		// The TPM. The key belongs to the agent, which keeps it: here it is
+		// only used, and only to sign in to the server.
+		"hardware-key-create": handle(func(ctx context.Context, c *helperConn, _ none) (hardwareKeyResponse, error) {
+			if !c.ops.cfg.HardwareKey {
+				return hardwareKeyResponse{}, denied("hardware_key isn't set in this device's config")
+			}
+			k, err := c.ops.hardwareKeyCreate(ctx)
+			if errors.Is(err, hwkey.ErrNoTPM) {
+				return hardwareKeyResponse{NoTPM: err.Error()}, nil
+			}
+			return hardwareKeyResponse{Key: k}, err
+		}),
+		"hardware-key-sign": handle(func(ctx context.Context, c *helperConn, r hardwareSignRequest) (signatureResponse, error) {
+			sig, err := c.ops.hardwareKeySign(ctx, r.Key, r.Message)
+			if errors.Is(err, hwkey.ErrOtherTPM) {
+				return signatureResponse{OtherTPM: true}, nil
+			}
+			return signatureResponse{Signature: sig}, err
 		}),
 
 		// Packages.

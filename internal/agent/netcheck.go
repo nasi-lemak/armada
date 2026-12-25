@@ -40,7 +40,7 @@ func (a *Agent) netCheck(ctx context.Context) (report string, ok bool) {
 		port = map[string]string{"https": "443", "http": "80"}[server.Scheme]
 	}
 
-	tr, _ := a.client.api.Transport.(*http.Transport)
+	tr := a.client.tr
 	tlsConf := a.client.tls.Clone()
 	tlsConf.ServerName = server.Hostname()
 

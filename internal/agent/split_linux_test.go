@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/hwkey/tpmtest"
 	"github.com/nasi-lemak/armada/internal/server"
 	"github.com/nasi-lemak/armada/internal/trust"
 )
@@ -213,7 +214,10 @@ func TestSplitEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh := func(s string) []string { return []string{"/bin/sh", "-c", "cd " + app + " && " + s} }
+	// The TPM is one only root can open, like the system's.
+	tpm := tpmtest.New(t)
 	r.cfg = map[string]any{"server_url": h.ts.URL, "enrollment_token": h.token(), "state_dir": r.state,
+		"hardware_key": true, "tpm_device": tpm.Path,
 		"log_files":      map[string]string{"app": app + "/app.log"},
 		"managed_config": map[string]any{"app": map[string]any{"dir": etc, "reload_command": sh("id -u > reloaded")}},
 		"packages": map[string]any{"app": map[string]any{
@@ -233,9 +237,15 @@ func TestSplitEndToEnd(t *testing.T) {
 	if got := r.agentUIDs(); got != "0 0 0 0" {
 		t.Fatalf("agent uids %s before run_as", got)
 	}
+	bound := r.device().HardwareKey
+	if bound == nil {
+		t.Fatalf("not bound to its hardware key\n%s", r.log)
+	}
 	r.stop()
 
-	// 2. The same device with run_as.
+	// 2. The same device with run_as. It proves itself through the
+	// supervisor: the agent's user can't open the TPM.
+	signed := tpm.Signed()
 	r.cfg["run_as"] = splitUser
 	r.start()
 	helper := helperDir(r.state)
@@ -291,7 +301,7 @@ func TestSplitEndToEnd(t *testing.T) {
 	}
 	r.wait("agent 2.0.0 to report", func() bool { return r.device().Info.AgentVersion == "2.0.0" })
 	r.wait("the supervisor to settle on it", func() bool { st, _ := ReadSlotState(helper); return st != nil && st.Active == slotA })
-	cfg, _ := ParseConfig([]byte(fmt.Sprintf(`{"server_url":%q,"state_dir":%q,"run_as":%q}`, h.ts.URL, r.state, splitUser)))
+	cfg, _ := ParseConfig([]byte(fmt.Sprintf(`{"server_url":%q,"state_dir":%q,"run_as":%q,"hardware_key":true,"tpm_device":%q}`, h.ts.URL, r.state, splitUser, tpm.Path)))
 	var out []string
 	for _, c := range Doctor(t.Context(), cfg, "x") {
 		if c.Status == DoctorFail {
@@ -303,6 +313,14 @@ func TestSplitEndToEnd(t *testing.T) {
 		t.Errorf("doctor:\n%s", s)
 	}
 	r.stop()
+
+	if k := r.device().HardwareKey; tpm.Signed() == signed || k == nil || k.PublicKey != bound.PublicKey || k.Refused != nil {
+		t.Errorf("hardware key as %s: %d signatures, %+v", splitUser, tpm.Signed()-signed, k)
+	}
+	if got := ownerUID(t, r.state+"/"+hardwareKeyFile); got != uid {
+		t.Errorf("%s belongs to %d", hardwareKeyFile, got)
+	}
+	signed = tpm.Signed()
 
 	// 3. And back to root, with something planted meanwhile.
 	planted := r.state + "/agent/slots/b/armada-agent"
@@ -325,6 +343,9 @@ func TestSplitEndToEnd(t *testing.T) {
 	}
 	if u := r.release("app", "4.0", []byte("broken")); u.Status != api.UpdateRolledBack || readFile(t, app+"/current") != "app three" {
 		t.Fatalf("app 4.0 as root: %s %s", u.Status, u.Message)
+	}
+	if k := r.device().HardwareKey; tpm.Signed() == signed || k == nil || k.PublicKey != bound.PublicKey || k.Refused != nil {
+		t.Errorf("hardware key as root again: %d signatures, %+v", tpm.Signed()-signed, k)
 	}
 	if _, err := os.Stat(dir + "/owned"); err == nil {
 		t.Error("the planted agent ran as root")
@@ -521,6 +542,9 @@ func TestSplitRefusesTheRest(t *testing.T) {
 	if _, err := e.restartService(t.Context(), "--root=/tmp"); err == nil || !strings.Contains(err.Error(), "refusing service name") {
 		t.Errorf("an option as a service: %v", err)
 	}
+	e.refuse(t, "a hardware key", "hardware-key-create", none{}, "hardware_key isn't set")
+	e.refuse(t, "something else signed", "hardware-key-sign", hardwareSignRequest{Message: []byte("a certificate")}, "only signs in")
+	e.refuse(t, "no key", "hardware-key-sign", hardwareSignRequest{Message: api.SessionInput("d", "c")}, "no hardware key")
 	e.refuse(t, "a check that isn't one", "health-check", nameRequest{"../x"}, "no root health check")
 	e.refuse(t, "a folder not managed", "apply-files", filesRequest{Item: &api.ConfigItem{Kind: "files", Target: "etc"}}, "no managed_config")
 	bad := api.ConfigItem{Kind: "files", Target: "app", Files: []api.ConfigFile{{Name: "../secret", Content: "x"}}}

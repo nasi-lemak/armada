@@ -491,7 +491,7 @@ func EndSplit(stateDir string, log *slog.Logger) error {
 			return err
 		}
 	}
-	for _, name := range []string{"state.json", "backlog.json", "actions"} {
+	for _, name := range []string{"state.json", hardwareKeyFile, "backlog.json", "actions"} {
 		if err := moveTree(filepath.Join(back, "files", name), filepath.Join(stateDir, name)); err != nil {
 			return err
 		}
@@ -600,6 +600,21 @@ func keepAgentFiles(stateDir, helperDir, dst string, rec *helperRecord, log *slo
 	}
 	if err := writeFileDurable(filepath.Join(dst, "state.json"), b); err != nil {
 		return err
+	}
+
+	// The hardware key: the TPM's wrapped form, of use only to sign in.
+	if b, err := readAgentFile(root, hardwareKeyFile); err == nil {
+		var k savedHardwareKey
+		if err := json.Unmarshal(b, &k); err == nil {
+			if b, err = json.MarshalIndent(k, "", "  "); err != nil {
+				return err
+			}
+			if err := writeFileDurable(filepath.Join(dst, hardwareKeyFile), b); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		log.Error("could not read the hardware key; an administrator may have to unbind this device", "err", err)
 	}
 
 	// Remote actions: keep the ids, so none runs twice, and the results not

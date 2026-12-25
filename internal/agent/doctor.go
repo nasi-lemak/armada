@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/hwkey"
 )
 
 // Doctor checks what the agent needs on this device, for whoever installs
@@ -106,10 +108,26 @@ func Doctor(ctx context.Context, cfg *Config, configPath string) []DoctorCheck {
 	if proxy, err := http.ProxyFromEnvironment(&http.Request{URL: srv}); err == nil && proxy != nil {
 		add(DoctorInfo, "Proxy", "Connects through "+redactURL(proxy)+" (HTTPS_PROXY).", "")
 	}
+	cl.prover = newProver(cfg, cl, func() rootOps { return &localOps{cfg: cfg} }, func() string { return st.DeviceID }, slog.New(slog.DiscardHandler))
+	cl.prover.quiet = true
+	if stateOK {
+		doctorHardwareKey(cfg, cl.prover, add)
+	}
 	reachable := doctorServer(ctx, cl, cfg, add)
 	if reachable && enrolled {
 		var who api.AgentWhoami
+		var hk *hardwareKeyError
 		switch err := cl.do(ctx, "GET", "/api/v1/agent/whoami", nil, &who); {
+		case errors.As(err, &hk), proofWanted(err) == "required":
+			why := "there is no " + hardwareKeyFile + " in " + cfg.StateDir
+			if hk != nil {
+				why = hk.err.Error()
+			}
+			add(DoctorFail, "Device key", "The server has bound this device to a hardware key, which this machine can't use: "+why+".",
+				"If this is the right device (its board was replaced, its TPM cleared), an administrator can unbind it on its page in the dashboard, or with armadactl devices reset-hardware-key.")
+		case proofWanted(err) == "bind":
+			add(DoctorFail, "Device key", "The server only serves devices bound to a hardware key, and this one isn't.",
+				"Set \"hardware_key\": true in the agent's config and restart it. The device needs a TPM 2.0.")
 		case err == nil:
 			detail := fmt.Sprintf("The server knows this device as %s (%s).", who.Name, who.DeviceID)
 			if who.Lifecycle != "" && who.Lifecycle != api.LifecycleActive {
@@ -404,4 +422,43 @@ func doctorSelfUpdate(stateDir string, now time.Time, add func(status, title, de
 		return
 	}
 	add(DoctorOK, title, "Running "+running+"; a failed self-update goes back to it.", "")
+}
+
+// doctorHardwareKey checks the TPM and the key in it.
+func doctorHardwareKey(cfg *Config, p *prover, add func(status, title, detail, fix string)) {
+	const title = "Hardware key"
+	bound := p.boundLocked()
+	maker, err := hwkey.Probe(cfg.TPMDevice)
+	if maker != "" {
+		maker = " (" + maker + ")"
+	}
+	switch {
+	case !cfg.HardwareKey && !bound:
+		if err == nil {
+			add(DoctorInfo, title, "Not used. This device has a TPM"+maker+": with it, a copy of the agent's state can't pass for this device.",
+				"To use it, set \"hardware_key\": true in the agent's config and restart it (docs/security.md, Hardware-bound device keys).")
+		}
+	case err != nil && bound:
+		add(DoctorFail, title, "This device is bound to a key in its TPM, and the TPM can't be used: "+err.Error()+".",
+			"Check the TPM in the firmware settings, and that the agent's service may open "+tpmName(cfg)+". Until then the device can't check in.")
+	case err != nil:
+		add(DoctorWarn, title, "hardware_key is set, but there is no TPM to use: "+err.Error()+". The device key alone identifies this device.",
+			"Turn the TPM on in the firmware settings (Intel PTT, AMD fTPM), or give the virtual machine one.")
+	case !bound:
+		add(DoctorInfo, title, "The TPM"+maker+" works. The agent binds this device to a key in it when it next checks in.", "")
+	default:
+		if _, err := p.key.Sign(cfg.TPMDevice, []byte(api.HardwareKeyInputPrefix+"doctor\n")); err != nil {
+			add(DoctorFail, title, "This device is bound to a key it can't use: "+err.Error()+".",
+				"If the board was replaced or the TPM cleared, an administrator can unbind the device on its page in the dashboard; the agent then makes a new key.")
+			return
+		}
+		add(DoctorOK, title, "Bound to a key in the TPM"+maker+": a copy of the agent's state can't check in.", "")
+	}
+}
+
+func tpmName(cfg *Config) string {
+	if cfg.TPMDevice != "" {
+		return cfg.TPMDevice
+	}
+	return hwkey.SystemDevice
 }

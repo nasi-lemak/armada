@@ -112,6 +112,9 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	if det.Identity == nil {
+		det.Identity = s.refusalAlert(d)
+	}
 	periph, err := s.store.ListPeripherals(ctx, d.ID)
 	if err != nil {
 		s.internalError(w, err)

@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/store"
 )
 
 // What happens when a device's identity comes into question.
@@ -95,6 +97,18 @@ func (s *Server) handleClearIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	cleared, err := s.store.ClearIdentityAlert(ctx, d.ID)
 	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	_, err = s.store.UpdateHardwareKey(ctx, d.ID, func(k *api.DeviceHardwareKey) (*api.DeviceHardwareKey, error) {
+		if k == nil || k.Refused == nil {
+			return nil, errKeepKey
+		}
+		cleared = cleared || refusedLately(k, s.now())
+		k.Refused = nil
+		return k, nil
+	})
+	if err != nil && !errors.Is(err, errKeepKey) && !errors.Is(err, store.ErrNotFound) {
 		s.internalError(w, err)
 		return
 	}

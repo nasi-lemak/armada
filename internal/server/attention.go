@@ -64,7 +64,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 	if err != nil {
 		return nil, err
 	}
-	identity, err := s.store.IdentityAlerts(ctx)
+	identity, err := s.identityAlerts(ctx, devs)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		sort.Slice(identDevs, func(i, j int) bool { return identDevs[i].Name < identDevs[j].Name })
 		add(api.AttentionItem{Kind: "identity", Severity: api.AttentionCritical, Count: n,
 			Title:  countOf(n, "device's identity is in question", "devices' identities are in question"),
-			Detail: "Two copies seem to be checking in, or the hardware changed: " + listSome(deviceNames(identDevs), 5) + ".",
+			Detail: "Two copies seem to be checking in, the key was used without its hardware, or the hardware changed: " + listSome(deviceNames(identDevs), 5) + ".",
 			Action: "Check the device; if its key was copied, rotate it or retire the device, then clear the alert.",
 			Link:   deviceLink(identDevs, "#/devices")}, ident)
 	}

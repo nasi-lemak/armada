@@ -61,6 +61,9 @@ type Device struct {
 	AgentStatus string `json:"agent_status,omitempty"` // free-form note from the agent, e.g. "update deferred"
 	// Attestation is set for devices that proved a hardware-backed key at enrollment.
 	Attestation *DeviceAttestation `json:"attestation,omitempty"`
+	// HardwareKey is set for devices bound to a key their hardware holds:
+	// their device key works only together with it.
+	HardwareKey *DeviceHardwareKey `json:"hardware_key,omitempty"`
 	// LicenseRevoked stops the device from receiving new app licenses.
 	LicenseRevoked bool `json:"license_revoked"`
 	// Health is the worst status among Checks: ok | unknown | warning | critical.
