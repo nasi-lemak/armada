@@ -31,7 +31,8 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 - Linux arm64 failed in `TestHardwareKeyRequests`: the test looked for "401" in an error's text, and
   the test server's random port was 44015. It now counts what the server really answered. The agent
   itself was right.
-- macOS didn't run: GitHub had no machine free, on the branch (twice) and on `main`.
+- macOS found no free machine at GitHub at first. Run again on `main` it passed, as did arm64, so
+  every platform is green on 1659593 (Platforms run 51784956733).
 
 ### 2026-12-25 — P5-10 Installing security updates (done)
 
