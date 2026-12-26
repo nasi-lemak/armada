@@ -40,8 +40,10 @@ class Updater(private val context: Context, private val agent: Agent) {
         val apk = try {
             fetch(u)
         } catch (e: Exception) {
-            return report("failed", e.message ?: e.toString())
+            val (status, msg) = tries.failed(deploymentId, e, partFile(u).length(), u.optLong("size"))
+            return report(status, msg)
         }
+        tries.done(deploymentId)
         try {
             verifyApk(apk, u)
         } catch (e: Exception) {
@@ -73,17 +75,20 @@ class Updater(private val context: Context, private val agent: Agent) {
         report("succeeded", "installed $version (versionCode ${installed.second})")
     }
 
+    private fun partFile(u: JSONObject) =
+        File(agent.prefs.downloadDir, u.getString("release_id").replace(Regex("[^A-Za-z0-9_]"), "_") + ".apk")
+
     private fun fetch(u: JSONObject): File {
         agent.releaseGate.check(u)
         val sha = u.getString("sha256")
         val size = u.getLong("size")
-        val dir = agent.prefs.downloadDir.apply { mkdirs() }
-        val file = File(dir, u.getString("release_id").replace(Regex("[^A-Za-z0-9_]"), "_") + ".apk")
+        agent.prefs.downloadDir.mkdirs()
+        val file = partFile(u)
         agent.api().download(u.getString("artifact_path"), file, size)
         val actual = sha256Hex(file)
         if (file.length() != size || actual != sha) {
             file.delete()
-            error("download checksum mismatch")
+            throw WrongFileException("download checksum mismatch")
         }
         return file
     }
@@ -157,6 +162,7 @@ class Updater(private val context: Context, private val agent: Agent) {
 
     companion object {
         private const val TAG = "ArmadaUpdater"
+        private val tries = DownloadTries()
         const val EXTRA_SESSION = "dev.armada.agent.SESSION"
         val results = ConcurrentHashMap<Int, Result>()
 

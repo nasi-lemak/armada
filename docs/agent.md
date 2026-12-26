@@ -115,6 +115,18 @@ which halves the upload. To use less on metered links:
   Actions still arrive at once over the push connection.
 - **Delta updates** (on by default) download only the parts of a release that changed.
 
+## Interrupted work
+
+- **Enrolment:** the agent saves a random attempt secret before it asks. If the answer is lost and
+  it asks again, it gets the same device and key, and the token is spent once.
+- **Downloads** go on from where they stopped, also after a restart or a power cut. A lost
+  connection isn't reported as a failure.
+- **Installs** cut short are done again. The installer's files are flushed to disk before success
+  is reported (on Linux; elsewhere installers flush their own), and a `deploy` release is on disk
+  before `current` points at it.
+- **Reports and action results** are kept until Armada itself has answered. An error page from a
+  proxy, a firewall or a sign-in page isn't an answer.
+
 ## The state file
 
 `state_dir/state.json` holds the device identity and what the agent installed, applied and still

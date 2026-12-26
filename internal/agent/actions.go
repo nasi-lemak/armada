@@ -204,13 +204,12 @@ func (a *Agent) markReported(e *actionEntry) {
 // server that no longer knows the action: there is nobody to tell).
 func (a *Agent) sendActionResult(ctx context.Context, id string, r api.ActionResult) bool {
 	err := a.client.do(ctx, "POST", "/api/v1/agent/actions/"+id+"/result", r, nil)
-	var he *HTTPError
 	switch {
 	case err == nil:
 		return true
-	case errors.As(err, &he) && he.Status < 500:
+	case refused(err):
 		a.log.Warn("action result rejected", "action", id, "err", err)
-		return he.Status == 404 || he.Status == 400
+		return true
 	}
 	a.log.Warn("action result not delivered; will retry", "action", id, "err", err)
 	return false

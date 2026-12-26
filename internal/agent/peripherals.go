@@ -342,9 +342,12 @@ func (g *gateway) flash(ctx context.Context, u api.UpdateInstruction) {
 	rep(api.UpdateDownloading, "")
 	path, err := g.a.fetchArtifact(ctx, u)
 	if err != nil {
-		rep(api.UpdateFailed, err.Error())
+		if status, msg := g.a.downloadFailed(ctx, u, err); status != "" {
+			rep(status, msg)
+		}
 		return
 	}
+	g.a.tries.done(u)
 	dir := filepath.Join(g.a.cfg.StateDir, "firmware")
 	_ = os.MkdirAll(dir, 0o700)
 	image := filepath.Join(dir, safeFileName(p.Model)+"-"+safeFileName(u.Version)+".bin")

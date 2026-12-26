@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -35,6 +36,7 @@ const maxSelfUpdateStarts = 3
 type Agent struct {
 	conn    connTracker // failed attempts to reach the server, for the next heartbeat
 	backlog *backlog    // readings taken while cut off, uploaded when back
+	tries   downloadTries
 	// software tracks the OS package inventory (nil when turned off).
 	software *softwareTracker
 	// cache is the site cache this agent runs (nil if none).
@@ -189,10 +191,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			if hk := (*hardwareKeyError)(nil); errors.As(err, &hk) || proofWanted(err) == "required" {
 				a.log.Error("this device can't check in without the hardware key it is bound to. If its board was replaced or its TPM cleared, " +
 					"an administrator can unbind it on its page in the dashboard (armadactl devices reset-hardware-key)")
-			} else if IsStatus(err, 401) {
+			} else if serverSaid(err, 401) {
 				a.log.Error("server does not recognise this device; it may have been deleted. Remove " +
 					filepath.Join(a.cfg.StateDir, "state.json") + " and restart to re-enroll")
-			} else if IsStatus(err, 403) {
+			} else if serverSaid(err, 403) {
 				// For example: the server thinks a copy of this device's
 				// identity is checking in too, and blocks both.
 				a.log.Error("server refuses this device", "err", err)
@@ -267,6 +269,15 @@ func (a *Agent) Enroll(ctx context.Context) error {
 	return nil
 }
 
+// newAttempt is a secret naming one enrollment.
+func newAttempt() string {
+	b := make([]byte, 32)
+	if _, err := crand.Read(b); err != nil {
+		panic(err) // no randomness: nothing here can be done safely
+	}
+	return "ea_" + hex.EncodeToString(b)
+}
+
 func (a *Agent) enroll(ctx context.Context) error {
 	if a.state.get().DeviceKey != "" {
 		return nil
@@ -274,18 +285,31 @@ func (a *Agent) enroll(ctx context.Context) error {
 	if a.cfg.EnrollmentToken == "" {
 		return errors.New("device is not enrolled: set enrollment_token (or ARMADA_ENROLLMENT_TOKEN)")
 	}
+	// The attempt is saved before the server hears of it. If the reply is
+	// lost, or the agent stops before saving it, the same attempt gets the
+	// same identity again, rather than a one-use token being spent on a
+	// device nobody has the key of.
+	if a.state.get().EnrollAttempt == "" {
+		if err := a.state.update(func(s *State) { s.EnrollAttempt = newAttempt() }); err != nil {
+			return fmt.Errorf("save the enrollment attempt: %w", err)
+		}
+	}
 	backoff := time.Second
 	for {
 		var resp api.EnrollResponse
 		err := a.client.do(ctx, "POST", "/api/v1/agent/enroll", api.EnrollRequest{
-			Token: a.cfg.EnrollmentToken, Name: a.cfg.Name, Info: collectInfo(),
+			Token: a.cfg.EnrollmentToken, Name: a.cfg.Name, Info: collectInfo(), Attempt: a.state.get().EnrollAttempt,
 		}, &resp)
+		if err == nil && (resp.DeviceID == "" || resp.DeviceKey == "") {
+			err = errNotArmada
+		}
 		if err == nil {
 			if a.cfg.SigningPublicKey != "" && a.cfg.SigningPublicKey != resp.SigningPublicKey {
 				return errors.New("server signing key does not match signing_public_key in config; refusing to enroll")
 			}
 			if err := a.state.update(func(s *State) {
 				s.DeviceID, s.DeviceKey, s.SigningPublicKey = resp.DeviceID, resp.DeviceKey, resp.SigningPublicKey
+				s.EnrollAttempt = ""
 			}); err != nil {
 				return err
 			}
@@ -295,8 +319,7 @@ func (a *Agent) enroll(ctx context.Context) error {
 			a.log.Info("enrolled", "device_id", resp.DeviceID)
 			return nil
 		}
-		var he *HTTPError
-		if errors.As(err, &he) && he.Status < 500 {
+		if serverSaid(err, http.StatusUnauthorized) || serverSaid(err, http.StatusForbidden) || refused(err) {
 			return fmt.Errorf("enrollment rejected: %w", err)
 		}
 		a.log.Warn("enrollment failed, retrying", "err", err, "retry_in", backoff)
@@ -445,12 +468,12 @@ func (a *Agent) report(ctx context.Context, rep api.UpdateReport) {
 	if err == nil {
 		return
 	}
-	var he *HTTPError
-	if errors.As(err, &he) && he.Status < 500 {
+	if refused(err) {
 		a.log.Warn("update report rejected", "status", rep.Status, "err", err)
 		return
 	}
-	// Server unreachable: keep the report and deliver it on a later check-in.
+	// Not delivered: the server is out of reach, in trouble or refusing this
+	// device for now. Keep the outcome and deliver it on a later check-in.
 	if api.IsTerminalUpdateStatus(rep.Status) {
 		a.saveState("queue update report", func(s *State) { s.Outbox = append(s.Outbox, rep) })
 	}
@@ -496,8 +519,10 @@ func (a *Agent) flushOutbox(ctx context.Context) {
 	var sent []api.UpdateReport
 	for _, rep := range pending {
 		err := a.client.do(ctx, "POST", "/api/v1/agent/updates", rep, nil)
-		var he *HTTPError
-		if err == nil || errors.As(err, &he) && he.Status < 500 {
+		if err == nil || refused(err) {
+			if err != nil {
+				a.log.Warn("the server refused a queued update result; dropping it", "deployment", rep.DeploymentID, "status", rep.Status, "err", err)
+			}
 			sent = append(sent, rep)
 		}
 	}
@@ -578,9 +603,12 @@ func (a *Agent) applyUpdate(ctx context.Context, u api.UpdateInstruction) {
 	rep(api.UpdateDownloading, "")
 	path, note, err := a.fetchArtifactNote(ctx, u)
 	if err != nil {
-		rep(api.UpdateFailed, err.Error())
+		if status, msg := a.downloadFailed(ctx, u, err); status != "" {
+			rep(status, msg)
+		}
 		return
 	}
+	a.tries.done(u)
 	rep(api.UpdateInstalling, note)
 	if u.Package == api.AgentPackage {
 		if err := a.selfUpdate(ctx, u, path); err != nil {
@@ -589,12 +617,109 @@ func (a *Agent) applyUpdate(ctx context.Context, u api.UpdateInstruction) {
 		return
 	}
 	if status, msg := a.installPackage(ctx, u, path); status != "" {
+		if ctx.Err() != nil && status == api.UpdateRolledBack {
+			// Cut short because this agent is stopping (a restart, the device
+			// shutting down), which says nothing about the release: the
+			// server offers it again when the agent is back.
+			log.Warn("the agent is stopping; the install was undone and will be offered again", "msg", msg)
+			return
+		}
 		if status == api.UpdateSucceeded && len(u.Caches) > 0 && note != "" {
 			msg += " (" + note + ")" // where it came from, for the deployment page
 		}
 		rep(status, msg)
 	}
 }
+
+// maxDownloadTries is how many times in a row a download may end without
+// getting any further before the update counts as failed.
+const maxDownloadTries = 10
+
+// downloadTries counts, per update, tries that got no further.
+type downloadTries struct {
+	mu sync.Mutex
+	m  map[string]*downloadTry
+}
+
+type downloadTry struct {
+	have int64 // bytes of the file held after the last try
+	n    int   // tries since that grew
+	bad  int   // complete files that weren't the release
+}
+
+func (t *downloadTries) done(u api.UpdateInstruction) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.m, tryKey(u))
+}
+
+func tryKey(u api.UpdateInstruction) string {
+	if u.Peripheral != nil {
+		return u.DeploymentID + "/" + u.Peripheral.DeviceID
+	}
+	return u.DeploymentID
+}
+
+// downloadFailed decides what a failed download means. A bad connection is
+// no verdict on the release: the update stays under way, the server offers
+// it again at a later check-in, and the download goes on where it stopped.
+// It has failed when the server refused it, this device couldn't store it,
+// or trying again gets nowhere. The status is "" if there is nothing to say.
+func (a *Agent) downloadFailed(ctx context.Context, u api.UpdateInstruction, err error) (status, msg string) {
+	if ctx.Err() != nil {
+		return "", "" // the agent is stopping
+	}
+	mismatch := errors.Is(err, errWrongArtifact)
+	if !mismatch && !interrupted(err) {
+		a.tries.done(u)
+		return api.UpdateFailed, err.Error()
+	}
+	var have int64
+	if st, serr := os.Stat(a.partPath(u)); serr == nil {
+		have = st.Size()
+	}
+	t := &a.tries
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	key := tryKey(u)
+	try := t.m[key]
+	if try == nil {
+		if t.m == nil {
+			t.m = map[string]*downloadTry{}
+		}
+		try = &downloadTry{}
+		t.m[key] = try
+	}
+	if have > try.have {
+		try.n = 0
+	}
+	try.have = have
+	try.n++
+	if mismatch {
+		try.bad++
+	}
+	switch {
+	case try.bad >= 2:
+		delete(t.m, key)
+		return api.UpdateFailed, err.Error() + ", twice"
+	case try.n >= maxDownloadTries:
+		delete(t.m, key)
+		return api.UpdateFailed, fmt.Sprintf("%v (%d tries in a row got no further)", err, try.n)
+	}
+	msg = "interrupted; going on at a later check-in"
+	if u.Size > 0 && have > 0 {
+		msg = fmt.Sprintf("interrupted at %d%%; going on at a later check-in", have*100/u.Size)
+	}
+	return api.UpdateDownloading, msg + ": " + err.Error()
+}
+
+// partPath is where a release is downloaded to.
+func (a *Agent) partPath(u api.UpdateInstruction) string {
+	return filepath.Join(a.cfg.StateDir, "downloads", filepath.Base(u.ReleaseID)+".part")
+}
+
+// errWrongArtifact: a complete file that isn't the release.
+var errWrongArtifact = errors.New("artifact checksum mismatch")
 
 // fetchArtifact downloads and verifies a release, returning the local path.
 func (a *Agent) fetchArtifact(ctx context.Context, u api.UpdateInstruction) (string, error) {
@@ -612,7 +737,7 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	path := filepath.Join(dir, filepath.Base(u.ReleaseID)+".part")
+	path := a.partPath(u)
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	note, cacheNote := "", ""
@@ -654,7 +779,7 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 	}
 	if size != u.Size || sum != u.SHA256 {
 		os.Remove(path) // corrupt; start over next time
-		return "", "", fmt.Errorf("artifact checksum mismatch (got %s, %d bytes)", sum, size)
+		return "", "", fmt.Errorf("%w (got %s, %d bytes)", errWrongArtifact, sum, size)
 	}
 	return path, note, nil
 }
@@ -797,6 +922,9 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 	if ok, last := a.runHealth(ctx, pc, req); !ok {
 		return fail(fmt.Sprintf("health check failed after %d attempts: %s", pc.HealthRetries, last))
 	}
+	// What the installer wrote may still be in memory only. Success means
+	// it survives a power cut a second from now.
+	a.flushInstalled(ctx, u)
 	// Success is reported only once it is recorded: the record is what the
 	// next update's rollback relies on.
 	var stale, staleVersion string
@@ -837,6 +965,23 @@ func (a *Agent) installPackage(ctx context.Context, u api.UpdateInstruction, dow
 		return api.UpdateSucceeded, "installed " + u.Version + " in " + filepath.Join(pc.Deploy.releases(), u.Version)
 	}
 	return api.UpdateSucceeded, "installed " + u.Version + restartNote
+}
+
+// flushTimeout bounds the wait for the disks after an install. A disk that
+// takes longer (a network mount that is gone, say) doesn't hold up updates.
+const flushTimeout = time.Minute
+
+func (a *Agent) flushInstalled(ctx context.Context, u api.UpdateInstruction) {
+	done := make(chan struct{})
+	go func() { flushDisks(); close(done) }()
+	t := time.NewTimer(flushTimeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-t.C:
+		a.log.Warn("the disks are still writing after the install; a power cut now could undo part of it", "package", u.Package, "version", u.Version)
+	}
 }
 
 // runHealth runs a package's health command with retries.
@@ -981,15 +1126,14 @@ func (a *Agent) selfUpdate(ctx context.Context, u api.UpdateInstruction, downloa
 		os.Remove(newPath)
 		return fmt.Errorf("new agent binary reports version %q, expected %q", firstLine(out), u.Version)
 	}
+	// In this order a power cut at any point leaves an agent that starts:
+	// the old one is copied, not moved away, and the record of the update
+	// is saved before the switch, so a new agent that doesn't work is
+	// always known to be new and undone.
 	backup := exe + ".prev"
-	os.Remove(backup)
-	if err := os.Rename(exe, backup); err != nil {
+	if err := copyFile(exe, backup, 0o755); err != nil {
 		os.Remove(newPath)
 		return fmt.Errorf("back up current binary: %w", err)
-	}
-	if err := os.Rename(newPath, exe); err != nil {
-		_ = os.Rename(backup, exe)
-		return fmt.Errorf("install new binary: %w", err)
 	}
 	if err := a.state.update(func(s *State) {
 		s.SelfUpdate = &PendingSelfUpdate{
@@ -997,17 +1141,39 @@ func (a *Agent) selfUpdate(ctx context.Context, u api.UpdateInstruction, downloa
 			FromVersion: Version, BackupPath: backup, StartedAt: time.Now().UTC(),
 		}
 	}); err != nil {
-		_ = os.Rename(backup, exe)
+		os.Remove(newPath)
 		return err
+	}
+	if err := fault("selfupdate-swap"); err != nil {
+		return a.undoSelfUpdate(exe, "", err)
+	}
+	if err := replaceExe(newPath, exe); err != nil {
+		os.Remove(newPath)
+		return a.undoSelfUpdate(exe, "", fmt.Errorf("install new binary: %w", err))
+	}
+	_ = syncDir(filepath.Dir(exe))
+	if err := fault("selfupdate-swapped"); err != nil {
+		return a.undoSelfUpdate(exe, backup, err)
 	}
 	a.log.Info("restarting into new agent", "version", u.Version)
 	if err := a.Reexec(exe); err != nil {
-		// Couldn't restart: put the old binary back.
-		_ = os.Rename(backup, exe)
-		a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
-		return fmt.Errorf("restart into new agent: %w", err)
+		return a.undoSelfUpdate(exe, backup, fmt.Errorf("restart into new agent: %w", err))
 	}
 	return nil
+}
+
+// undoSelfUpdate puts the old binary back (backup, if the switch was made)
+// and forgets the update; it returns why, and what else went wrong.
+func (a *Agent) undoSelfUpdate(exe, backup string, why error) error {
+	if backup != "" {
+		if err := errors.Join(copyFile(backup, exe+".rollback", 0o755), replaceExe(exe+".rollback", exe)); err != nil {
+			// Keep the record: this agent still runs, and the next one to
+			// start is the new one, which is undone if it doesn't work.
+			return fmt.Errorf("%w; and the old binary couldn't be put back: %v", why, err)
+		}
+	}
+	a.saveState("clear pending self-update", func(s *State) { s.SelfUpdate = nil })
+	return why
 }
 
 // selfUpdateSlot installs a new agent binary into the slot not in use and
@@ -1363,12 +1529,12 @@ type connTracker struct {
 }
 
 // failed records a heartbeat that didn't reach the server, and reports
-// whether it was a connection failure. An HTTP error means the network
-// worked (the server answered), so it doesn't count.
+// whether the server was out of reach. An error of the server's own means
+// it wasn't; one from a proxy in between ("bad gateway") means it was.
 func (c *connTracker) failed(err error) bool {
 	var he *HTTPError
 	var hk *hardwareKeyError // the server was asked, and answered
-	if errors.As(err, &he) || errors.As(err, &hk) || errors.Is(err, context.Canceled) {
+	if errors.As(err, &he) && he.Server || errors.As(err, &hk) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	c.mu.Lock()

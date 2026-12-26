@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -26,6 +27,10 @@ type HTTPError struct {
 	// Proof is the server's api.ProofHeader: what it wants besides the
 	// device key.
 	Proof string
+	// Server: Armada itself answered. Its errors are JSON; a proxy's, a
+	// firewall's or a sign-in page's are not, and say nothing about the
+	// request.
+	Server bool
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("server returned %d: %s", e.Status, e.Message) }
@@ -34,6 +39,66 @@ func (e *HTTPError) Error() string { return fmt.Sprintf("server returned %d: %s"
 func IsStatus(err error, status int) bool {
 	var he *HTTPError
 	return errors.As(err, &he) && he.Status == status
+}
+
+// refused reports whether the server itself turned this request down for
+// what it is: sending it again would get the same answer. A server that is
+// busy, in trouble, or refuses the device for now (401, 403) hasn't, and
+// neither has something else that answered in its place.
+func refused(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || !he.Server {
+		return false
+	}
+	switch he.Status {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusGone,
+		http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
+}
+
+// transferError is a download that broke off on the way.
+type transferError struct{ err error }
+
+func (e *transferError) Error() string { return e.err.Error() }
+func (e *transferError) Unwrap() error { return e.err }
+
+// interrupted reports whether err comes from the way to the server (or its
+// being busy or in trouble), so that trying again may go better.
+func interrupted(err error) bool {
+	var he *HTTPError
+	if errors.As(err, &he) {
+		return !he.Server || he.Status >= 500 || he.Status == http.StatusTooManyRequests || he.Status == http.StatusRequestTimeout
+	}
+	var ue *url.Error
+	var te *transferError
+	return errors.As(err, &te) || errors.As(err, &ue) || errors.Is(err, errNotArmada)
+}
+
+// serverSaid reports whether Armada itself answered with status.
+func serverSaid(err error, status int) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Server && he.Status == status
+}
+
+// errNotArmada: something answered with success in the server's place.
+var errNotArmada = errors.New("the answer didn't come from an Armada server: a proxy or a network sign-in page may be in between")
+
+// checkAnswer reads a success nobody needs the content of. It is only the
+// server's if it is empty or JSON: a network's sign-in page also answers
+// 200, and taking that for the server would lose what was sent.
+func checkAnswer(r io.Reader) error {
+	b := make([]byte, 512)
+	n, err := io.ReadFull(r, b)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	if b := bytes.TrimSpace(b[:n]); len(b) > 0 && b[0] != '{' && b[0] != '[' {
+		return errNotArmada
+	}
+	_, err = io.Copy(io.Discard, r)
+	return err
 }
 
 type client struct {
@@ -116,6 +181,9 @@ func decodeResponse(r io.Reader, out any) error {
 		if lr.N <= 0 {
 			return errResponseTooLarge
 		}
+		if se := (*json.SyntaxError)(nil); errors.As(err, &se) {
+			return fmt.Errorf("%w (%v)", errNotArmada, err)
+		}
 		return err
 	}
 	return nil
@@ -170,8 +238,7 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 		return readHTTPError(resp)
 	}
 	if out == nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil
+		return checkAnswer(resp.Body)
 	}
 	return decodeResponse(resp.Body, out)
 }
@@ -225,17 +292,18 @@ func (c *client) put(ctx context.Context, path, contentType string, body []byte)
 	if resp.StatusCode >= 300 {
 		return readHTTPError(resp)
 	}
-	return nil
+	return checkAnswer(resp.Body)
 }
 
 func readHTTPError(resp *http.Response) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	var er api.ErrorResponse
 	msg := strings.TrimSpace(string(b))
-	if json.Unmarshal(b, &er) == nil && er.Error != "" {
+	server := json.Unmarshal(b, &er) == nil && er.Error != ""
+	if server {
 		msg = er.Error
 	}
-	return &HTTPError{Status: resp.StatusCode, Message: msg, Proof: resp.Header.Get(api.ProofHeader)}
+	return &HTTPError{Server: server, Status: resp.StatusCode, Message: msg, Proof: resp.Header.Get(api.ProofHeader)}
 }
 
 // downloadTo fetches path into dst, resuming a partial download if dst
@@ -272,6 +340,9 @@ func (c *client) downloadTo(ctx context.Context, path, dst string, size int64) e
 // already there for a 206, from the start for a 200.
 func saveBody(resp *http.Response, dst string, have, size int64) error {
 	flags := os.O_WRONLY | os.O_CREATE
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") && resp.StatusCode < 300 {
+		return errNotArmada // a sign-in page; keep what there is of the file
+	}
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
 		// Written at offset have, not with O_APPEND: on Windows an
@@ -297,6 +368,9 @@ func saveBody(resp *http.Response, dst string, have, size int64) error {
 		return err
 	}
 	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
+	if pe := (*os.PathError)(nil); err != nil && !errors.As(err, &pe) {
+		err = &transferError{err} // reading, not writing the file
+	}
 	if err == nil && n > limit {
 		err = fmt.Errorf("sent more than the %d bytes expected", limit)
 		if terr := f.Truncate(have + limit); terr != nil {

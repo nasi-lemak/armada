@@ -285,6 +285,29 @@ deployments don't stay running and keep claiming the package.
   also sets when an update takes too long) can still become `succeeded` or `rolled_back`, since
   the device's own outcome is better evidence than the timeout. `retry` resets failed devices to
   start again.
+- **An offer that will never be carried out ends as `cancelled`** ("no longer needed" in the
+  dashboard): the rollout was aborted or completed, or a newer version was offered, before the
+  device installed it. It counts neither as a success nor as a failure. If the rollout still wants
+  the device later, it is offered again.
+- **A bad connection fails nothing.** A device that loses its connection during a download keeps
+  the part it has and goes on at a later check-in; the update stays `downloading` with the reason.
+  It fails when the complete file is wrong twice, or after ten tries in a row that got no further.
+
+## What survives a power cut
+
+- **A change that was answered with success is on disk.** Every request that changes something
+  waits for the disk before its answer goes out. If the disk refuses, the answer is an error that
+  says the change was made but could be undone. Plain check-ins don't wait: a power cut can
+  undo the last ones, and the next check-in replaces them. A check-in that hands out a new device
+  key, or takes in readings that a device collected offline, does wait.
+- **Keys are never quietly replaced.** If `signing.key`, `license.key` or `secrets.key` is missing
+  from a data directory that has data made with it, the server refuses to start and names the file.
+  Put it back from a backup. (A new key would leave devices refusing every release, or stored
+  secrets unreadable.)
+- **An interrupted restore is recognisable.** While `-restore` runs, the data directory holds a
+  file `RESTORE-INCOMPLETE`. If the restore is cut short, the file stays, no server starts on the
+  directory, and running the same command again starts over.
+- **Unfinished uploads and backups** of a server that was killed are deleted at the next start.
 
 ---
 

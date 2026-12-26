@@ -24,6 +24,23 @@ class Prefs(context: Context) {
         get() = sp.getString("enrollment_token", null)
         set(v) = sp.edit().putString("enrollment_token", v).apply()
 
+    /** A secret naming the enrollment under way, saved before its first request. */
+    var enrollAttempt: String?
+        get() = sp.getString("enroll_attempt", null)
+        @SuppressLint("ApplySharedPref")
+        set(v) {
+            check(sp.edit().putString("enroll_attempt", v).commit()) { "could not save the enrollment attempt" }
+        }
+
+    /** Saves the new identity in one write; the token has done its job. */
+    @SuppressLint("ApplySharedPref")
+    fun saveEnrollment(id: String, key: String, releaseSigningKey: String) {
+        val ok = sp.edit().putString("device_id", id).putString("device_key", key)
+            .putString("release_signing_key", releaseSigningKey)
+            .remove("enrollment_token").remove("enroll_attempt").commit()
+        check(ok) { "could not save this device's identity" }
+    }
+
     var deviceId: String?
         get() = sp.getString("device_id", null)
         set(v) = sp.edit().putString("device_id", v).apply()
@@ -110,12 +127,21 @@ class Prefs(context: Context) {
         sp.edit().putString("outbox", a.toString()).commit()
     }
 
+    @Synchronized
+    fun outbox(): List<JSONObject> {
+        val a = JSONArray(sp.getString("outbox", "[]"))
+        return List(a.length()) { a.getJSONObject(it) }
+    }
+
+    /** Removes one queued report (reports queued meanwhile stay). */
     @SuppressLint("ApplySharedPref")
     @Synchronized
-    fun takeOutbox(): List<JSONObject> {
-        val a = JSONArray(sp.getString("outbox", "[]"))
-        sp.edit().putString("outbox", "[]").commit()
-        return List(a.length()) { a.getJSONObject(it) }
+    fun removeFromOutbox(report: JSONObject) {
+        val text = report.toString()
+        var removed = false
+        val left = JSONArray()
+        for (r in outbox()) if (!removed && r.toString() == text) removed = true else left.put(r)
+        sp.edit().putString("outbox", left.toString()).commit()
     }
 
     /** Where the release trust is kept: with this state, but in files of its own. */

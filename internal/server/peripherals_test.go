@@ -36,7 +36,7 @@ func TestPeripheralAuthorization(t *testing.T) {
 	}
 	// Gateway B cannot report on gateway A's peripheral.
 	code := call(t, ts, gwB.DeviceKey, "POST", "/api/v1/agent/updates", api.UpdateReport{DeviceID: pid, DeploymentID: "dep_x", Status: api.UpdateSucceeded}, nil)
-	if code != 403 {
+	if code != 404 { // final: the gateway drops the report (it keeps one refused with 403)
 		t.Fatalf("foreign gateway report: %d", code)
 	}
 	// The peripheral moves to gateway B when B starts seeing it.

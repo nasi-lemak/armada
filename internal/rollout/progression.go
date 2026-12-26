@@ -104,6 +104,8 @@ func Tally(d *api.Deployment, devs []CohortDevice, now time.Time) api.CohortStat
 			c.Failed++
 		case api.UpdateRolledBack:
 			c.RolledBack++
+		case api.UpdateCancelled:
+			c.Cancelled++
 		default:
 			c.Unknown++
 		}
@@ -141,10 +143,17 @@ func Gates(d *api.Deployment, c api.CohortStats, elapsedSeconds int64, manual bo
 	installable := c.Installable()
 	cohort := api.GateResult{Gate: "cohort", OK: installable > 0,
 		Detail: fmt.Sprintf("%d of %d devices in this stage can install it", installable, c.Size)}
+	if c.Cancelled > 0 {
+		cohort.Detail += fmt.Sprintf(" (%d no longer need it)", c.Cancelled)
+	}
 	if installable == 0 {
 		cohort.Detail = "no device in this stage can install it"
 		if c.Size > 0 {
-			cohort.Detail += fmt.Sprintf(" (%d excluded, %d already on %s)", c.Excluded, c.AlreadyCurrent, d.Version)
+			cohort.Detail += fmt.Sprintf(" (%d excluded, %d already on %s", c.Excluded, c.AlreadyCurrent, d.Version)
+			if c.Cancelled > 0 {
+				cohort.Detail += fmt.Sprintf(", %d no longer need it", c.Cancelled)
+			}
+			cohort.Detail += ")"
 		}
 	}
 	g = append(g, cohort)

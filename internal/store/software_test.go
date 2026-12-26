@@ -107,7 +107,8 @@ func TestVulnRecordsMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, q := range []string{`DROP TABLE vuln_targets`, `ALTER TABLE devices DROP COLUMN bound_key`, `DELETE FROM schema_migrations WHERE version >= 36`, `DELETE FROM schema_migrations WHERE version >= 37`} {
+	for _, q := range []string{`DROP TABLE vuln_targets`, `ALTER TABLE devices DROP COLUMN bound_key`,
+		`DROP INDEX devices_enroll_attempt`, `ALTER TABLE devices DROP COLUMN enroll_attempt`, `DELETE FROM schema_migrations WHERE version >= 36`, `DELETE FROM schema_migrations WHERE version >= 37`} {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}

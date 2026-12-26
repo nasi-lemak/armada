@@ -91,6 +91,15 @@ type Decision struct {
 	// Confirmed lists candidates the device has evidently completed (it already
 	// runs the target version) whose progress should be marked succeeded.
 	Confirmed []*Candidate
+	// Dropped lists candidates offered to the device that will never be
+	// offered again, so waiting for their outcome would be for nothing.
+	Dropped []Dropped
+}
+
+// Dropped is an update that was offered and is no longer wanted.
+type Dropped struct {
+	*Candidate
+	Why string
 }
 
 // Decide picks at most one update to offer a device.
@@ -105,16 +114,28 @@ type Decision struct {
 // a newer canary.
 func Decide(dev *api.Device, candidates []*Candidate, busy bool) Decision {
 	var dec Decision
-	claimed := map[string]bool{}
+	claimed := map[string]*Candidate{}
+	// While the device is busy it may be installing the very update.
+	drop := func(c *Candidate, why string) {
+		if !busy && c.Progress != nil && !api.IsTerminalUpdateStatus(c.Progress.Status) {
+			dec.Dropped = append(dec.Dropped, Dropped{c, why})
+		}
+	}
 	for _, c := range candidates {
 		d, r := c.Deployment, c.Release
-		if claimed[d.Package] {
+		installed := dev.Packages[d.Package]
+		if by := claimed[d.Package]; by != nil {
+			if installed == r.Version && c.Progress != nil && !api.IsTerminalUpdateStatus(c.Progress.Status) {
+				dec.Confirmed = append(dec.Confirmed, c)
+				continue
+			}
+			drop(c, "a newer rollout ("+by.Release.Version+") took over before it was installed")
 			continue
 		}
 		if !Matches(d.Selector, dev) || !PlatformMatches(r, dev) {
+			drop(c, "the rollout no longer targets this device")
 			continue
 		}
-		installed := dev.Packages[d.Package]
 		if installed == r.Version {
 			// Already there. Confirm success if an update was in flight, and
 			// let this deployment claim the package so older ones stay away.
@@ -125,14 +146,14 @@ func Decide(dev *api.Device, candidates []*Candidate, busy bool) Decision {
 				dec.Confirmed = append(dec.Confirmed, c)
 			}
 			if InStage(d, dev.ID) || c.Progress != nil {
-				claimed[d.Package] = true
+				claimed[d.Package] = c
 			}
 			continue
 		}
 		if !InStage(d, dev.ID) && c.Progress == nil {
 			continue // not this device's turn yet; an older deployment may apply
 		}
-		claimed[d.Package] = true
+		claimed[d.Package] = c
 		if d.Status != api.DeploymentRunning || busy || dec.Offer != nil {
 			continue
 		}
@@ -148,6 +169,7 @@ func Decide(dev *api.Device, candidates []*Candidate, busy bool) Decision {
 			continue
 		}
 		if !d.Strategy.AllowDowngrade && installed != "" && Compare(r.Version, installed) < 0 {
+			drop(c, "the device already runs a newer version ("+installed+")")
 			continue
 		}
 		dec.Offer = c

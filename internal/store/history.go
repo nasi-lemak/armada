@@ -364,3 +364,9 @@ func (s *Store) GetMeta(ctx context.Context, key string) (string, error) { retur
 func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 	return s.setMeta(ctx, key, value)
 }
+
+// CountDevicesAndReleases says whether this database is one in use.
+func (s *Store) CountDevicesAndReleases(ctx context.Context) (n int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM devices) + (SELECT COUNT(*) FROM releases)`).Scan(&n)
+	return n, err
+}

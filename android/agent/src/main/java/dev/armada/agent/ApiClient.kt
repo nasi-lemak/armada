@@ -1,9 +1,11 @@
 package dev.armada.agent
 
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPOutputStream
@@ -13,7 +15,19 @@ class ApiException(
     message: String,
     /** What the server wants besides the device key: "required" (the hardware key), "bind" or "". */
     val proof: String = "",
-) : Exception(message)
+    /**
+     * Armada itself answered. Its errors are JSON; a proxy's, a firewall's or
+     * a sign-in page's are not, and say nothing about the request.
+     */
+    val server: Boolean = false,
+) : Exception(message) {
+    /**
+     * The server turned this request down for what it is: sending it again
+     * would get the same answer. A server that is busy, in trouble, or
+     * refuses the device for now (401, 403) hasn't.
+     */
+    val refused: Boolean get() = server && status in setOf(400, 404, 409, 410, 413, 422)
+}
 
 /**
  * Minimal JSON-over-HTTPS client for the Armada agent protocol. With
@@ -90,6 +104,10 @@ class ApiClient(private val baseUrl: String, private val sessions: DeviceSession
             HttpURLConnection.HTTP_OK -> false
             else -> throw error(conn)
         }
+        if (conn.contentType?.startsWith("text/html") == true) {
+            conn.disconnect()
+            throw IOException("got a web page instead of the file: a sign-in page or a proxy answered for the server")
+        }
         conn.inputStream.use { input ->
             FileOutputStream(dest, append).use { out -> input.copyTo(out, 64 * 1024) }
         }
@@ -113,15 +131,21 @@ class ApiClient(private val baseUrl: String, private val sessions: DeviceSession
         if (code >= 300) throw error(conn)
         if (code == HttpURLConnection.HTTP_NO_CONTENT) return JSONObject()
         val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-        return if (text.isBlank()) JSONObject() else JSONObject(text)
+        return if (text.isBlank()) JSONObject() else try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            // A network's sign-in page answers 200 too. Taking that for the
+            // server would lose what was sent.
+            throw IOException("the answer didn't come from an Armada server: a proxy or a network sign-in page may be in between", e)
+        }
     }
 
     private fun error(conn: HttpURLConnection): ApiException {
         val proof = conn.getHeaderField(PROOF_HEADER) ?: ""
         val text = (conn.errorStream ?: return ApiException(conn.responseCode, "HTTP ${conn.responseCode}", proof))
             .use { it.readBytes().toString(Charsets.UTF_8) }
-        val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty().ifEmpty { text.take(300) }
-        return ApiException(conn.responseCode, msg, proof)
+        val said = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+        return ApiException(conn.responseCode, said.ifEmpty { text.take(300) }, proof, server = said.isNotEmpty())
     }
 
     companion object {

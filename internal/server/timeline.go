@@ -232,6 +232,8 @@ func (s *Server) deviceTimeline(r *http.Request, d *api.Device, want map[string]
 					title = "Updated " + u.Package + from + " to " + u.Version
 				case api.UpdateRolledBack:
 					title = "Update of " + u.Package + " to " + u.Version + " rolled back"
+				case api.UpdateCancelled:
+					title = "Update of " + u.Package + " to " + u.Version + " no longer needed"
 				default:
 					title = "Update of " + u.Package + from + " to " + u.Version + " failed"
 				}

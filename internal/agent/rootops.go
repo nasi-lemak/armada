@@ -149,7 +149,14 @@ func (o *localOps) stage(_ context.Context, u api.UpdateInstruction, downloaded 
 		return "", err
 	}
 	artifact := filepath.Join(dir, o.artifactName(u.Package, u.Version))
-	return artifact, os.Rename(downloaded, artifact)
+	// On disk before it counts: a later rollback installs this file.
+	if err := flushFile(downloaded); err != nil {
+		return "", err
+	}
+	if err := os.Rename(downloaded, artifact); err != nil {
+		return "", err
+	}
+	return artifact, syncDir(dir)
 }
 
 func (o *localOps) dropArtifact(_ context.Context, _, _, path string) {

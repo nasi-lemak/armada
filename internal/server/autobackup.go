@@ -168,6 +168,8 @@ func (s *Server) makeBackupFile(ctx context.Context, name string, st *backupStat
 	if c.Dir != "" {
 		if err := os.Rename(tmp.Name(), filepath.Join(c.Dir, name)); err != nil {
 			errs = append(errs, err)
+		} else if err := syncDir(c.Dir); err != nil { // before older ones go
+			errs = append(errs, err)
 		} else if err := pruneBackupDir(c.Dir, c.keep()); err != nil {
 			errs = append(errs, fmt.Errorf("pruning %s: %w", c.Dir, err))
 		}

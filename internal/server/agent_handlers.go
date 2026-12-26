@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -39,6 +41,10 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
+	if req.Attempt != "" && len(req.Attempt) < 32 || len(req.Attempt) > 200 {
+		writeError(w, http.StatusBadRequest, "attempt must be a random secret of 32 to 200 characters")
+		return
+	}
 	key := newSecret("dk")
 	dev := &api.Device{
 		ID:          newID("dev"),
@@ -50,6 +56,13 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		Attestation: att,
 	}
 	var claimed *api.Registration
+	keyFor, attempt, made := func(string) string { return key }, "", dev.ID
+	if req.Attempt != "" {
+		// The key comes from the device's own secret, so the same attempt
+		// gets the same key without the server keeping either.
+		keyFor = func(id string) string { return attemptKey(req.Attempt, id) }
+		attempt = hashSecret("enroll\x00" + hashSecret(req.Token) + "\x00" + req.Attempt)
+	}
 	err = s.store.Enroll(r.Context(), hashSecret(req.Token), dev, hashSecret(key), hwKey, now, store.EnrollOptions{
 		ApplyRegistration: func(reg *api.Registration, d *api.Device, tok *api.EnrollmentToken) bool {
 			if applyRegistration(reg, d, tok) {
@@ -58,12 +71,26 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 			}
 			return false
 		},
+		Attempt: attempt,
+		KeyHash: func(id string) string { return hashSecret(keyFor(id)) },
 	})
+	key = keyFor(dev.ID)
 	if errors.Is(err, store.ErrTokenInvalid) {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	} else if err != nil {
 		s.internalError(w, err)
+		return
+	}
+	resp := api.EnrollResponse{
+		DeviceID:                 dev.ID,
+		DeviceKey:                key,
+		SigningPublicKey:         s.PublicKey(),
+		HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds()),
+	}
+	if dev.ID != made {
+		s.log.Info("device asked again for an enrollment it didn't get the reply to", "device", dev.ID)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 	agent := "agent"
@@ -82,12 +109,13 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	s.event(r.Context(), "device.enrolled", dev.ID, "", msg)
 	s.metrics.enrolls.Add(1)
-	writeJSON(w, http.StatusOK, api.EnrollResponse{
-		DeviceID:                 dev.ID,
-		DeviceKey:                key,
-		SigningPublicKey:         s.PublicKey(),
-		HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds()),
-	})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// attemptKey is the device key an enrollment attempt gets.
+func attemptKey(attempt, deviceID string) string {
+	sum := sha256.Sum256([]byte("armada-device-key-v1\x00" + attempt + "\x00" + deviceID))
+	return "dk_" + base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *api.Device) {
@@ -217,6 +245,14 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		resp.Policy = &api.DevicePolicy{DisableDebugging: s.cfg.Android.DisableDebugging, BlockUninstall: true}
 	}
 	s.metrics.heartbeats.Add(1)
+	if resp.NewDeviceKey != "" || len(req.Backlog) > 0 || len(req.SelfHealing) > 0 {
+		// The device moves to the new key, or forgets what it reported, once
+		// it has this answer: neither can be asked for again.
+		if err := s.flush(); err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -288,6 +324,8 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 			prog = nil
 		} else if err != nil {
 			return nil, err
+		} else if prog.Status == api.UpdateCancelled {
+			prog = nil // it can be offered again, like a first time
 		}
 		cands = append(cands, &rollout.Candidate{Deployment: d, Release: rel, Progress: prog, Closed: !rollout.WindowOpen(d.Strategy, now)})
 	}
@@ -324,6 +362,14 @@ func (s *Server) decideUpdate(ctx context.Context, dev *api.Device, busy bool) (
 			return nil, err
 		}
 		s.event(ctx, "update.succeeded", dev.ID, c.Deployment.ID, fmt.Sprintf("%s updated %s to %s", dev.Name, c.Release.Package, c.Release.Version))
+	}
+	for _, c := range dec.Dropped {
+		c.Progress.Status, c.Progress.UpdatedAt = api.UpdateCancelled, now
+		c.Progress.Message = c.Why
+		if err := s.store.UpsertDeviceUpdate(ctx, c.Progress); err != nil {
+			return nil, err
+		}
+		s.event(ctx, "update.cancelled", dev.ID, c.Deployment.ID, fmt.Sprintf("%s: %s %s wasn't installed: %s", dev.Name, c.Release.Package, c.Release.Version, c.Why))
 	}
 	if dec.Offer == nil {
 		return nil, nil
@@ -396,7 +442,7 @@ func (s *Server) handleUpdateReport(w http.ResponseWriter, r *http.Request, dev 
 		// A gateway reporting for one of its peripherals.
 		p, err := s.store.GetDevice(ctx, rep.DeviceID)
 		if err != nil || p.ParentID != dev.ID {
-			writeError(w, http.StatusForbidden, "device is not a peripheral of this gateway")
+			writeError(w, http.StatusNotFound, "device is not a peripheral of this gateway")
 			return
 		}
 		dev = p

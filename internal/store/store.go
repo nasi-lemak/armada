@@ -21,6 +21,7 @@ var ErrConflict = errors.New("already exists")
 
 // Store wraps the SQLite database.
 type Store struct {
+	flush     flusher
 	db        *sqlDB
 	migration MigrationInfo
 	devs      deviceCache
@@ -192,6 +193,9 @@ func Open(path string) (*Store, error) {
 	// churn and keeps :memory: databases shared.
 	db.SetMaxOpenConns(1)
 	st := &Store{db: &sqlDB{DB: db}}
+	if path != ":memory:" {
+		st.flush.path = path + "-wal"
+	}
 	migPath := path
 	if path == ":memory:" {
 		migPath = ""

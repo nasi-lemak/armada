@@ -2,6 +2,7 @@ package rollout
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/nasi-lemak/armada/internal/api"
@@ -185,6 +186,43 @@ func TestValidateStrategy(t *testing.T) {
 		s := api.Strategy{Stages: bad}
 		if ValidateStrategy(&s) == nil {
 			t.Errorf("stages %v accepted", bad)
+		}
+	}
+}
+
+// An update that was offered and will never be offered again is dropped,
+// unless the device may be installing it right now.
+func TestDecideDropsWhatWontHappen(t *testing.T) {
+	offered := func(c *Candidate, status string) *Candidate {
+		c.Progress = &api.DeviceUpdate{Status: status}
+		return c
+	}
+	elsewhere := offered(full("a", "1.1"), api.UpdatePending)
+	elsewhere.Deployment.Selector.Channel = "beta"
+	for name, tc := range map[string]struct {
+		installed string
+		cands     []*Candidate
+		busy      bool
+		dropped   string // the reason, "" for none
+		confirmed int
+	}{
+		"newer took over":         {"1.0", []*Candidate{full("b", "1.2"), offered(full("a", "1.1"), api.UpdatePending)}, false, "a newer rollout (1.2) took over", 0},
+		"cut short, newer":        {"1.0", []*Candidate{full("b", "1.2"), offered(full("a", "1.1"), api.UpdateInstalling)}, false, "a newer rollout (1.2) took over", 0},
+		"newer already installed": {"1.2", []*Candidate{full("b", "1.2"), offered(full("a", "1.1"), api.UpdatePending)}, false, "a newer rollout (1.2) took over", 0},
+		"busy":                    {"1.0", []*Candidate{full("b", "1.2"), offered(full("a", "1.1"), api.UpdateInstalling)}, true, "", 0},
+		"finished":                {"1.0", []*Candidate{full("b", "1.2"), offered(full("a", "1.1"), api.UpdateFailed)}, false, "", 0},
+		"same version twice":      {"1.2", []*Candidate{full("b", "1.2"), offered(full("a", "1.2"), api.UpdatePending)}, false, "", 1},
+		"still wanted":            {"1.0", []*Candidate{offered(full("a", "1.1"), api.UpdateInstalling)}, false, "", 0},
+		"no longer targeted":      {"1.0", []*Candidate{elsewhere}, false, "no longer targets this device", 0},
+		"updated by other means":  {"2.0", []*Candidate{offered(full("a", "1.1"), api.UpdatePending)}, false, "already runs a newer version (2.0)", 0},
+	} {
+		dec := Decide(&api.Device{ID: "d1", Packages: map[string]string{"app": tc.installed}}, tc.cands, tc.busy)
+		why := ""
+		if len(dec.Dropped) > 0 {
+			why = dec.Dropped[0].Why
+		}
+		if (why == "") != (tc.dropped == "") || !strings.Contains(why, tc.dropped) || len(dec.Confirmed) != tc.confirmed {
+			t.Errorf("%s: dropped %q, %d confirmed", name, why, len(dec.Confirmed))
 		}
 	}
 }

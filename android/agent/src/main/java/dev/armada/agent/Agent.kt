@@ -18,6 +18,7 @@ import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.MessageDigest
+import java.security.SecureRandom
 
 /**
  * The agent's logic, shared by the background service and the license
@@ -74,20 +75,27 @@ class Agent private constructor(private val context: Context) {
         if (prefs.isEnrolled) return
         val token = prefs.enrollmentToken ?: throw IllegalStateException("not enrolled and no enrollment token")
         val api = api()
+        // Saved before the server hears of it: if the reply is lost, the same
+        // attempt gets the same identity again, rather than spending the token
+        // on a device nobody has the key of.
+        val attempt = prefs.enrollAttempt ?: newAttempt().also { prefs.enrollAttempt = it }
         val challenge = api.post("/api/v1/agent/challenge", null, auth = false).getString("challenge")
         val chain = HardwareKey.generate(context, Base64.decode(challenge, Base64.DEFAULT))
         val body = JSONObject()
             .put("token", token)
             .put("name", deviceName())
             .put("info", info())
+            .put("attempt", attempt)
             .put("attestation", JSONObject().put("challenge", challenge).put("chain", JSONArray(chain)))
         val r = api.post("/api/v1/agent/enroll", body, auth = false)
-        prefs.deviceId = r.getString("device_id")
-        prefs.deviceKey = r.getString("device_key")
-        prefs.releaseSigningKey = r.getString("signing_public_key")
+        prefs.saveEnrollment(r.getString("device_id"), r.getString("device_key"), r.getString("signing_public_key"))
         prefs.heartbeatSeconds = r.optInt("heartbeat_interval_seconds", 30)
-        prefs.enrollmentToken = null // single purpose; don't keep it around
         Log.i(TAG, "enrolled as ${prefs.deviceId}")
+    }
+
+    private fun newAttempt(): String {
+        val b = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return "ea_" + b.joinToString("") { "%02x".format(it) }
     }
 
     // ---- check-in ----
@@ -124,8 +132,10 @@ class Agent private constructor(private val context: Context) {
         if (sending > 0) body.put("backlog", JSONArray().apply { for (i in 0 until sending) put(backlog.get(i)) })
         val r = try {
             api().post("/api/v1/agent/heartbeat", body)
-        } catch (e: java.io.IOException) {
-            // The network failed (an HTTP error status would be an ApiException).
+        } catch (e: Exception) {
+            // The network failed, or something in between answered for the
+            // server ("bad gateway"); an error of the server's own is neither.
+            if (e !is java.io.IOException && !(e is ApiException && !e.server)) throw e
             if (prefs.connFailedAttempts == 0) prefs.connFailedSince = System.currentTimeMillis()
             prefs.connFailedAttempts = prefs.connFailedAttempts + 1
             prefs.connLastError = (e.message ?: e.javaClass.simpleName).take(300)
@@ -210,34 +220,38 @@ class Agent private constructor(private val context: Context) {
         try {
             api().post("/api/v1/agent/updates", rep)
         } catch (e: ApiException) {
-            if (e.status >= 500) prefs.addToOutbox(rep) // server trouble: retry later
+            if (!e.refused) prefs.addToOutbox(rep) // server trouble, or not the server: retry later
         } catch (e: Exception) {
             prefs.addToOutbox(rep) // offline: retry later
         }
     }
 
     private fun flushOutbox() {
-        for (rep in prefs.takeOutbox()) {
+        // Each leaves the queue only once the server has it: a crash in
+        // between sends one twice, which the server recognises.
+        for (rep in prefs.outbox()) {
             try {
                 api().post("/api/v1/agent/updates", rep)
             } catch (e: ApiException) {
-                if (e.status >= 500) prefs.addToOutbox(rep)
+                if (!e.refused) continue
+                Log.w(TAG, "the server refused a queued update result; dropping it", e)
             } catch (e: Exception) {
-                prefs.addToOutbox(rep)
+                continue
             }
+            prefs.removeFromOutbox(rep)
         }
     }
 
     /** After installing a new agent APK the process restarts; confirm or fail the update. */
     private fun confirmSelfUpdate() {
         val p = prefs.pendingSelfUpdate ?: return
-        prefs.pendingSelfUpdate = null
         val ok = p.optString("version") == BuildConfig.VERSION_NAME
         prefs.addToOutbox(
             JSONObject().put("deployment_id", p.getString("deployment_id")).put("release_id", p.getString("release_id"))
                 .put("status", if (ok) "succeeded" else "failed")
                 .put("message", if (ok) "agent updated" else "agent still running ${BuildConfig.VERSION_NAME}")
         )
+        prefs.pendingSelfUpdate = null // after queuing its outcome, so a crash can't lose it
     }
 
     /** Keeps one reading per 5 minutes while cut off, up to a day of them. */
@@ -313,7 +327,7 @@ class Agent private constructor(private val context: Context) {
         true
     } catch (e: ApiException) {
         Log.w(TAG, "action result for $id not accepted (${e.status})", e)
-        e.status == 404 || e.status == 400
+        e.refused
     } catch (e: Exception) {
         Log.w(TAG, "action result for $id not delivered; will retry", e)
         false

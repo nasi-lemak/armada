@@ -366,6 +366,14 @@ func (d *DeployConfig) unpack(artifact, version string) error {
 	if err != nil {
 		return err
 	}
+	// On disk before current points at it: a power cut right after the
+	// switch must not leave a release of empty files running.
+	if err := flushTree(tmp); err != nil {
+		return err
+	}
+	if err := fault("deploy-flushed"); err != nil {
+		return err
+	}
 	dest := filepath.Join(d.releases(), version)
 	// The same version again (an earlier attempt, or a reinstall): the
 	// old folder goes aside first, so dest is never half there.

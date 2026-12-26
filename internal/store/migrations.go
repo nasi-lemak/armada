@@ -405,6 +405,14 @@ CREATE TABLE IF NOT EXISTS vuln_seen (
 	PRIMARY KEY (vuln_id, level)
 ) WITHOUT ROWID;
 `},
+	{Version: 42, Name: "enrollments that can be repeated", SQL: `
+ALTER TABLE devices ADD COLUMN enroll_attempt TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS devices_enroll_attempt ON devices(enroll_attempt) WHERE enroll_attempt <> '';
+`},
+	{Version: 43, Name: "updates a rollout ended before", SQL: `
+UPDATE device_updates SET status='cancelled', message='the rollout ended before the device started installing it'
+	WHERE status='pending' AND deployment_id IN (SELECT id FROM deployments WHERE status IN ('aborted','completed'));
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

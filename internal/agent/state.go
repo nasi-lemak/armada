@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -73,6 +74,8 @@ type State struct {
 	// it numbers heartbeats so the server can tell when two copies of this
 	// state check in (api.CheckInNumber).
 	Epoch int64 `json:"epoch,omitempty"`
+	// EnrollAttempt names an enrollment under way (api.EnrollRequest).
+	EnrollAttempt string `json:"enroll_attempt,omitempty"`
 }
 
 // AppliedConfig records one applied (or failed) configuration key.
@@ -358,6 +361,23 @@ func writeFileDurable(path string, b []byte) error {
 		return err
 	}
 	return syncDir(filepath.Dir(path))
+}
+
+// flushFile has a file that is already written on disk. It is opened for
+// writing because Windows only flushes such a handle.
+func flushFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrPermission) {
+		f, err = os.Open(path) // a read-only file; Unix flushes it all the same
+	}
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // syncDir makes a rename in dir durable. Windows has no directory fsync

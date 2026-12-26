@@ -15,6 +15,8 @@ import "sync/atomic"
 //	rollback          before the rollback command
 //	selfupdate-staged new agent binary copied into its slot
 //	selfupdate-pending pending self-update saved, before asking the supervisor
+//	selfupdate-swap    without a supervisor: update saved, before replacing this binary
+//	selfupdate-swapped without a supervisor: binary replaced, before restarting into it
 var faultHook atomic.Pointer[func(point string) error]
 
 // fault runs the test hook for a failpoint, if any.

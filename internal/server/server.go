@@ -269,7 +269,8 @@ func DefaultConfig() Config {
 
 // Server is the Armada control plane.
 type Server struct {
-	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
+	flush        func() error // the database, to disk; tests replace it
+	stageCutoffs sync.Map     // deployment ID -> stageCutoff (see progression.go)
 	stageSizing  stageSizing
 	// offerMu serialises new update offers while a concurrency limit
 	// applies, so two check-ins can't both take the last slot.
@@ -371,12 +372,19 @@ func New(cfg Config) (*Server, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := checkRestoreMarker(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	artifactDir := filepath.Join(cfg.DataDir, "artifacts")
 	if err := os.MkdirAll(artifactDir, 0o700); err != nil {
 		return nil, err
 	}
 	st, err := store.Open(filepath.Join(cfg.DataDir, "armada.db"))
 	if err != nil {
+		return nil, err
+	}
+	if err := checkServerKeys(context.Background(), st, cfg.DataDir); err != nil {
+		st.Close()
 		return nil, err
 	}
 	key, err := loadOrCreateSigningKey(filepath.Join(cfg.DataDir, "signing.key"))
@@ -431,6 +439,11 @@ func New(cfg Config) (*Server, error) {
 		st.Close()
 		return nil, err
 	}
+	if err := noteServerKeys(context.Background(), st, cfg.DataDir, cfg.Logger); err != nil {
+		st.Close()
+		return nil, err
+	}
+	removeLeftovers(cfg, artifactDir, cfg.Logger)
 	if cfg.TOTPIssuer == "" {
 		cfg.TOTPIssuer = "Armada"
 	}
@@ -493,6 +506,7 @@ func New(cfg Config) (*Server, error) {
 		tunnels:      newTunnelHub(),
 		metrics:      newMetrics(),
 		secrets:      secrets,
+		flush:        st.Flush,
 	}
 	if cfg.OIDC.Issuer != "" {
 		if s.sso, err = newSSO(cfg.OIDC); err != nil {
@@ -585,7 +599,7 @@ func loadOrCreateSigningKey(path string) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	enc := base64.StdEncoding.EncodeToString(priv.Seed()) + "\n"
-	if err := os.WriteFile(path, []byte(enc), 0o600); err != nil {
+	if err := writeFileDurable(path, []byte(enc)); err != nil {
 		return nil, err
 	}
 	return priv, nil
@@ -913,7 +927,7 @@ func (s *Server) Handler() http.Handler {
 	static, _ := fs.Sub(web.FS, "static")
 	mux.Handle("GET /", securityHeaders(http.FileServerFS(static)))
 
-	return logRequests(s.log, s.metrics, mux)
+	return logRequests(s.log, s.metrics, s.durable(mux))
 }
 
 // ---- auth ----

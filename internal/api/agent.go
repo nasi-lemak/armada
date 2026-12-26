@@ -10,6 +10,11 @@ type EnrollRequest struct {
 	Token string     `json:"token"`
 	Name  string     `json:"name,omitempty"`
 	Info  DeviceInfo `json:"info"`
+	// Attempt is a random secret (at least 32 characters) the device made
+	// and saved for this enrollment. Sending the same one with the same
+	// token again gets the same device and key, so a lost reply neither
+	// spends a one-use token nor leaves a second device behind.
+	Attempt string `json:"attempt,omitempty"`
 	// Attestation proves a hardware-backed key. Required for Android devices
 	// unless the server is configured otherwise.
 	Attestation *AttestationEvidence `json:"attestation,omitempty"`

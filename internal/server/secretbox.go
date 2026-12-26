@@ -29,7 +29,7 @@ func loadSecretBox(path string) (*secretBox, error) {
 		if _, err := rand.Read(key); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"), 0o600); err != nil {
+		if err := writeFileDurable(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n")); err != nil {
 			return nil, err
 		}
 	default:

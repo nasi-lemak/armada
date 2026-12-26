@@ -574,7 +574,8 @@ type CohortStats struct {
 	Verified       int `json:"verified"`        // reported success and stayed in contact
 	Failed         int `json:"failed"`
 	RolledBack     int `json:"rolled_back"`
-	Unknown        int `json:"unknown"` // went offline mid-install or during observation
+	Cancelled      int `json:"cancelled"` // offered, then no longer needed (e.g. a newer rollout took over)
+	Unknown        int `json:"unknown"`   // went offline mid-install or during observation
 	// OfflineAfterUpdate counts devices that installed (or were installing)
 	// and are now offline. They overlap the buckets above.
 	OfflineAfterUpdate int `json:"offline_after_update"`
@@ -586,7 +587,7 @@ func (c CohortStats) Reached() int {
 }
 
 // Installable is how many cohort devices are expected to install it.
-func (c CohortStats) Installable() int { return c.Size - c.Excluded - c.AlreadyCurrent }
+func (c CohortStats) Installable() int { return c.Size - c.Excluded - c.AlreadyCurrent - c.Cancelled }
 
 // Finished is how many reached a final outcome (verified, failed, rolled back).
 func (c CohortStats) Finished() int { return c.Verified + c.Failed + c.RolledBack }
@@ -629,6 +630,7 @@ type DeploymentStats struct {
 	Succeeded   int     `json:"succeeded"`
 	Failed      int     `json:"failed"`
 	RolledBack  int     `json:"rolled_back"`
+	Cancelled   int     `json:"cancelled"`
 	Total       int     `json:"total"`
 	FailureRate float64 `json:"failure_rate"`
 }
@@ -685,11 +687,15 @@ const (
 	UpdateSucceeded   = "succeeded"
 	UpdateFailed      = "failed"
 	UpdateRolledBack  = "rolled_back"
+	// UpdateCancelled: offered, but no longer wanted before the device
+	// installed it: a newer rollout took over, the rollout ended, or it no
+	// longer targets the device. Neither a success nor a failure.
+	UpdateCancelled = "cancelled"
 )
 
 // IsTerminalUpdateStatus reports whether no further progress is expected.
 func IsTerminalUpdateStatus(s string) bool {
-	return s == UpdateSucceeded || s == UpdateFailed || s == UpdateRolledBack
+	return s == UpdateSucceeded || s == UpdateFailed || s == UpdateRolledBack || s == UpdateCancelled
 }
 
 // Action is a one-off command queued for a device.

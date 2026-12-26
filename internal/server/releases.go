@@ -203,11 +203,21 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 		}
 		rel.Manifest = manifest
 	}
+	// On disk before the release exists: devices are told its hash.
+	if err := syncFile(tmpPath); err != nil {
+		s.internalError(w, err)
+		return
+	}
 	if err := os.Rename(tmpPath, s.artifactPath(rel.ID)); err != nil {
 		s.internalError(w, err)
 		return
 	}
 	tmpPath = ""
+	if err := syncDir(s.artifactDir); err != nil {
+		os.Remove(s.artifactPath(rel.ID))
+		s.internalError(w, err)
+		return
+	}
 	if err := s.store.CreateRelease(ctx, rel); err != nil {
 		os.Remove(s.artifactPath(rel.ID))
 		if errors.Is(err, store.ErrConflict) {

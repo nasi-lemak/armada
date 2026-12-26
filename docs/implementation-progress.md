@@ -9,6 +9,27 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-26 — M0-1 Bad networks, crashes and power cuts (done; M0 goes on)
+
+- **Method:** `internal/chaostest` runs a real server process and six real agent processes, killed
+  with SIGKILL at random, each behind a proxy that drops, delays, repeats, cuts off and forges
+  answers (sign-in pages, 407, 502). When the faults stop, everything must settle, and what the
+  server says must match what the devices' own files say. Seeded; 11 seeds run here. Seed 2 locked a
+  device out before the fixes.
+- **Defects found and fixed:** a lost enrolment answer spent a one-use token and left a ghost
+  device; a proxy's 4xx was taken for Armada's (enrolment given up, results dropped); offers of
+  ended rollouts stayed `pending` for ever; one cut connection failed an update and counted
+  towards auto-pause; an unsupervised self-update could leave no agent binary; push gave up until a
+  restart after one 404; Android could lose queued reports.
+- **Power cuts, by reading and by test:** the database commits without waiting for the disk, so a
+  confirmed change could be undone. `Store.Flush` (shared between waiting requests, 0.08 ms on
+  this machine) now runs before each successful answer to a change. Key files were written without
+  a flush and a missing one was silently replaced by a new one: now refused. A `deploy` release was
+  switched to before its files were flushed.
+- **Limits:** SIGKILL loses nothing that the kernel already has, so it isn't a power cut; the flush
+  points are tested by injecting failures at them. The Android part is compiled and unit tested in
+  CI only.
+
 ### 2026-12-25 — Licence: AGPL 3.0, Apache 2.0 for embedded parts (done)
 
 - **Decision:** the owner left the choice to the maintainer of this programme. AGPL 3.0 for Armada,

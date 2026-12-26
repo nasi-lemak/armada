@@ -107,6 +107,9 @@ func (s *Server) deviceAttention(ctx context.Context, det *deviceDetail, now tim
 	// device is not on what its rollout wanted.
 	latest := map[string]*api.DeviceUpdate{}
 	for _, u := range det.Updates {
+		if u.Status == api.UpdateCancelled {
+			continue // says nothing about the device
+		}
 		if l := latest[u.Package]; l == nil || u.UpdatedAt.After(l.UpdatedAt) {
 			latest[u.Package] = u
 		}

@@ -90,8 +90,8 @@ func (c *cli) deployments(verb string, args []string) error {
 			s.Succeeded, s.Failed, s.RolledBack, s.InProgress, s.Pending, s.FailureRate*100)
 		if p := det.Progression; p != nil {
 			k := p.Cohort
-			fmt.Fprintf(c.out, "Stage devices: %d (%d verified, %d observing, %d installing, %d rebooting, %d offered, %d waiting, %d offline, %d failed, %d rolled back, %d unknown, %d already on it, %d can't take it)\n",
-				k.Size, k.Verified, k.Observing, k.Downloading+k.Installing, k.AwaitingReboot, k.Pending, k.Waiting, k.Offline, k.Failed, k.RolledBack, k.Unknown, k.AlreadyCurrent, k.Excluded)
+			fmt.Fprintf(c.out, "Stage devices: %d (%d verified, %d observing, %d installing, %d rebooting, %d offered, %d waiting, %d offline, %d failed, %d rolled back, %d no longer needed, %d unknown, %d already on it, %d can't take it)\n",
+				k.Size, k.Verified, k.Observing, k.Downloading+k.Installing, k.AwaitingReboot, k.Pending, k.Waiting, k.Offline, k.Failed, k.RolledBack, k.Cancelled, k.Unknown, k.AlreadyCurrent, k.Excluded)
 			if !p.Final {
 				fmt.Fprintf(c.out, "Gates to go past %d%%:\n", p.Percent)
 				for _, g := range p.Gates {

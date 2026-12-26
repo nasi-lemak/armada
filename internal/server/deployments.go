@@ -473,6 +473,14 @@ func (s *Server) deploymentOp(ctx context.Context, id, op string, req api.Deploy
 		retried = n
 	}
 	if op == "abort" || op == "complete" {
+		// A device that has started finishes and reports how it ended.
+		why := "the rollout was stopped before the device started installing it"
+		if op == "complete" {
+			why = "the rollout was closed before the device started installing it"
+		}
+		if _, err := s.store.CancelPendingUpdates(ctx, d.ID, why, now); err != nil {
+			return internal(err)
+		}
 		s.stageCutoffs.Delete(d.ID)
 	}
 	saved := *d
@@ -520,7 +528,7 @@ const blockedPrefix = "blocked: "
 func finishedItself(d *api.Deployment, c api.CohortStats) bool {
 	return d.Strategy.CompleteWhenFinished && d.Status == api.DeploymentRunning &&
 		d.StageIndex >= len(d.Strategy.Stages)-1 && c.Size > 0 &&
-		c.Finished()+c.AlreadyCurrent+c.Excluded == c.Size
+		c.Finished()+c.AlreadyCurrent+c.Excluded+c.Cancelled == c.Size
 }
 
 func (s *Server) evaluateDeployment(ctx context.Context, d *api.Deployment, now time.Time) error {

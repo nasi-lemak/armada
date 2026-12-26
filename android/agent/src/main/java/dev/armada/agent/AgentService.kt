@@ -94,8 +94,11 @@ class AgentService : Service() {
                 return
             } catch (e: ApiException) {
                 if (e.status == 404) {
+                    // An older server, or for a moment a proxy whose server
+                    // is away: look again now and then.
                     Log.i(Agent.TAG, "server does not support push; actions run at the next heartbeat")
-                    return
+                    if (!sleepQuietly(600)) return
+                    continue
                 }
                 if (!sleepQuietly(backoffSec)) return
                 backoffSec = min(backoffSec * 2, 300)

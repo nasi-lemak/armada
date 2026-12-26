@@ -52,7 +52,12 @@ var backupFiles = []string{"armada.db", "signing.key", "license.key", "secrets.k
 // RestoreBackup extracts a backup into dataDir, which must be empty or not
 // exist yet, and checks it. If anything fails, what was written is removed.
 func RestoreBackup(archive io.Reader, dataDir string) (*RestoreInfo, error) {
-	if entries, err := os.ReadDir(dataDir); err == nil && len(entries) > 0 {
+	marker := filepath.Join(dataDir, restoreMarker)
+	if _, err := os.Stat(marker); err == nil {
+		// An earlier restore was cut short: nothing in here is of use, and
+		// no server has run on it.
+		cleanDirExcept(dataDir, restoreMarker)
+	} else if entries, err := os.ReadDir(dataDir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s is not empty: restore into a new data directory (stop the server, move the old one aside)", dataDir)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -60,7 +65,18 @@ func RestoreBackup(archive io.Reader, dataDir string) (*RestoreInfo, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := writeFileDurable(marker, []byte("A backup is being restored into this folder. If no restore is running, it was interrupted: run it again.\n")); err != nil {
+		return nil, err
+	}
 	info, err := restoreInto(archive, dataDir)
+	if err == nil {
+		// Everything on disk first, then the marker goes.
+		if err = syncTree(dataDir); err == nil {
+			if err = os.Remove(marker); err == nil {
+				err = syncDir(dataDir)
+			}
+		}
+	}
 	if err != nil {
 		cleanDir(dataDir)
 		return nil, fmt.Errorf("%w (the partly restored files were removed)", err)
@@ -102,11 +118,28 @@ func VerifyBackup(archive io.Reader, tmpParent string) (*RestoreInfo, error) {
 	return restoreInto(archive, dir)
 }
 
-func cleanDir(dir string) {
+func cleanDir(dir string) { cleanDirExcept(dir, "") }
+
+func cleanDirExcept(dir, keep string) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		os.RemoveAll(filepath.Join(dir, e.Name()))
+		if e.Name() != keep {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
 	}
+}
+
+// syncTree flushes every file and folder under dir.
+func syncTree(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			return syncDir(p)
+		}
+		return syncFile(p)
+	})
 }
 
 func restoreInto(archive io.Reader, dir string) (*RestoreInfo, error) {

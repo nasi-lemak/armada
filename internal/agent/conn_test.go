@@ -11,10 +11,13 @@ func TestConnTracker(t *testing.T) {
 	if c.report() != nil {
 		t.Fatal("report before any failure")
 	}
-	c.failed(fmt.Errorf("heartbeat: %w", &HTTPError{Status: 503}))
-	if c.report() != nil {
-		t.Fatal("an HTTP error means the server was reached")
+	if c.failed(fmt.Errorf("heartbeat: %w", &HTTPError{Status: 503, Server: true})) || c.report() != nil {
+		t.Fatal("the server's own error means it was reached")
 	}
+	if !c.failed(&HTTPError{Status: 502, Message: "<html>bad gateway</html>"}) || c.report() == nil {
+		t.Fatal("a proxy's error means the server wasn't reached")
+	}
+	c.reached()
 	c.failed(errors.New("dial tcp: lookup fleet.example.com: no such host"))
 	c.failed(errors.New("dial tcp 10.0.0.1:443: i/o timeout"))
 	r := c.report()

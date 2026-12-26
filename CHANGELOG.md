@@ -25,6 +25,15 @@ verified and how.
 - Remote actions have leases, acknowledgements, expiry and an agent journal: a lost response is
   redelivered and runs once.
 - Alert notifications and event webhooks go through a durable outbox with backoff and dead letters.
+- Bad networks and crashes: a lost enrolment answer no longer spends the token and locks the device
+  out; error and sign-in pages from proxies are never taken for the server's answer; an interrupted
+  download resumes instead of failing the update; offers that a newer rollout replaced end as
+  `cancelled` instead of staying `pending`. **New update status:** `cancelled`.
+- Power cuts: the server confirms a change only once it is on disk, refuses to start without a key
+  its data depends on (it used to make a new one), and recognises an interrupted restore. Agents
+  flush what was installed before they report success.
+- A test fleet of real server and agent processes is killed at random behind a faulty network, in
+  every CI run and weekly with new seeds.
 - Agent self-updates run under a supervisor with A/B slots that rolls back a release that crashes,
   hangs or can't reach the server. (Fixed: with no `state_dir` in the config, the new version was
   never tried. The installers always write one.)

@@ -138,6 +138,8 @@ func (s *Store) deploymentStats(ctx context.Context, deploymentID string) (map[s
 			st.Failed += n
 		case api.UpdateRolledBack:
 			st.RolledBack += n
+		case api.UpdateCancelled:
+			st.Cancelled += n
 		}
 		st.Total += n
 		if done := st.Succeeded + st.Failed + st.RolledBack; done > 0 {
@@ -243,6 +245,18 @@ func (s *Store) ListDeviceUpdates(ctx context.Context, deploymentID, deviceID st
 func (s *Store) ResetFailedUpdates(ctx context.Context, deploymentID string) (int, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM device_updates WHERE deployment_id=? AND status IN (?,?)`,
 		deploymentID, api.UpdateFailed, api.UpdateRolledBack)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// CancelPendingUpdates settles the updates a deployment offered that no
+// device has started, when it ends. It returns how many there were.
+func (s *Store) CancelPendingUpdates(ctx context.Context, deploymentID, why string, now time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE device_updates SET status=?, message=?, updated_at=? WHERE deployment_id=? AND status=?`,
+		api.UpdateCancelled, why, ts(now), deploymentID, api.UpdatePending)
 	if err != nil {
 		return 0, err
 	}

@@ -1,0 +1,41 @@
+name: Chaos
+
+# A fleet under random faults (internal/chaostest), with seeds nobody chose.
+# CI runs one fixed seed for every change; this looks for the ones that
+# still find something. The seeds are in the log: run one again with
+#   ARMADA_CHAOS_SEED=N go test -run TestFleetSurvivesChaos -v ./internal/chaostest
+on:
+  schedule:
+    - cron: "47 3 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    name: random seeds
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Twenty seeds, a minute each
+        run: |
+          go test -c -o /tmp/chaos.test ./internal/chaostest
+          cd internal/chaostest
+          failed=0
+          first=$((RANDOM * 32768 + RANDOM))
+          for i in $(seq 0 19); do
+            seed=$((first + i))
+            if ARMADA_CHAOS_SEED=$seed ARMADA_CHAOS_TIME=60s /tmp/chaos.test -test.run TestFleetSurvivesChaos -test.v > /tmp/chaos.log 2>&1; then
+              echo "seed $seed ok: $(grep -o 'agents started again.*' /tmp/chaos.log)"
+            else
+              failed=1
+              echo "::error::seed $seed failed"
+              cat /tmp/chaos.log
+            fi
+          done
+          exit $failed

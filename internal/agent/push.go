@@ -13,19 +13,33 @@ import (
 // may hold it for less (its -push-hold), never more.
 const pushHold = 50 * time.Second
 
+// pushUnsupportedRetry is how long after a 404 to try the long-poll again.
+var pushUnsupportedRetry = 10 * time.Minute
+
 // pushLoop keeps one long-poll request open so the server can wake this
 // device at once: when the request returns with wake=true the agent checks
 // in immediately instead of at the next heartbeat.
 func (a *Agent) pushLoop(ctx context.Context) {
 	backoff := 5 * time.Second
+	unsupported := false
 	for ctx.Err() == nil {
 		wake, err := a.client.wait(ctx, pushHold)
 		switch {
 		case ctx.Err() != nil:
 			return
 		case IsStatus(err, http.StatusNotFound):
-			a.log.Info("server does not support push; actions run at the next heartbeat")
-			return
+			// An older server, or for a moment a proxy whose server is away:
+			// look again now and then rather than do without until a restart.
+			if !unsupported {
+				a.log.Info("server does not support push; actions run at the next heartbeat")
+				unsupported = true
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(jitter(pushUnsupportedRetry)):
+			}
+			continue
 		case err != nil:
 			// Server restarting or network down: heartbeats carry on regardless.
 			a.log.Debug("push connection lost", "err", err, "retry_in", backoff)
@@ -37,7 +51,7 @@ func (a *Agent) pushLoop(ctx context.Context) {
 			backoff = min(backoff*2, 5*time.Minute)
 			continue
 		}
-		backoff = 5 * time.Second
+		backoff, unsupported = 5*time.Second, false
 		if wake {
 			select {
 			case a.wake <- struct{}{}:

@@ -322,6 +322,7 @@ function progressionView(p) {
   const c = p.cohort;
   const parts = [['verified', c.verified], ['observing', c.observing], ['installing', c.downloading + c.installing], ['rebooting', c.awaiting_reboot],
     ['offered', c.pending], ['waiting for check-in', c.waiting], ['offline', c.offline], ['failed', c.failed], ['rolled back', c.rolled_back],
+    ['no longer needed', c.cancelled],
     ['unknown', c.unknown], ['already on it', c.already_current], ['can\'t take it', c.excluded]].filter(([, n]) => n);
   return h('div', { class: 'mt' },
     h('h2', {}, p.final ? 'Final stage' : `Evidence to go past ${p.percent}%`),

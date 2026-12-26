@@ -389,6 +389,18 @@ Status: partly done.
 - Blocked on the owner: the versioning/deprecation policy (a proposal is in CHANGELOG.md).
 - Regression pass and final audit: done ([final-audit.md](final-audit.md)).
 
+## M — Maturity before hardware
+
+A second programme (2026-12-26): everything that can be proven without physical hardware.
+
+| ID | Item | Status |
+|---|---|---|
+| M0-1 | Bad networks, crashes and power cuts: enrolment, reports, downloads, self-update, server commits, keys, restore | done |
+| M0-2 | Full and read-only disks, damaged files, wrong clocks, expired credentials and certificates, reconnection storms, partial and conflicting operations | in progress |
+| M1 | Operator experience, audited in a running dashboard with a realistic fleet | todo |
+| M2 | Incident management and troubleshooting | todo |
+| M3 | Deployment safety and operator confidence | todo |
+
 ## Needs the owner
 
 - Versioning and deprecation policy (a promise to users): a proposal is at the top of

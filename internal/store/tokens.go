@@ -201,6 +201,42 @@ type EnrollOptions struct {
 	// are applied). If it returns true the registration is claimed, in the
 	// same transaction, so each is used once.
 	ApplyRegistration func(*api.Registration, *api.Device, *api.EnrollmentToken) bool
+	// Attempt, if set, names this enrollment (a hash of the device's secret
+	// for it and the token). If it was made before, the device it made is
+	// kept: d.ID becomes that device's, and nothing else changes. KeyHash
+	// is the hash of the key a device with that ID got; a device whose key
+	// has changed since can't be enrolled this way again.
+	Attempt string
+	KeyHash func(deviceID string) string
+}
+
+// enrolledBefore looks for the device an earlier try at the same
+// enrollment made, and reports whether there is one.
+func enrolledBefore(ctx context.Context, tx *sql.Tx, d *api.Device, hwKey string, o EnrollOptions) (bool, error) {
+	var id, keyHash, oldHW string
+	var enrolled, seen int64
+	err := tx.QueryRowContext(ctx, `SELECT id, key_hash, hw_key, enrolled_at, last_seen_at FROM devices WHERE enroll_attempt=?`, o.Attempt).
+		Scan(&id, &keyHash, &oldHW, &enrolled, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if keyHash != o.KeyHash(id) {
+		return false, ErrTokenInvalid
+	}
+	if hwKey != oldHW {
+		// Android makes a new hardware key for each try. It replaces the
+		// earlier one only while no device has used that.
+		if hwKey == "" || seen != enrolled {
+			return false, ErrTokenInvalid
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE devices SET hw_key=?, attestation=? WHERE id=?`, hwKey, mustJSON(d.Attestation), id); err != nil {
+			return false, err
+		}
+	}
+	d.ID = id
+	return true, nil
 }
 
 func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, keyHash, hwKey string, now time.Time, opts ...EnrollOptions) error {
@@ -210,6 +246,18 @@ func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, key
 		return err
 	}
 	defer tx.Rollback()
+	attempt := ""
+	for _, o := range opts {
+		if o.Attempt == "" {
+			continue
+		}
+		if again, err := enrolledBefore(ctx, tx, d, hwKey, o); err != nil {
+			return err
+		} else if again {
+			return tx.Commit()
+		}
+		attempt, keyHash = o.Attempt, o.KeyHash(d.ID)
+	}
 	t, err := scanToken(tx.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM enrollment_tokens WHERE token_hash=?`, tokenHash))
 	if errors.Is(err, ErrNotFound) {
 		return ErrTokenInvalid
@@ -268,9 +316,9 @@ func (s *Store) Enroll(ctx context.Context, tokenHash string, d *api.Device, key
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (`+deviceCols+`, key_hash, hw_key, enroll_attempt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Name, d.Channel, mustJSON(d.Labels), mustJSON(d.Info), mustJSON(d.Metrics), mustJSON(d.Packages),
-		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), attestation, boolInt(d.LicenseRevoked), "[]", d.ParentID, d.Lifecycle, lifeInfo, inventoryJSON(d.Inventory), tsOrZero(d.CustomerSince), "", keyHash, hwKey); err != nil {
+		d.AgentStatus, ts(d.EnrolledAt), ts(d.LastSeenAt), attestation, boolInt(d.LicenseRevoked), "[]", d.ParentID, d.Lifecycle, lifeInfo, inventoryJSON(d.Inventory), tsOrZero(d.CustomerSince), "", keyHash, hwKey, attempt); err != nil {
 		return err
 	}
 	return tx.Commit()
