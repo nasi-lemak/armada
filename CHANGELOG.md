@@ -31,6 +31,7 @@ verified and how.
 - **A page says when it is no longer up to date**: if the server can't be reached, what is on the
   screen stays, with the time it is from, and it catches up by itself. A page that didn't load says
   so and offers to try again; a link to something that is gone says that.
+- `armadactl incidents KEY` shows one incident; `--note` adds to its notes.
 - Webhooks and certificate renewal policies can be edited; seldom-used forms are folded away.
 - Customer accounts no longer see choices, links and advice that aren't for them.
 - `tools/demofleet` fills a test server with a realistic fleet.

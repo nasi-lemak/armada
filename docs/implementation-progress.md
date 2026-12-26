@@ -20,6 +20,9 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
   pending. A real fault, not the test's: `disk.Rename` retries, `TestRenameOverAnOpenFile`, and
   `TestSupervisorRecordCannotBeSaved` covers a record that can't be written at all.
 
+- `armadactl incidents KEY` shows one incident and adds notes; tried against a server with 136
+  simulated devices, and covered by `TestIncidentCommand`.
+
 ### 2026-12-26 — M3 Deployment safety: review first
 
 - **Audit:** rollouts were staged and gated, but the form started one without showing whom it hits; an

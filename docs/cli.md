@@ -67,6 +67,8 @@ armadactl deployments list|get|approve|pause|resume|advance|retry|complete|abort
 armadactl deployments advance <id> --override --reason "bench-tested by QA"   (admin; logged)
 armadactl events [--device ID] [--deployment ID] [--type T,prefix.*] [--actor WHO|system]
                  [--search TEXT] [--since 2026-11-01] [--until 2026-11-30] [--limit N] [--csv]
+armadactl incidents | incidents --ack <key> [--note N]
+armadactl incidents <key or alert id> [--note TEXT [--share]]   # one incident; add a note
 armadactl alerts [--firing] | alerts ack <id> [--note N] | alerts unack <id>
 armadactl freezes list | create --reason "..." [--label K=V] [--channel C] [--group G] [--device ID] [--for 4h] | lift <id>
 armadactl notifications list [--status pending|delivered|dead] [--channel ID] | show <id> | retry <id>

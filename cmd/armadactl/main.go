@@ -287,6 +287,9 @@ Maintenance (alerts held and updates paused for the covered devices):
                                              storage worn out, too hot; soonest first
   incidents [--ack KEY [--note TEXT]]        firing alerts grouped by cause (a site outage with its devices,
                                              one problem on many devices); --ack acknowledges a whole incident
+  incidents KEY|ALERT-ID [--note TEXT [--share]]
+                                             one incident: devices, what they share, what changed before,
+                                             notes; --note adds one (--share: the customer sees it too)
   doctor [--strict] [--quiet]                the setup check (admin): backups, TLS, admin token, alert rules,
                                              2FA, old agents; exits non-zero on problems (--strict: on warnings too)
   offboard plan --label K=V [--retire]       what offboarding a customer removes (admin)
