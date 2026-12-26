@@ -147,9 +147,10 @@ func TestActionLostResponseRedelivered(t *testing.T) {
 func TestActionDuplicateDeliveryRunsOnce(t *testing.T) {
 	h, f := newFaultyHarness(t)
 	a := actionAgent(t, h, t.TempDir())
-	log := filepath.Join(t.TempDir(), "ran")
-	// Slow enough that it is still running when it arrives again.
-	act := h.action(a.DeviceID(), api.CreateActionRequest{Type: api.ActionExec, Args: []string{"/bin/sh", "-c", "sleep 0.3; echo x >> " + log}})
+	log, finish := filepath.Join(t.TempDir(), "ran"), filepath.Join(t.TempDir(), "finish")
+	// Still running when it arrives again: it ends when told to.
+	act := h.action(a.DeviceID(), api.CreateActionRequest{Type: api.ActionExec, Args: []string{"/bin/sh", "-c",
+		"until [ -e " + finish + " ]; do sleep 0.02; done; echo x >> " + log}})
 	f.block("/agent/actions/ack", 1)
 	if err := a.CheckIn(context.Background()); err != nil {
 		t.Fatal(err)
@@ -158,7 +159,13 @@ func TestActionDuplicateDeliveryRunsOnce(t *testing.T) {
 	if got := h.getAction(a.DeviceID(), act.ID); got.Status != api.ActionSent {
 		t.Fatalf("acknowledged although the ack was lost: %+v", got)
 	}
-	checkIn(t, a) // handed out again while running; acknowledged now
+	// Handed out again while running; acknowledged now.
+	if err := a.CheckIn(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(finish, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	a.Wait()
 	checkIn(t, a)
 	got := h.getAction(a.DeviceID(), act.ID)

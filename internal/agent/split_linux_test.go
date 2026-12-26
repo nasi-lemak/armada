@@ -602,7 +602,15 @@ func TestSplitStopsCommands(t *testing.T) {
 	busy, stop := context.WithCancel(t.Context())
 	defer stop()
 	for range maxHelperRequests {
-		go e.exec(busy, []string{"sleep", "30"})
+		go func() {
+			// The probe below may have the last place for a moment.
+			for busy.Err() == nil {
+				if _, _, err := e.exec(busy, []string{"sleep", "30"}); err == nil || !strings.Contains(err.Error(), "too many") {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}()
 	}
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, _, err := e.exec(t.Context(), []string{"true"}); err != nil {
