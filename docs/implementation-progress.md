@@ -9,6 +9,20 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-26 — M3 Deployment safety: review first
+
+- **Audit:** rollouts were staged and gated, but the form started one without showing whom it hits; an
+  empty target meant everyone without saying so; device IDs were typed; undoing one was left to the
+  reader. Configuration changes went to every device at once with no preview at all.
+- **Now:** rollouts and configuration changes end in a review (`preview.go`, `configpreview.go`,
+  `rolloutform.js`); a rollout is refused when other devices match by the time it starts; going back
+  is one button.
+- **Found on the way:** a configuration template that failed for a device made the server leave that
+  item out of what the device should have, so **the agent removed its files**. One wrong field could
+  have done that to a whole fleet. Such devices now keep what they have.
+- **Tests:** `TestPreviewChecks`, `TestConfigPreview` (devices then do what the preview said), smoke
+  test for both forms. Removing each safeguard makes its test fail.
+
 ### 2026-12-26 — M2 Incidents: what they share, what changed, notes
 
 - **Audit:** grouping, acknowledgement, escalation, maintenance holds, runbooks and a device timeline

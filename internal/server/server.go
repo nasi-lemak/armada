@@ -920,6 +920,7 @@ func (s *Server) Handler() http.Handler {
 	viewer(fleetOnly, "GET /api/v1/config-profiles", s.handleListConfigProfiles)
 	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}", s.handleGetConfigProfile)
 	operator(fleetOnly, "POST /api/v1/config-profiles", s.handlePutConfigProfile)
+	operator(fleetOnly, "POST /api/v1/config-profiles/preview", s.handlePreviewConfigProfile)
 	operator(fleetOnly, "PUT /api/v1/config-profiles/{id}", s.handlePutConfigProfile)
 	operator(fleetOnly, "DELETE /api/v1/config-profiles/{id}", s.handleDeleteConfigProfile)
 	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}/versions", s.handleListConfigVersions)

@@ -32,6 +32,13 @@ shows how many devices have applied each profile, are still pending, or failed.
 - Content can be a template filled in per device: `{{.Device.Name}}`, `{{.Device.ID}}`,
   `{{.Device.Channel}}`, `{{index .Device.Labels "site"}}`, `{{.Device.Info.Hostname}}`.
 
+  A profile with a field that doesn't exist isn't saved. If the content can't be filled in for one
+  device (`slice` of a label it doesn't have, say), that device keeps what it has and shows the error.
+
+**Before saving**, the dashboard shows a review: how many devices get, change or lose configuration,
+where another profile wins, and what changes in the profile. Disabling, deleting and restoring say
+the same first.
+
 **Which profile applies.** When several enabled profiles of the same kind and target match a device,
 the highest `priority` wins (then the most recently changed). Profiles are not merged, so give a
 site- or customer-specific profile a higher priority than the fleet-wide one.
@@ -55,6 +62,7 @@ Manage them in the dashboard, or keep them in version control and apply them wit
 ```
 
 ```bash
+armadactl config apply -f profiles.json --dry-run   # which devices would change, and how
 armadactl config apply -f profiles.json   # creates or updates by name
 armadactl config list
 ```

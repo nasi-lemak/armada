@@ -202,6 +202,7 @@ func (c *cli) config(verb string, args []string) error {
 	case "apply":
 		fs := flag.NewFlagSet("config apply", flag.ContinueOnError)
 		file := fs.String("f", "", "")
+		dryRun := fs.Bool("dry-run", false, "")
 		pos, err := parse(fs, args)
 		if err != nil {
 			return err
@@ -210,9 +211,9 @@ func (c *cli) config(verb string, args []string) error {
 			*file = pos[0]
 		}
 		if *file == "" {
-			return errors.New("usage: armadactl config apply -f profile.json")
+			return errors.New("usage: armadactl config apply -f profile.json [--dry-run]")
 		}
-		return c.applyProfiles(*file)
+		return c.applyProfiles(*file, *dryRun)
 	case "delete", "rm":
 		p, err := c.findProfile(args)
 		if err != nil {
@@ -251,9 +252,27 @@ func (c *cli) findProfile(args []string) (*api.ConfigProfile, error) {
 	return nil, fmt.Errorf("no profile %q", args[0])
 }
 
+// previewProfile prints what saving a profile would do.
+func (c *cli) previewProfile(p api.ConfigProfile) error {
+	var pv api.ConfigPreview
+	if err := c.do("POST", "/api/v1/config-profiles/preview", api.ConfigPreviewRequest{Profile: p}, &pv); err != nil {
+		return err
+	}
+	if c.json {
+		return c.printJSON(pv)
+	}
+	fmt.Fprintf(c.out, "%s: for %d devices; %d would get it, %d change, %d lose it, %d stay as they are\n", p.Name, pv.Matched, pv.Apply, pv.Change, pv.Remove, pv.Same)
+	c.printChecks(pv.Checks)
+	if pv.Diff != "" {
+		fmt.Fprint(c.out, pv.Diff)
+	}
+	fmt.Fprintln(c.out, "(dry run: nothing was saved)")
+	return nil
+}
+
 // applyProfiles creates or updates (by name) the profiles in a JSON file
 // holding one profile or a list.
-func (c *cli) applyProfiles(path string) error {
+func (c *cli) applyProfiles(path string, dryRun bool) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -295,7 +314,14 @@ func (c *cli) applyProfiles(path string) error {
 		for _, e := range existing {
 			if strings.EqualFold(e.Name, p.Name) {
 				method, target, verb = "PUT", "/api/v1/config-profiles/"+url.PathEscape(e.ID), "updated"
+				p.ID = e.ID
 			}
+		}
+		if dryRun {
+			if err := c.previewProfile(p); err != nil {
+				return fmt.Errorf("%s: %w", p.Name, err)
+			}
+			continue
 		}
 		var out api.ConfigProfile
 		if err := c.do(method, target, p, &out); err != nil {

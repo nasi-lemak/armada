@@ -45,6 +45,11 @@ verified and how.
   (`expect` in the API). `armadactl … --dry-run` shows the same.
 - Devices are chosen by name, or on the device list; new rollouts from the dashboard watch each
   device for 5 minutes before counting it as good.
+- **A configuration template that couldn't be filled in removed the files a device already had.** The
+  device now keeps them and reports the error, and a field that doesn't exist can't be saved.
+- Configuration changes are reviewed before they are saved: which devices get, change or lose it,
+  and where another profile wins (`config apply --dry-run` too). Scheduled actions show how many
+  devices match while they are written; **Update these** on the overview opens a filled-in rollout.
 - **Go back to …** on a rollout puts its devices on the version they came from, step by step.
 - Rollout stages advance on evidence (verified installs, completion, failure, rollback and offline
   limits), not soak time alone; deployments follow an explicit state machine; freezes and

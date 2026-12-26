@@ -720,6 +720,23 @@ async function visit(page, who, hash, expectHeading) {
   const hist = await admin.textContent('section[aria-labelledby="history-h"]');
   if (!hist.includes('created') || !hist.includes('+url = https://shop.example')) fail(`profile history: ${hist.slice(0, 300)}`);
   for (const p of await a11y.check(admin, 'admin #/config history')) fail('accessibility: ' + p);
+  // Changing a profile: nothing is saved before its review says who changes and how.
+  await admin.click('#view tr:has-text("Kiosk settings") button:has-text("Edit")');
+  const wasContent = await admin.inputValue('#view textarea[aria-label="Content"]');
+  await admin.fill('#view textarea[aria-label="Content"]', wasContent + 'volume = 5\n');
+  await admin.click('#view button:text-is("Review")');
+  await admin.waitForSelector('#config-review-h', { timeout: 5000 }).catch(e => fail('no configuration review' + why(e)));
+  const cfgReview = await admin.textContent('section[aria-labelledby="config-review-h"]');
+  if (!cfgReview.includes('+volume = 5') || !/Save and change \d+ device/.test(cfgReview)) fail(`configuration review: ${cfgReview.slice(0, 400)}`);
+  for (const p of await a11y.check(admin, 'admin #/config review')) fail('accessibility: ' + p);
+  const kioskProfile = async () => (await api('GET', '/api/v1/config-profiles')).find(p => p.name === 'Kiosk settings');
+  if ((await kioskProfile()).files[0].content !== wasContent) fail('a profile was saved before its review');
+  await admin.fill('#view textarea[aria-label="Content"]', wasContent + 'volume = 6\n');
+  if (await admin.isVisible('#view button:has-text("Save and change")')) fail('a changed profile can be saved without a new review');
+  await admin.click('#view button:text-is("Review")');
+  await admin.click('#view button:has-text("Save and change")', { timeout: 5000 }).catch(e => fail('no save after the review' + why(e)));
+  await admin.waitForFunction(() => !document.querySelector('#config-review-h')?.offsetParent, null, { timeout: 5000 }).catch(e => fail('the profile did not save' + why(e)));
+  if (!(await kioskProfile()).files[0].content.includes('volume = 6')) fail('the reviewed profile was not saved');
 
   // Support bundle: one zip for the device (acme's has no live connection, so no logs are asked for).
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
@@ -748,6 +765,7 @@ async function visit(page, who, hash, expectHeading) {
   await admin.fill('input[aria-label="Name"]', 'Smoke nightly reboot');
   await admin.fill('input[aria-label="Device labels"]', 'customer=acme');
   await admin.fill('input[aria-label="Time zone"]', 'Asia/Singapore');
+  await admin.waitForFunction(() => /1 device if it ran now/.test(document.querySelector('#view form .reach')?.textContent), null, { timeout: 5000 }).catch(e => fail('a scheduled action does not say which devices match' + why(e)));
   await admin.click('#view form button:has-text("Save")');
   await admin.waitForSelector('#view td:has-text("Smoke nightly reboot")', { timeout: 5000 }).catch(e => fail('scheduled action not listed' + why(e)));
   await admin.click('#view tr:has-text("Smoke nightly reboot") button:has-text("Run now")');
@@ -808,7 +826,7 @@ async function visit(page, who, hash, expectHeading) {
   for (const p of await a11y.check(admin, 'admin overview with forecasts')) fail('accessibility: ' + p);
   if (process.env.ARMADA_SHOTS) await admin.locator('.insight[data-insight="forecasts"]').screenshot({ path: process.env.ARMADA_SHOTS + '/forecasts.png' });
   await admin.unroute('**/api/v1/forecasts');
-  // A newer myapp: acme's devices are behind, and one click rolls it out to them.
+  // A newer myapp: acme's devices are behind; Update these fills in a rollout to them.
   const form = new FormData();
   form.append('package', 'myapp');
   form.append('version', '1.1.0');
@@ -816,11 +834,15 @@ async function visit(page, who, hash, expectHeading) {
   const up = await fetch(base + '/api/v1/releases', { method: 'POST', headers: { Authorization: 'Bearer ' + adminToken }, body: form });
   if (up.status !== 201) fail(`release upload: ${up.status}`);
   await admin.reload();
-  await admin.waitForSelector('.insight[data-insight="software"] button:has-text("Update these")', { timeout: 8000 }).catch(e => fail('no Update these button' + why(e)));
+  await admin.waitForSelector('.insight[data-insight="software"] a:has-text("Update these")', { timeout: 8000 }).catch(e => fail('no Update these button' + why(e)));
   await Promise.all([
-    admin.waitForURL(u => new URL(u).hash.startsWith('#/deployments'), { timeout: 5000 }),
-    admin.click('.insight[data-insight="software"] button:has-text("Update these")'),
-  ]).catch(e => fail('Update these did not start a rollout' + why(e)));
+    admin.waitForURL(u => new URL(u).hash.startsWith('#/deployments?'), { timeout: 5000 }),
+    admin.click('.insight[data-insight="software"] a:has-text("Update these")'),
+  ]).catch(e => fail('Update these did not open the rollout form' + why(e)));
+  await admin.waitForSelector('#view .chips .chip:has-text("acme")', { timeout: 5000 }).catch(e => fail('Update these: devices not filled in' + why(e)));
+  await admin.click('#view button:text-is("Review")');
+  await admin.click('#view button:has-text("Start rollout to")', { timeout: 5000 }).catch(e => fail('Update these: no start' + why(e)));
+  await admin.waitForFunction(() => /^#\/deployments\/dep_/.test(location.hash), null, { timeout: 5000 }).catch(e => fail('Update these did not start a rollout' + why(e)));
   const catchUp = (await api('GET', '/api/v1/deployments')).find(d => d.name.startsWith('Catch up myapp 1.1.0'));
   if (!catchUp || !catchUp.selector.device_ids || catchUp.selector.device_ids.length < 1) fail(`catch-up rollout: ${JSON.stringify(catchUp)}`);
   // Its page shows the evidence each stage needs before it can advance.

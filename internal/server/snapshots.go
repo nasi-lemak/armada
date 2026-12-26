@@ -445,7 +445,7 @@ func (s *Server) planConfig(ctx context.Context, plan *api.RestorePlan, sn *api.
 	if err != nil {
 		return err
 	}
-	desired, err := s.desiredConfig(ctx, d, profiles)
+	desired, _, err := s.desiredConfig(ctx, d, profiles)
 	if err != nil {
 		return err
 	}

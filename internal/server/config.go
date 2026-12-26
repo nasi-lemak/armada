@@ -88,6 +88,10 @@ func validateConfigProfile(p *api.ConfigProfile) error {
 				if _, err := parseConfigTemplate(f.Name, f.Content); err != nil {
 					return fmt.Errorf("file %q: %v", f.Name, err)
 				}
+				// A field no device has is a typo, whatever the device.
+				if _, err := renderConfig(&api.ConfigProfile{Kind: api.ConfigFiles, Files: []api.ConfigFile{*f}}, &api.Device{Labels: map[string]string{}}); err != nil && strings.Contains(err.Error(), "can't evaluate field") {
+					return fmt.Errorf("file %v", err)
+				}
 			}
 			size += len(f.Content)
 		}
@@ -229,24 +233,32 @@ func renderConfig(p *api.ConfigProfile, dev *api.Device) (api.ConfigItem, error)
 	return it, nil
 }
 
-// desiredConfig renders everything a device should have.
-func (s *Server) desiredConfig(ctx context.Context, dev *api.Device, profiles []*api.ConfigProfile) (map[string]api.ConfigItem, error) {
+// brokenConfig is a profile that can't be filled in for a device.
+type brokenConfig struct {
+	profile *api.ConfigProfile
+	why     string
+}
+
+// desiredConfig renders everything a device should have. What can't be filled
+// in for it is returned apart: the device keeps what it has for those keys.
+func (s *Server) desiredConfig(ctx context.Context, dev *api.Device, profiles []*api.ConfigProfile) (map[string]api.ConfigItem, map[string]brokenConfig, error) {
 	if profiles == nil {
 		var err error
 		if profiles, err = s.store.ListConfigProfiles(ctx); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	out := map[string]api.ConfigItem{}
+	out, broken := map[string]api.ConfigItem{}, map[string]brokenConfig{}
 	for k, p := range winningProfiles(profiles, dev) {
 		it, err := renderConfig(p, dev)
 		if err != nil {
 			s.log.Warn("config profile does not render for device", "profile", p.Name, "device", dev.ID, "err", err)
+			broken[k] = brokenConfig{p, err.Error()}
 			continue
 		}
 		out[k] = it
 	}
-	return out, nil
+	return out, broken, nil
 }
 
 // configRetryAfter is how long a failed item waits before being resent.
@@ -293,7 +305,7 @@ func (s *Server) syncConfig(ctx context.Context, dev *api.Device, reported []api
 			s.event(ctx, "config.drifted", dev.ID, "", fmt.Sprintf("%s: configuration %s %s; %s", dev.Name, r.Key, truncate(r.Message, 300), what))
 		}
 	}
-	desired, err := s.desiredConfig(ctx, dev, profiles)
+	desired, broken, err := s.desiredConfig(ctx, dev, profiles)
 	if err != nil {
 		return nil, err
 	}
@@ -318,8 +330,10 @@ func (s *Server) syncConfig(ctx context.Context, dev *api.Device, reported []api
 			changed = true
 		}
 	}
-	for k := range have {
-		if _, ok := desired[k]; !ok {
+	for k, r := range have {
+		if _, ok := broken[k]; ok {
+			sync.Desired[k] = r.Hash // left out, the agent would remove it
+		} else if _, ok := desired[k]; !ok {
 			changed = true // the agent should remove it
 		}
 	}
@@ -373,7 +387,7 @@ func (s *Server) deviceConfigView(ctx context.Context, dev *api.Device, profiles
 	if err != nil {
 		return nil, err
 	}
-	desired, err := s.desiredConfig(ctx, dev, profiles)
+	desired, broken, err := s.desiredConfig(ctx, dev, profiles)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +407,14 @@ func (s *Server) deviceConfigView(ctx context.Context, dev *api.Device, profiles
 		}
 		out = append(out, v)
 	}
+	for k, b := range broken {
+		out = append(out, DeviceConfigView{Key: k, ProfileID: b.profile.ID, ProfileName: b.profile.Name, Status: api.ConfigFailed,
+			Message: "the profile can't be filled in for this device, so nothing changes here: " + b.why})
+	}
 	for k, st := range have {
+		if _, ok := broken[k]; ok {
+			continue
+		}
 		if _, ok := desired[k]; !ok {
 			out = append(out, DeviceConfigView{Key: k, Status: "removing", UpdatedAt: st.UpdatedAt})
 		}

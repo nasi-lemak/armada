@@ -64,6 +64,47 @@ type ConfigProfileDiff struct {
 	Diff string `json:"diff"`
 }
 
+// ConfigPreviewRequest asks what saving a profile would change; with an ID,
+// what saving it over that profile would, or with Delete, deleting it.
+type ConfigPreviewRequest struct {
+	Profile ConfigProfile `json:"profile"`
+	Delete  bool          `json:"delete,omitempty"`
+}
+
+// What a configuration change does on a device.
+const (
+	ConfigPreviewApply  = "apply"  // gets configuration it doesn't have
+	ConfigPreviewChange = "change" // gets different configuration
+	ConfigPreviewRemove = "remove" // loses it
+	ConfigPreviewError  = "error"  // the profile can't be filled in for it
+)
+
+// ConfigPreview is what a change to a configuration profile would do.
+type ConfigPreview struct {
+	Matched int `json:"matched"` // devices the profile is for
+	Apply   int `json:"apply"`
+	Change  int `json:"change"`
+	Remove  int `json:"remove"`
+	Same    int `json:"same"`   // have the profile and see no difference
+	Broken  int `json:"broken"` // can't be filled in there
+	// WholeFleet: nothing limits which devices it is for.
+	WholeFleet bool              `json:"whole_fleet,omitempty"`
+	Checks     []PreviewCheck    `json:"checks"`
+	Customers  []PreviewCustomer `json:"customers,omitempty"` // devices that change, by customer
+	Diff       string            `json:"diff,omitempty"`      // against the saved profile
+	// Devices that change, at most 2000.
+	Devices []ConfigPreviewDevice `json:"devices"`
+}
+
+// ConfigPreviewDevice is one device a configuration change touches.
+type ConfigPreviewDevice struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Key     string `json:"key"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 // Drift settings.
 const (
 	DriftRestore = "restore"

@@ -89,6 +89,29 @@ async function viewSchedules(root) {
   const dayBoxes = WEEKDAYS.map(d => h('input', { type: 'checkbox', value: d, 'aria-label': d }));
   const holdIn = h('input', { type: 'number', min: '0', max: '1440', value: '30', 'aria-label': 'Hold alerts (minutes)' });
   const enabledIn = h('input', { type: 'checkbox', checked: true });
+  // Which devices it would run on now, worked out as the form changes.
+  const reach = h('p', { class: 'reach', role: 'status' });
+  let reachTimer, reachSeq = 0;
+  const syncReach = () => {
+    clearTimeout(reachTimer);
+    const mine = ++reachSeq;
+    reachTimer = setTimeout(async () => {
+      let labels;
+      try { labels = parseLabels(labelsIn.value); } catch { return replace(reach); }
+      const selector = { labels, channel: chanIn.value.trim() || undefined, group: groupIn.value || undefined, device_ids: editing ? editing.selector.device_ids : undefined };
+      const none = !Object.keys(labels).length && !selector.channel && !selector.group && !(selector.device_ids || []).length;
+      if (none && !allIn.checked) return replace(reach, 'Say which devices: labels, a channel, a group, or every device.');
+      if (opSel.value === 'exec' && !cmdIn.value.trim()) return replace(reach);
+      const b = await api('POST', '/api/v1/bulk', { operation: opSel.value, args: opArgs(), selector, all: allIn.checked, dry_run: true }).catch(e => ({ error: e.message }));
+      if (mine !== reachSeq) return;
+      if (b.error) return replace(reach, b.error);
+      const why = {};
+      for (const x of b.skipped) why[x.reason] = (why[x.reason] || 0) + 1;
+      replace(reach, h('strong', {}, (none ? 'Every device you can see: ' : '') + countOf(b.applied.length, 'device')), ' if it ran now',
+        b.applied.length ? ': ' + b.applied.slice(0, 5).map(x => x.name).join(', ') + (b.applied.length > 5 ? ` and ${b.applied.length - 5} more` : '') : '',
+        b.skipped.length ? h('div', { class: 'muted small' }, 'Skipped: ' + Object.entries(why).map(([r, k]) => `${k} ${r}`).join('; ')) : null);
+    }, 350);
+  };
   const formTitle = h('h2', {}, 'New scheduled action');
   let editing = null;
   opSel.addEventListener('change', syncOp);
@@ -111,10 +134,11 @@ async function viewSchedules(root) {
     holdIn.value = sa && sa.hold_alerts_minutes !== undefined ? sa.hold_alerts_minutes : 30;
     enabledIn.checked = sa ? sa.enabled : true;
     syncOp();
+    syncReach();
     formCard.classList.remove('hidden');
     nameIn.focus();
   };
-  const form = h('form', { class: 'stack', onsubmit: async e => {
+  const form = h('form', { class: 'stack', oninput: syncReach, onsubmit: async e => {
     e.preventDefault();
     let labels;
     try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
@@ -137,7 +161,7 @@ async function viewSchedules(root) {
     h('label', {}, 'Devices with labels', labelsIn), h('label', {}, 'Channel', chanIn), h('label', {}, 'In group', groupIn),
     h('label', {}, 'Time', atIn), h('label', {}, 'Time zone', tzIn),
     h('label', { title: 'A maintenance window on the devices from each run, so a reboot doesn\'t page anyone. 0: none.' }, 'Hold alerts (minutes)', holdIn)),
-  h('label', { class: 'check' }, allIn, 'Every device I can see (when no labels or channel are given)'),
+  h('label', { class: 'check' }, allIn, 'Every device I can see (when no labels or channel are given)'), reach,
   h('div', {}, h('div', { class: 'muted small' }, 'Days (none = every day)'),
     h('div', { class: 'chips' }, dayBoxes.map(b => h('label', { class: 'check chip' }, b, b.value[0].toUpperCase() + b.value.slice(1))))),
   h('label', { class: 'check' }, enabledIn, 'Enabled'),

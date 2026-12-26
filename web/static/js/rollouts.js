@@ -82,7 +82,7 @@ async function viewDeployments(root, query) {
   }
   await guard(refresh);
   const q = new URLSearchParams(query || '');
-  if (atLeast('operator') && (q.get('release') || q.get('ids') || q.get('undo'))) await form.open({ release: q.get('release'), ids: (q.get('ids') || '').split(',').filter(Boolean), undo: q.get('undo') });
+  if (atLeast('operator') && (q.get('release') || q.get('ids') || q.get('undo'))) await form.open({ release: q.get('release'), name: q.get('name'), ids: (q.get('ids') || '').split(',').filter(Boolean), undo: q.get('undo') });
   return refresh;
 }
 

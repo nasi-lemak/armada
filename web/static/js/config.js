@@ -25,7 +25,8 @@ async function viewConfig(root) {
         d.diff ? diffView(d.diff) : h('p', { class: 'muted' }, 'No changes.'));
     };
     const restore = v => async () => {
-      if (!confirm(`Make version ${v.version} of ${p.name} the current profile? Devices apply it within seconds. It is saved as a new version, so this can be undone too.`)) return;
+      const full = await guard(() => api('GET', `/api/v1/config-profiles/${p.id}/versions/${v.version}`));
+      if (!full || !await confirmed(`Make version ${v.version} of ${p.name} the current profile again`, { ...full.profile, id: p.id })) return;
       if (await guard(() => api('POST', `/api/v1/config-profiles/${p.id}/versions/${v.version}/restore`), `Version ${v.version} restored`)) { refresh(); showHistory(p); }
     };
     replace(historyCard, h('div', { class: 'btn-row' }, h('h2', { id: 'history-h' }, 'History of ' + p.name),
@@ -90,12 +91,12 @@ async function viewConfig(root) {
       h('div', { class: 'form-grid' }, h('label', {}, 'File name', name), h('label', {}, 'Mode', mode),
         h('label', { class: 'check', title: 'Use {{.Device.Name}}, {{.Device.ID}}, {{index .Device.Labels "site"}} in the content' }, tmpl, 'Fill in device values')),
       h('label', {}, 'Content', content),
-      h('div', {}, h('button', { class: 'btn small ghost', type: 'button', onclick: () => row.remove() }, 'Remove file')));
+      h('div', {}, h('button', { class: 'btn small ghost', type: 'button', onclick: () => { row.remove(); hideReview(); } }, 'Remove file')));
     row.read = () => ({ name: name.value.trim(), mode: mode.value.trim(), template: tmpl.checked, content: content.value });
     filesBox.append(row);
   };
   const filesFields = h('div', { class: 'stack' }, filesBox,
-    h('div', {}, h('button', { class: 'btn small', type: 'button', onclick: () => addFile() }, 'Add file')));
+    h('div', {}, h('button', { class: 'btn small', type: 'button', onclick: () => { addFile(); hideReview(); } }, 'Add file')));
   // android app
   const valuesIn = h('textarea', { rows: '6', class: 'mono', placeholder: '{"server_url": "https://api.example.com", "kiosk_mode": true, "max_items": 20}', 'aria-label': 'Values (JSON)' });
   const appFields = h('label', {}, 'Managed configuration (JSON: strings, numbers, booleans, string lists)', valuesIn);
@@ -122,9 +123,56 @@ async function viewConfig(root) {
   };
   kindIn.addEventListener('change', syncKind);
   const title = h('h2', {}, 'New profile');
-  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Save profile');
+  const buttons = h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Review'),
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => { reset(); form.close(); } }, 'Cancel'));
+  const review = h('section', { class: 'stack hidden', 'aria-labelledby': 'config-review-h', tabindex: '-1' });
+  const hideReview = () => { review.classList.add('hidden'); buttons.classList.remove('hidden'); };
+  // What a change does, in a few words: "3 get it, 2 lose it".
+  const impact = p => [p.apply && `${p.apply} get it`, p.change && `${p.change} change`, p.remove && `${p.remove} lose it`].filter(Boolean).join(', ');
+  const ask = (profile, del) => guard(() => api('POST', '/api/v1/config-profiles/preview', { profile, delete: del || undefined }));
+  // confirmed asks before a change made with one button, saying what it does.
+  const confirmed = async (what, profile, del) => {
+    const p = await ask(profile, del);
+    if (!p) return false;
+    const back = p.devices.filter(d => (d.reason || '').startsWith('goes back')).length;
+    return confirm(`${what}? ` + (impact(p) ? `Devices: ${impact(p)}${back ? ` (${back} to another profile's)` : ''}.` : 'No device changes.') + p.checks.filter(c => c.severity !== 'info').map(c => '\n\n' + c.title + '.').join(''));
+  };
+  const save = async body => {
+    const saved = await guard(() => editing ? api('PUT', '/api/v1/config-profiles/' + editing.id, body) : api('POST', '/api/v1/config-profiles', body),
+      'Saved. Connected devices apply it within seconds');
+    if (saved) { reset(); form.close(); refresh(); }
+  };
+  const OUTCOME = { apply: ['ok', 'gets it'], change: ['ok', 'changes'], remove: ['warn', 'loses it'], error: ['bad', 'can\'t'] };
+  const showReview = async body => {
+    const p = await ask({ ...body, id: editing ? editing.id : undefined });
+    if (!p) return;
+    const n = p.apply + p.change + p.remove;
+    if (!n && !p.checks.length) return save(body); // nothing to look at
+    const shown = p.devices.slice(0, 200), grave = p.checks.some(c => c.severity === 'critical');
+    const sure = h('input', { type: 'checkbox' });
+    const go = h('button', { class: 'btn primary', type: 'button', disabled: grave || undefined }, n ? `Save and change ${countOf(n, 'device')}` : 'Save');
+    sure.addEventListener('change', () => { go.disabled = !sure.checked; });
+    go.addEventListener('click', async () => { go.disabled = true; await save(body); go.disabled = false; });
+    replace(review, h('h3', { id: 'config-review-h' }, 'Review: ' + body.name),
+      h('dl', { class: 'kv' },
+        h('dt', {}, 'Devices'), h('dd', {}, (p.whole_fleet ? 'the whole fleet, ' : '') + (body.enabled ? `it is for ${countOf(p.matched, 'device')}: ` : 'disabled: ') + (impact(p) || 'nothing changes') + (p.same ? `, ${p.same} stay as they are` : '')),
+        reviewCustomers(p.customers)),
+      p.checks.length ? reviewChecks(p.checks) : null,
+      p.diff ? h('details', { open: !!editing || undefined }, h('summary', {}, 'What changes in the profile'), diffView(p.diff)) : null,
+      p.devices.length ? h('details', { open: p.devices.length <= 10 || undefined }, h('summary', {}, `Each device (${p.devices.length})`), table(['Device', 'Outcome', 'Why'], shown.map(d => h('tr', {},
+        h('td', {}, h('a', { href: '#/devices/' + d.id, target: '_blank' }, d.name)),
+        h('td', {}, h('span', { class: 'badge ' + OUTCOME[d.outcome][0] }, h('span', { class: 'dot ' + OUTCOME[d.outcome][0] }), OUTCOME[d.outcome][1])),
+        h('td', {}, d.reason || '')))), p.devices.length > shown.length ? h('p', { class: 'muted' }, `Showing ${shown.length} of ${p.devices.length}.`) : null) : null,
+      grave ? h('label', { class: 'check' }, sure, 'I have looked at this and want to save it anyway') : null,
+      h('div', { class: 'btn-row' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => { reset(); form.close(); } }, 'Cancel')));
+    review.classList.remove('hidden');
+    buttons.classList.add('hidden');
+    review.scrollIntoView({ block: 'nearest' });
+    review.focus({ preventScroll: true });
+  };
   const reset = () => {
     editing = null;
+    hideReview();
     title.textContent = 'New profile';
     nameIn.value = targetIn.value = labelsIn.value = chanIn.value = valuesIn.value = suStart.value = suEnd.value = agWin.value = '';
     prioIn.value = '0'; enabledIn.checked = true; agAuto.value = ''; kindIn.disabled = false; groupIn.value = ''; driftIn.value = 'restore';
@@ -150,7 +198,7 @@ async function viewConfig(root) {
   };
 
   const formCard = h('div', { class: 'card mb need-operator' }, title,
-      h('form', { class: 'stack', onsubmit: async e => {
+      h('form', { class: 'stack', oninput: hideReview, onsubmit: async e => {
         e.preventDefault();
         let labels;
         try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
@@ -168,16 +216,14 @@ async function viewConfig(root) {
           if (agAuto.value) body.agent.auto_update = agAuto.value === 'true';
         }
         if (editing) body.updated_at = editing.updated_at;
-        const saved = await guard(() => editing ? api('PUT', '/api/v1/config-profiles/' + editing.id, body) : api('POST', '/api/v1/config-profiles', body),
-          'Saved — connected devices apply it within seconds');
-        if (saved) { reset(); form.close(); refresh(); }
+        await showReview(body);
       } },
       h('div', { class: 'form-grid' }, h('label', {}, 'Name', nameIn), h('label', {}, 'Kind', kindIn), targetLabel,
         h('label', {}, 'Devices (labels)', labelsIn), h('label', {}, 'Channel', chanIn), h('label', {}, 'In group', groupIn),
         h('label', {}, 'Priority (higher wins)', prioIn), driftLabel, h('label', { class: 'check' }, enabledIn, 'Enabled')),
       filesFields, appFields, suFields, agentFields,
       h('p', { class: 'muted' }, 'When several profiles of the same kind and target match a device, the highest priority wins; they are not merged. Files only go into directories the device lists in managed_config, and a failed reload restores the previous files.'),
-      h('div', { class: 'btn-row' }, submit, h('button', { class: 'btn ghost', type: 'button', onclick: () => { reset(); form.close(); } }, 'Cancel'))));
+      buttons), review);
   const form = foldForm('New profile', formCard, 'need-operator');
   form.button.addEventListener('click', () => reset());
   append(root, pageHead('Configuration', 'Settings and files kept applied on matching devices', form.button), formCard, list, historyCard, driftCard);
@@ -185,7 +231,7 @@ async function viewConfig(root) {
 
   async function refresh() {
     const ps = await api('GET', '/api/v1/config-profiles');
-    const del = p => async () => { if (confirm(`Delete ${p.name}? Devices remove its configuration.`) && await guard(() => api('DELETE', '/api/v1/config-profiles/' + p.id), 'Profile deleted') !== undefined) refresh(); };
+    const del = p => async () => { if (await confirmed('Delete ' + p.name, { id: p.id }, true) && await guard(() => api('DELETE', '/api/v1/config-profiles/' + p.id), 'Profile deleted') !== undefined) refresh(); };
     form.openIfEmpty(ps.length);
     replace(list, table(['Profile', 'Devices', 'Priority', 'State', ''],
       ps.map(p => {
@@ -203,6 +249,7 @@ async function viewConfig(root) {
             h('button', { class: 'btn small', onclick: () => fill(p) }, 'Edit'),
             h('button', { class: 'btn small', onclick: () => guard(() => showHistory(p)) }, 'History'),
             h('button', { class: 'btn small', onclick: async () => {
+              if (!await confirmed((p.enabled ? 'Disable ' : 'Enable ') + p.name, { ...p, enabled: !p.enabled })) return;
               if (await guard(() => api('PUT', '/api/v1/config-profiles/' + p.id, { ...p, enabled: !p.enabled }))) refresh();
             } }, p.enabled ? 'Disable' : 'Enable'),
             h('button', { class: 'btn small danger', onclick: del(p) }, 'Delete'))));

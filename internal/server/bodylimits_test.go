@@ -71,6 +71,7 @@ func largeBodies(s *Server) map[string]int64 {
 	return map[string]int64{
 		"POST /api/v1/releases":                     s.cfg.MaxArtifactBytes + 1<<20,
 		"POST /api/v1/config-profiles":              4 * maxConfigBytes,
+		"POST /api/v1/config-profiles/preview":      4 * maxConfigBytes,
 		"PUT /api/v1/config-profiles/{id}":          4 * maxConfigBytes,
 		"PUT /api/v1/agent/actions/{id}/attachment": maxAttachment,
 		"POST /api/v1/registrations/import":         importMaxBytes,

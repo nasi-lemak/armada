@@ -21,27 +21,18 @@ function insightsSection() {
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const more = (n, href, what) => n > 0 ? h('li', { class: 'muted' }, href ? h('a', { href }, `and ${n} more ${what}`) : `and ${n} more ${what}`) : null;
   const devLink = (id, name) => h('a', { href: '#/devices/' + id }, name);
-  // Update these: a staged rollout per target release, to just the devices
+  // Update these: opens the rollout form, filled in for just the devices
   // that are behind (and not already updating).
   const catchUpButton = s => {
     const todo = s.behind.filter(b => !b.updating && b.release_id);
     if (!todo.length || (ROLE_RANK[me.fleet_role] || 0) < ROLE_RANK.operator) return null;
-    return h('div', { class: 'btn-row mt' }, h('button', { class: 'btn small primary', onclick: async () => {
-      const byRel = {};
-      for (const b of todo) (byRel[b.release_id] ||= []).push(b);
-      const versions = [...new Set(todo.map(b => b.latest))].join(', ');
-      if (!confirm(`Start a staged rollout of ${s.package} ${versions} to the ${todo.length} device${todo.length === 1 ? '' : 's'} not on it?` +
-        '\n\nIt uses the default stages and safety checks; you can pause it on the Deployments page.')) return;
-      const where = Object.keys(view).length ? ' (' + Object.values(view).join(' · ') + ')' : '';
-      const made = [];
-      for (const [rel, devs] of Object.entries(byRel)) {
-        const d = await guard(() => api('POST', '/api/v1/deployments', { name: `Catch up ${s.package} ${devs[0].latest}${where}`,
-          release_id: rel, selector: { device_ids: devs.map(b => b.device_id) } }));
-        if (d) made.push(d);
-      }
-      if (made.length === 1) location.hash = '#/deployments/' + made[0].id;
-      else if (made.length) { toast(`Started ${made.length} rollouts`); location.hash = '#/deployments'; }
-    } }, `Update these ${todo.length}`));
+    // One release per platform or channel: one reviewed rollout for each.
+    const byRel = {};
+    for (const b of todo) (byRel[b.release_id] ||= []).push(b);
+    const several = Object.keys(byRel).length > 1;
+    return h('div', { class: 'btn-row mt' }, Object.entries(byRel).map(([rel, devs]) => h('a', { class: 'btn small primary',
+      href: `#/deployments?release=${rel}&name=${encodeURIComponent('Catch up ' + s.package + ' ' + devs[0].latest)}&ids=${devs.map(b => b.device_id).join(',')}` },
+    `Update these ${devs.length}${several ? ' to ' + devs[0].latest + (devs[0].channel !== 'stable' ? ' (' + devs[0].channel + ')' : '') : ''}…`)));
   };
   let seq = 0, loadedAt = 0;
   // It reads the whole fleet, so the overview's 10-second refresh only

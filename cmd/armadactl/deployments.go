@@ -14,18 +14,9 @@ import (
 	"github.com/nasi-lemak/armada/internal/api"
 )
 
-// previewDeployment prints what a deployment would do, without creating it.
-func (c *cli) previewDeployment(req api.CreateDeploymentRequest) error {
-	var p api.DeploymentPreview
-	if err := c.do("POST", "/api/v1/deployments/preview", req, &p); err != nil {
-		return err
-	}
-	if c.json {
-		return c.printJSON(p)
-	}
-	fmt.Fprintf(c.out, "%s %s: %d devices match; %d would update, %d later, %d skipped; the first stage (%d%%) reaches about %d\n",
-		p.Package, p.Version, p.Matched, p.Update, p.Later, p.Skip, p.FirstStagePercent, p.FirstStage)
-	for _, k := range p.Checks {
+// printChecks prints what is worth a look before a change.
+func (c *cli) printChecks(checks []api.PreviewCheck) {
+	for _, k := range checks {
 		fmt.Fprintf(c.out, "%s: %s\n", k.Severity, k.Title)
 		if k.Detail != "" {
 			fmt.Fprintln(c.out, "  "+k.Detail)
@@ -38,6 +29,20 @@ func (c *cli) previewDeployment(req api.CreateDeploymentRequest) error {
 			fmt.Fprintln(c.out, "  "+strings.Join(k.DeviceNames, ", ")+more)
 		}
 	}
+}
+
+// previewDeployment prints what a deployment would do, without creating it.
+func (c *cli) previewDeployment(req api.CreateDeploymentRequest) error {
+	var p api.DeploymentPreview
+	if err := c.do("POST", "/api/v1/deployments/preview", req, &p); err != nil {
+		return err
+	}
+	if c.json {
+		return c.printJSON(p)
+	}
+	fmt.Fprintf(c.out, "%s %s: %d devices match; %d would update, %d later, %d skipped; the first stage (%d%%) reaches about %d\n",
+		p.Package, p.Version, p.Matched, p.Update, p.Later, p.Skip, p.FirstStagePercent, p.FirstStage)
+	c.printChecks(p.Checks)
 	if len(p.Customers) > 1 {
 		var by []string
 		for _, cu := range p.Customers {

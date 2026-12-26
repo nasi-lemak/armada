@@ -59,6 +59,20 @@ function strategyFields() {
   return f;
 }
 
+// reviewChecks lists what is worth a look before a change is made.
+function reviewChecks(checks) {
+  return h('ul', { class: 'review-checks', 'aria-label': 'Worth a look first' }, checks.map(c => h('li', { class: 'attn-item attn-' + c.severity },
+    h('div', { class: 'attn-title' }, badge(c.severity, c.severity === 'info' ? 'note' : undefined), ' ', h('strong', {}, c.title)),
+    c.detail ? h('div', { class: 'muted small' }, c.detail) : null,
+    c.device_names ? h('div', { class: 'small' }, c.device_names.slice(0, 8).join(', ') + (c.count > 8 ? ` and ${c.count - 8} more` : '')) : null)));
+}
+
+// reviewCustomers is a review's line about whose devices change (for a dl).
+function reviewCustomers(cs) {
+  if (!cs || cs.length < 2) return null;
+  return [h('dt', {}, `${cs.length} customers`), h('dd', {}, cs.slice(0, 8).map(c => `${c.customer || 'no customer'} ${c.devices}`).join(', ') + (cs.length > 8 ? ` and ${cs.length - 8} more` : ''))];
+}
+
 // undoOf is what it takes to undo a rollout: the version most of its devices
 // came from, and those devices. Null when it changed none.
 function undoOf(det) {
@@ -160,14 +174,11 @@ function rolloutForm() {
     replace(review, h('h3', { id: 'preview-h' }, `Review: ${p.package} ${p.version}`),
       h('dl', { class: 'kv' },
         h('dt', {}, 'Devices'), h('dd', {}, p.matched ? `${p.whole_fleet ? 'the whole fleet, ' : ''}${p.matched} match: ${p.update} update now, ${p.later} later, ${p.skip} skipped` : 'none match'),
-        p.customers && p.customers.length > 1 ? [h('dt', {}, `${p.customers.length} customers`), h('dd', {}, p.customers.slice(0, 8).map(c => `${c.customer || 'no customer'} ${c.devices}`).join(', ') + (p.customers.length > 8 ? ` and ${p.customers.length - 8} more` : ''))] : null,
+        reviewCustomers(p.customers),
         n ? [h('dt', {}, 'First'), h('dd', {}, stages[0] === 100 ? 'all of them' : `about ${countOf(p.first_stage, 'device')} (${p.first_stage_percent}%)`,
           least ? `, everyone after ${duration(least)} at the earliest` : stages.length > 1 && !body.strategy.auto_advance ? ', then when you say so' : '')] : null,
         reasons.length ? [h('dt', {}, 'Skipped'), h('dd', {}, reasons.slice(0, 5).map(([r, k]) => h('div', {}, `${k}: ${r}`)), reasons.length > 5 ? h('div', { class: 'muted' }, `and ${reasons.length - 5} more reasons`) : null)] : null),
-      p.checks.length ? h('ul', { class: 'review-checks', 'aria-label': 'Worth a look first' }, p.checks.map(c => h('li', { class: 'attn-item attn-' + c.severity },
-        h('div', { class: 'attn-title' }, badge(c.severity, c.severity === 'info' ? 'note' : undefined), ' ', h('strong', {}, c.title)),
-        c.detail ? h('div', { class: 'muted small' }, c.detail) : null,
-        c.device_names ? h('div', { class: 'small' }, c.device_names.slice(0, 8).join(', ') + (c.count > 8 ? ` and ${c.count - 8} more` : '')) : null)))
+      p.checks.length ? reviewChecks(p.checks)
         : n ? h('p', { class: 'muted' }, 'None of these devices has a known obstacle: room on the disk, no earlier failure of this version, no freeze, no critical health problem.') : null,
       p.notes && p.notes.length ? h('ul', { class: 'mini-list' }, p.notes.map(x => h('li', {}, x))) : null,
       p.devices.length ? h('details', { open: p.devices.length <= 10 || undefined }, h('summary', {}, `Each device (${p.matched})`), table(['Device', 'Installed', 'Outcome', 'Why'], shown.map(d => h('tr', {},
@@ -206,7 +217,7 @@ function rolloutForm() {
 
   // open shows the form, filled in for a release, for devices picked
   // elsewhere, or to undo a rollout.
-  async function open({ release, ids, undo } = {}) {
+  async function open({ release, name, ids, undo } = {}) {
     const got = await guard(() => Promise.all([api('GET', '/api/v1/releases'), api('GET', '/api/v1/devices'), undo ? api('GET', '/api/v1/deployments/' + undo) : null, groupIn.load()]));
     if (!got) return;
     [rels, devices] = got;
@@ -219,6 +230,8 @@ function rolloutForm() {
     chosen.clear();
     title.textContent = 'New deployment';
     intro.classList.add('hidden');
+    nameIn.value = name || '';
+    strat.downgrade.checked = false;
     if (release && rels.some(r => r.id === release)) relSel.value = release;
     const names = Object.fromEntries(devices.map(d => [d.id, d.name]));
     for (const id of ids || []) if (names[id]) chosen.set(id, names[id]);
