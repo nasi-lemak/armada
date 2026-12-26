@@ -20,6 +20,11 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
   pending. A real fault, not the test's: `disk.Rename` retries, `TestRenameOverAnOpenFile`, and
   `TestSupervisorRecordCannotBeSaved` covers a record that can't be written at all.
 
+- **Further CI runs:** two agent tests depended on the machine's speed (`TestSplitStopsCommands`,
+  `TestActionDuplicateDeliveryRunsOnce`), now fixed. `TestForecastsCommand` failed on Windows with
+  "database is locked": a transaction that reads before it writes was refused at once when another
+  program wrote in between. Transactions now take the write lock as they start and wait for it;
+  `TestTwoWritersTakeTurns` fails without that.
 - `armadactl incidents KEY` shows one incident and adds notes; tried against a server with 136
   simulated devices, and covered by `TestIncidentCommand`.
 

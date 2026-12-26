@@ -52,6 +52,8 @@ verified and how.
   device for 5 minutes before counting it as good.
 - **A configuration template that couldn't be filled in removed the files a device already had.** The
   device now keeps them and reports the error, and a field that doesn't exist can't be saved.
+- A change no longer fails at once with "database is locked" when another program writes to the same
+  database in between; it waits its turn, up to five seconds.
 - **Windows: an agent update could get stuck when a virus scanner or backup had a file open** at the
   wrong moment. Replacing a file is now tried for two seconds, here and on a Windows server. If an
   update can't be recorded at all (a full disk), it isn't started and is reported as rolled back.

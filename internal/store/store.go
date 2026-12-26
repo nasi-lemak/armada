@@ -180,7 +180,10 @@ func Open(path string) (*Store, error) {
 	// The WAL grows while reads keep a checkpoint from finishing (a bulk
 	// enrollment, a long dashboard read); journal_size_limit shrinks the
 	// file back once it is reused.
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(16777216)"
+	// A transaction takes the write lock as it starts (_txlock), waiting for
+	// another program that has it. Taken only at its first write, after a
+	// read, SQLite would refuse it at once if someone wrote in between.
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(16777216)&_txlock=immediate"
 	if path == ":memory:" {
 		dsn = "file::memory:?_pragma=foreign_keys(1)"
 	}
