@@ -70,8 +70,7 @@ async function viewUsers(root) {
         if (t) refreshSCIM(t);
       } }, nameIn, h('button', { class: 'btn', type: 'submit' }, 'Create SCIM token')));
   }
-  append(root, pageHead('Users', 'People who can sign in to this dashboard and the API'),
-    h('div', { class: 'card' }, h('h2', {}, 'Add a user'),
+  const formCard = h('div', { class: 'card mb' }, h('h2', {}, 'Add a user'),
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         let labels;
@@ -79,14 +78,16 @@ async function viewUsers(root) {
         const body = { email: emailIn.value.trim(), name: nameIn.value.trim(), role: roleIn.value, scope: { labels }, password: passIn.value };
         if (await guard(() => api('POST', '/api/v1/users', body), body.password ? 'User added — share the password with them privately' : 'User added — they sign in with ' + (authConfig.sso_name || 'single sign-on'))) {
           emailIn.value = nameIn.value = scopeIn.value = passIn.value = '';
+          form.close();
           refresh();
         }
       } },
       h('div', { class: 'form-grid' }, h('label', {}, 'Email', emailIn), h('label', {}, 'Name', nameIn), h('label', {}, 'Role', roleIn, roleHint),
         h('label', {}, 'Only devices with labels (client accounts)', scopeIn), h('label', {}, 'Initial password (10+ characters)', passIn)),
       h('p', { class: 'muted' }, 'A scoped user sees only matching devices, their alerts, history and activity. They never see releases, deployments, other customers or fleet-wide settings, and devices they enroll get the scope labels.'),
-      h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add user')))),
-    h('div', { class: 'spacer' }), list, h('div', { class: 'spacer' }), mapBox, h('div', { class: 'spacer' }), scimBox,
+      h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add user'))));
+  const form = foldForm('Add a user', formCard);
+  append(root, pageHead('Users', 'People who can sign in to this dashboard and the API', form.button), formCard, list, h('div', { class: 'spacer' }), mapBox, h('div', { class: 'spacer' }), scimBox,
     h('div', { class: 'spacer' }), offboardCard());
   syncRole();
   guard(() => refreshSCIM());
@@ -95,6 +96,7 @@ async function viewUsers(root) {
   async function refresh() {
     const users = await api('GET', '/api/v1/users');
     const patch = (u, body, msg) => guard(() => api('PATCH', '/api/v1/users/' + u.id, body), msg).then(r => r && refresh());
+    form.openIfEmpty(users.length);
     replace(list, table(['User', 'Role', 'Devices', 'Last sign-in', ''],
       users.map(u => {
         const self = me.user && me.user.id === u.id;

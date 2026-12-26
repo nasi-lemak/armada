@@ -14,8 +14,7 @@ async function viewEnroll(root) {
   const spareIn = h('input', { type: 'checkbox' });
   const fleetOperator = (ROLE_RANK[me.fleet_role] || 0) >= ROLE_RANK.operator;
 
-  append(root, pageHead('Enrollment', 'Tokens that let new devices join the fleet'),
-    h('div', { class: 'card' }, h('h2', {}, 'Create enrollment token'),
+  const formCard = h('div', { class: 'card mb' }, h('h2', {}, 'Create enrollment token'),
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         let labels;
@@ -45,13 +44,15 @@ async function viewEnroll(root) {
         h('label', {}, 'Max uses (0 = unlimited)', usesIn), h('label', {}, 'Expires', ttlIn)),
       fleetOperator ? h('label', { class: 'check' }, spareIn, 'Enroll as spares (stock for replacements: updates, no alerts)') : null,
       h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Create token'))),
-      h('div', { class: 'mt' }, created)),
-    h('div', { class: 'spacer' }), list);
+      h('div', { class: 'mt' }, created));
+  const form = foldForm('New token', formCard);
+  append(root, pageHead('Enrollment', 'Tokens that let new devices join the fleet', form.button), formCard, list);
   const regs = registrationsCard();
   append(root, h('div', { class: 'spacer' }), regs.el);
 
   if ((ROLE_RANK[me.fleet_role] || 0) < ROLE_RANK.operator) {
     list.classList.add('hidden');
+    form.openIfEmpty(0);
     created.before(h('p', { class: 'muted' }, 'Devices enrolled with these tokens are added to your account automatically.'));
     await guard(regs.refresh);
     return regs.refresh;
@@ -60,6 +61,7 @@ async function viewEnroll(root) {
     await regs.refresh();
     const toks = await api('GET', '/api/v1/tokens');
     const now = Date.now();
+    form.openIfEmpty(toks.length);
     replace(list, table(['Token', 'State', 'Enrolls as', 'Channel', 'Labels', 'Uses', 'Expires', ''],
       toks.map(t => {
         const state = t.revoked ? 'revoked' : t.expires_at && new Date(t.expires_at) < now ? 'expired' : t.max_uses && t.uses >= t.max_uses ? 'used up' : 'active';

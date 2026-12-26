@@ -182,13 +182,13 @@ func TestIncidentClustering(t *testing.T) {
 		t.Fatalf("want 4 incidents: %+v", inc)
 	}
 	if d := byFirst["a1"]; d.Alerts != 3 || d.Severity != api.HealthCritical || !slices.Equal(d.DeviceNames, []string{"kiosk-1", "kiosk-2", "kiosk-3"}) ||
-		d.Summary != "3 alerts on 3 devices: disk (critical): N% used" || !d.StartedAt.Equal(t0) {
+		d.Summary != "3 devices: for example disk (critical): 99% used" || !d.StartedAt.Equal(t0) {
 		t.Fatalf("disk incident: %+v", d)
 	}
 	if d := byFirst["a4"]; d.Alerts != 1 || d.Summary != "kiosk-4: disk (critical): 96% used" {
 		t.Fatalf("later disk alert: %+v", d)
 	}
-	if d := byFirst["a6"]; d.Alerts != 2 || d.Summary != "2 alerts on 2 devices: not checking in" {
+	if d := byFirst["a6"]; d.Alerts != 2 || d.Summary != "2 devices: not checking in" {
 		t.Fatalf("offline incident: %+v", d)
 	}
 	if inc[0].Alerts != 3 || inc[len(inc)-1].Alerts != 1 {

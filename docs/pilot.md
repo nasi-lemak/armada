@@ -70,7 +70,7 @@ Tick each one off, and note anything surprising.
   network check to report the proxy.
 
 **Updates:**
-- [ ] Upload a new version of your app. In *Needs attention*, **Update these** starts a rollout.
+- [ ] Upload a new version of your app. Under *Upkeep*, **Update these** starts a rollout.
   Watch it go through its stages.
 - [ ] Upload a deliberately broken build. Expect:
   - the rollout pauses at its failure threshold;

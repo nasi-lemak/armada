@@ -36,13 +36,23 @@ What a transfer doesn't do: actions already handed to the device still finish, a
 are only shown to fleet-wide staff; customer reports and fleet charts that add devices up don't
 split a device's numbers at the transfer.
 
+## The device list
+
+- **Group rows by** customer, project, site or platform: each group says how many of its devices are
+  offline or unhealthy, the worst first, and can be folded or selected as a whole.
+- **Display** chooses the columns, compact rows, and keeps filters you use often as saved views.
+  These are remembered in your browser; filters and grouping are also in the address, to share.
+- A device that isn't online shows the health it had when it was last heard from as *was ok*: nobody
+  knows how it is now.
+- Large fleets load 100 rows at a time. On a phone each device is a card.
+
 ## The picker
 
 The bar under the top menu lists the customers and projects your devices have, with their device
 counts.
 
 - **Choosing one filters every page** to those devices:
-  - the overview tiles and the *Needs attention* section;
+  - the overview tiles and the *Upkeep* section;
   - the device list, search and bulk actions;
   - the rollouts list (rollouts that target any of those devices);
   - the activity log, alerts, certificates and reports.
@@ -67,9 +77,9 @@ link to the page where you take it. Critical lines come first:
 | Line | Severity | When |
 |---|---|---|
 | Identity in question | critical | two copies of a device seem to be checking in, or its hardware changed |
-| Alerts firing | critical / warning | by the alert's severity; says how many are acknowledged |
-| Critical health | critical | a device's health check fails |
-| Devices offline | warning; critical when every device of a customer is offline | an outage at one site reads as one problem, not one per device |
+| An incident | critical / warning | firing alerts, as [incidents](alerts.md#incidents): what it is, when it started, its devices, who is on it, and its runbook. The five most important of each severity, then how many more. Alerts about certificates, forecasts, servicing or a paused rollout aren't repeated: they have their own line |
+| Critical health, with no alert for it | critical | a device's health check fails and no alert tells anyone |
+| Devices offline | warning (devices no alert covers); critical when every device of a customer is offline | an outage at one site reads as one problem, not one per device |
 | Certificates | critical (expired, renewal failed) / warning (expiring within 30 days, waiting for the client) | |
 | Rollout paused / can't advance | warning | with the reason, e.g. the safety check that isn't met |
 | Waiting for approval | warning | says whether you can approve it or must ask someone else |
@@ -96,7 +106,7 @@ is ending, actions waiting over an hour, maintenance, being out of service, and 
 rotation. When nothing is listed, it says so. The API returns it as
 `attention` in `GET /api/v1/devices/{id}`.
 
-## Needs attention
+## Upkeep
 
 Further down, the overview shows, for the devices in view:
 

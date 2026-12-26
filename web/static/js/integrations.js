@@ -17,9 +17,7 @@ async function viewWebhooks(root) {
     h('div', {}, h('strong', {}, 'Copy the signing secret now'), ` — it won't be shown again (${h0.name}).`),
     h('div', { class: 'secret' }, secret),
     h('div', { class: 'muted' }, 'Each delivery is a POST with X-Armada-Signature: sha256=HMAC-SHA256(secret, X-Armada-Timestamp + "." + body). Check it, and reject old timestamps.')));
-  append(root, pageHead('Event webhooks', 'Send activity-log events to other systems (a SIEM, a ticketing tool, your own service) as they happen.',
-    h('a', { class: 'btn', href: '#/activity' }, 'Activity')),
-    h('div', { class: 'card stack' }, h('h2', {}, 'Add a webhook'),
+  const formCard = h('div', { class: 'card stack mb' }, h('h2', {}, 'Add a webhook'),
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         const types = typesIn.value.trim() ? typesIn.value.trim().split(/[\s,]+/) : [];
@@ -34,11 +32,14 @@ async function viewWebhooks(root) {
       shown,
       h('details', {}, h('summary', {}, 'What a delivery looks like'),
         h('pre', { class: 'out' }, 'POST <your URL>\nContent-Type: application/json\nX-Armada-Event: device.enrolled\nX-Armada-Timestamp: 1767225600\nX-Armada-Signature: sha256=…\n\n' + JSON.stringify(sample, null, 2)),
-        h('p', { class: 'muted' }, 'Each webhook gets events in order, one at a time. Failed deliveries are retried with growing delays (by default for up to a day) and survive restarts; given-up ones are kept 30 days and can be retried. Delivery is at least once: X-Armada-Delivery and the event id are unique, so drop duplicates. A client\'s webhook gets only events about its own devices and must use https. After 20 deliveries in a row are given up on, a webhook is turned off.'))),
-    h('div', { class: 'spacer' }), list, detail);
+        h('p', { class: 'muted' }, 'Each webhook gets events in order, one at a time. Failed deliveries are retried with growing delays (by default for up to a day) and survive restarts; given-up ones are kept 30 days and can be retried. Delivery is at least once: X-Armada-Delivery and the event id are unique, so drop duplicates. A client\'s webhook gets only events about its own devices and must use https. After 20 deliveries in a row are given up on, a webhook is turned off.')));
+  const form = foldForm('Add a webhook', formCard);
+  append(root, pageHead('Event webhooks', 'Send activity-log events to other systems (a SIEM, a ticketing tool, your own service) as they happen.',
+    h('a', { class: 'btn', href: '#/activity' }, 'Activity'), form.button), formCard, list, detail);
 
   async function refresh() {
     const hooks = await api('GET', '/api/v1/event-hooks');
+    form.openIfEmpty(hooks.length);
     replace(list, table(['Webhook', 'Events', 'Last delivery', ''], hooks.map(hk => {
       const ld = hk.last_delivery;
       return h('tr', {},

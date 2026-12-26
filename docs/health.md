@@ -175,7 +175,7 @@ armadactl self-healing create --name "free space" --check "disk /" --when warnin
   -- /usr/local/bin/cleanup --quick
 ```
 
-Or **Monitoring → Self-healing** in the dashboard.
+Or **Monitoring → Health checks → Self-healing** in the dashboard.
 
 - **Which check:** its name as the device page shows it (`service kiosk`, `disk /`,
   `monitor kiosk-web`); a trailing `*` matches a prefix (`service *`).

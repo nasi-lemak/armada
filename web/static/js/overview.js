@@ -1,17 +1,17 @@
-// Armada dashboard: Overview page and Needs attention.
+// Armada dashboard: Overview page: what needs attention, and upkeep.
 'use strict';
 
 // ---------- views ----------
 
-// insightsSection: what needs attention among the devices in view —
+// insightsSection: upkeep of the devices in view: what isn't urgent but will be —
 // software not on the latest release, certificates to renew, and how often
 // devices lose their connection (and why).
 function insightsSection() {
   let range = '7d';
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Disconnections over' });
   const body = h('div', { class: 'grid cols-3' });
-  const el = h('section', { class: 'mt', 'aria-label': 'Needs attention' },
-    h('div', { class: 'page-head' }, h('h2', {}, 'Needs attention'), seg), body);
+  const el = h('section', { class: 'mt', 'aria-label': 'Upkeep' },
+    h('div', { class: 'page-head' }, h('h2', {}, 'Upkeep'), h('div', { class: 'inline-pick' }, h('span', { class: 'muted small' }, 'Disconnections over'), seg)), body);
   for (const [v, l] of [['1d', '24h'], ['7d', '7d'], ['30d', '30d']]) {
     const b = h('button', { type: 'button', class: v === range ? 'on' : '', onclick: () => {
       range = v; seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); load(true);
@@ -91,14 +91,15 @@ function insightsSection() {
     const rangeText = { '1d': 'last 24 hours', '7d': 'last 7 days', '30d': 'last 30 days' }[range];
     const conn = h('div', { class: 'card insight', 'data-insight': 'connectivity' },
       h('h3', {}, 'Disconnections'),
-      h('div', { class: 'insight-big ' + (cn.outages ? 'warn' : 'ok') }, cn.outages ? `${plural(cn.outages, 'disconnection')} on ${plural(cn.devices_hit, 'device')}` : 'No disconnections'),
-      h('div', { class: 'muted' }, rangeText, cn.outages ? ` · ${cn.network} network · ${cn.restart} restart/power` + (cn.unknown ? ` · ${cn.unknown} unknown` : '') +
+      // An outage is counted once it is over; until then it is "offline now".
+      h('div', { class: 'insight-big ' + (cn.outages || off.length ? 'warn' : 'ok') }, cn.outages ? `${plural(cn.outages, 'disconnection')} on ${plural(cn.devices_hit, 'device')}` : off.length ? `${plural(off.length, 'device')} offline now` : 'No disconnections'),
+      h('div', { class: 'muted' }, cn.outages || !off.length ? '' : 'nothing else in the ', rangeText, cn.outages ? ` · ${cn.network} network · ${cn.restart} restart/power` + (cn.unknown ? ` · ${cn.unknown} unknown` : '') +
         ` · ${duration(cn.offline_seconds)} offline in all` : ''),
       cn.worst.length ? h('ul', { class: 'mini-list' }, cn.worst.map(w => h('li', {}, devLink(w.device_id, w.name),
         h('span', {}, ` ${w.outages}×`), h('span', { class: 'muted' }, ` · ${duration(w.offline_seconds)} offline` +
           (w.network && w.restart ? ` · ${w.network} network, ${w.restart} restart` : w.restart ? ' · restarts' : ' · network')),
         w.last_detail ? h('div', { class: 'muted small mono' }, w.last_detail) : null))) : null,
-      off.length ? [h('div', { class: 'insight-sub' }, h('strong', {}, `Offline now: ${off.length}`)),
+      off.length ? [cn.outages ? h('div', { class: 'insight-sub' }, h('strong', {}, `Offline now: ${off.length}`)) : null,
         h('ul', { class: 'mini-list' }, off.slice(0, 6).map(o => h('li', {}, devLink(o.id, o.name), h('span', { class: 'muted' }, ' · last seen ' + ago(o.since)))),
           more(off.length - 6, '#/devices?status=offline', 'offline devices'))] : null);
     // Forecasts: rising toward a limit at the current rate.
@@ -203,7 +204,7 @@ async function viewOverview(root) {
     const [sum, active, events] = await Promise.all([
       api('GET', '/api/v1/summary'),
       fleetWide() ? api('GET', '/api/v1/deployments?status=scheduled,running,paused') : [],
-      api('GET', '/api/v1/events?limit=15'),
+      api('GET', '/api/v1/events?limit=10'),
     ]);
     const tile = (label, value, hint, href) => h(href ? 'a' : 'div', { class: 'card stat', href },
       h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), h('div', { class: 'hint' }, hint));
@@ -216,21 +217,24 @@ async function viewOverview(root) {
       sc.error ? h('div', {}, sc.error) : null) : null);
     // Backups (admins): off, failing or overdue.
     const bk = sum.backup;
-    replace(backupWarning, bk && bk.warning ? h('div', { class: 'callout ' + (bk.enabled ? 'bad-callout ' : '') + 'mb' },
-      h('strong', {}, bk.enabled ? 'Backups need attention. ' : 'No automatic backups. '), bk.warning,
-      bk.enabled ? h('div', { class: 'btn-row mt' }, h('button', { class: 'btn small', onclick: async () => {
+    // (That they are off is in the setup check's line.)
+    replace(backupWarning, bk && bk.warning && bk.enabled ? h('div', { class: 'callout bad-callout mb' },
+      h('strong', {}, 'Backups need attention. '), bk.warning,
+      h('div', { class: 'btn-row mt' }, h('button', { class: 'btn small', onclick: async () => {
         const st = await guard(() => api('POST', '/api/v1/backup/run'));
         if (st) { toast(st.last_error ? 'Backup failed: ' + st.last_error : 'Backed up', !!st.last_error); refresh(); }
-      } }, 'Back up now')) : null) : null);
+      } }, 'Back up now'))) : null);
     const inService = sum.online + sum.offline + (sum.unknown || 0);
     const pct = inService ? Math.round(100 * sum.online / inService) : 0;
     const outOfService = [sum.spare && `${sum.spare} spare`, sum.in_repair && `${sum.in_repair} in repair`].filter(Boolean).join(' · ');
+    const channels = Object.entries(sum.channels), customers = ((groupings || []).find(g => g.key === 'customer') || { values: [] }).values.length;
     replace(stats,
-      tile('Devices', sum.devices, [Object.entries(sum.channels).map(([c, n]) => `${n} ${c}`).join(' · ') || 'none enrolled',
+      tile('Devices', sum.devices, [!sum.devices ? 'none enrolled' : channels.length > 1 ? channels.map(([c, n]) => `${n} ${c}`).join(' · ')
+        : customers > 1 && !Object.keys(view).length ? `${customers} customers` : 'enrolled',
         sum.peripherals ? ` · ${sum.peripherals} peripherals` : '', outOfService ? ' · ' + outOfService : ''].join(''), '#/devices'),
-      tile('Online', sum.online, inService ? `${pct}% of active · ${sum.offline} offline` + (sum.unknown ? ` · ${sum.unknown} not heard from yet` : '') : '—', '#/devices'),
+      tile('Online', sum.online, inService ? `${pct}% of active · ${sum.offline} offline` + (sum.unknown ? ` · ${sum.unknown} not heard from yet` : '') : '—', sum.offline ? '#/devices?status=offline' : '#/devices'),
       tile('Health issues', sum.health_critical + sum.health_warning,
-        sum.health_critical + sum.health_warning ? `${sum.health_critical} critical · ${sum.health_warning} warning` : 'all healthy', '#/devices'),
+        sum.health_critical + sum.health_warning ? `${sum.health_critical} critical · ${sum.health_warning} warning` : 'all healthy', sum.health_critical ? '#/devices?health=critical' : sum.health_warning ? '#/devices?health=warning' : '#/devices'),
       tile('Firing alerts', sum.firing_alerts, sum.firing_alerts ? 'see Monitoring' : 'nothing firing', '#/monitoring'),
       fleetWide() ? tile('Active rollouts', sum.active_deployments, `${sum.releases} releases available`, '#/deployments') : null);
 
@@ -245,7 +249,7 @@ async function viewOverview(root) {
       : h('div', { class: 'empty' }, 'No rollouts in progress. ', h('a', { href: '#/releases' }, 'Upload a release'), ' to start one.'));
 
     const pkgs = sortedEntries(sum.package_versions);
-    replace(dist, pkgs.length ? pkgs.map(([pkg, versions]) => {
+    const distRow = ([pkg, versions]) => {
       const total = Object.values(versions).reduce((a, b) => a + b, 0);
       const vs = Object.entries(versions).sort((a, b) => b[1] - a[1]);
       return h('div', { class: 'dist' },
@@ -255,7 +259,10 @@ async function viewOverview(root) {
           fill.style.width = (100 * n / total) + '%';
           return h('div', { class: 'dist-row' }, h('span', { class: 'name', title: v }, v || '(none)'), h('div', { class: 'bar' }, fill), h('span', { class: 'n' }, n));
         }));
-    }) : h('div', { class: 'empty' }, 'No devices yet.'));
+    };
+    // Packages on more than one version first: that's where there is something to do.
+    pkgs.sort((a, b) => Object.keys(b[1]).length - Object.keys(a[1]).length);
+    replace(dist, pkgs.length ? [pkgs.slice(0, 6).map(distRow), pkgs.length > 6 ? h('details', {}, h('summary', {}, `${pkgs.length - 6} more`), pkgs.slice(6).map(distRow)) : null] : h('div', { class: 'empty' }, 'No devices yet.'));
 
     replace(feed, eventFeed(events));
   }

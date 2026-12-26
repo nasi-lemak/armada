@@ -17,6 +17,17 @@ The hardening programme in [docs/improvement-backlog.md](docs/improvement-backlo
 lists its tests; [docs/implementation-progress.md](docs/implementation-progress.md) records what was
 verified and how.
 
+### Operator experience
+- The overview and Monitoring list incidents, not single alerts: devices, customers, when it
+  started, who is on it, what to do. Monitoring has tabs with their own addresses.
+- Alert rules, channels, monitors and self-healing rules can be edited in the dashboard.
+- The device list groups by customer, project, site or platform, with chosen columns, compact rows
+  and saved views; it stays quick with thousands of devices and is readable on a phone.
+- A rollout names its devices, failed ones first, and lists those it is still waiting for.
+- `tools/demofleet` fills a test server with a realistic fleet.
+- Activity messages about updates read "rolled back" instead of "→ rolled_back" (the event types are
+  unchanged).
+
 ### Deployment safety and recovery
 - Rollout stages advance on evidence (verified installs, completion, failure, rollback and offline
   limits), not soak time alone; deployments follow an explicit state machine; freezes and

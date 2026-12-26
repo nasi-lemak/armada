@@ -106,6 +106,12 @@ async function seed() {
   throw new Error('no alert fired');
 }
 
+// unfold opens one of the device page's cards that open on demand.
+async function unfold(page, key) {
+  const card = `#view details[data-section="${key}"]`;
+  if (await page.$(card + ':not([open])')) await page.click(card + ' > summary');
+}
+
 async function visit(page, who, hash, expectHeading) {
   await page.goto(base + '/' + hash);
   await page.waitForTimeout(700);
@@ -126,6 +132,7 @@ async function visit(page, who, hash, expectHeading) {
 
   // Admin, signed in with the admin token.
   const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  admin.setDefaultTimeout(10000); // a missing control fails soon, and says which
   watch(admin, 'admin');
   await admin.goto(base + '/');
   await admin.waitForSelector('#login-form');
@@ -181,6 +188,30 @@ async function visit(page, who, hash, expectHeading) {
       if (rows.length !== 3) fail(`admin sees ${rows.length} devices, expected 3`);
       if (!rows.some(r => r.includes('stock-kiosk') && r.includes('spare'))) fail('device list does not mark the spare');
       if (!rows.some(r => r.includes('globex') && r.includes('maintenance'))) fail('device list does not mark the device in maintenance');
+      // Grouping, columns and saved views: the address holds the grouping,
+      // the browser the columns and views.
+      await admin.selectOption('select[aria-label="Group rows by"]', 'label:customer');
+      await admin.waitForTimeout(200);
+      const grouped = await admin.textContent('#view table');
+      if (!(await admin.evaluate(() => location.hash)).includes('by=label') || !/acme/.test(grouped)) fail('grouping devices by customer: ' + grouped.slice(0, 200));
+      await admin.selectOption('select[aria-label="Group rows by"]', '');
+      await admin.click('#view summary:has-text("Display")');
+      const heads = () => admin.$$eval('#view thead th', t => t.map(x => x.textContent.trim()));
+      const before = await heads();
+      await admin.click('#view .menu label:has-text("Platform")');
+      const after = await heads();
+      if (before.length !== after.length + 1 || after.some(x => x.startsWith('Platform'))) fail(`hiding a column: ${before} -> ${after}`);
+      for (const p of await a11y.check(admin, 'admin device list display menu')) fail('accessibility: ' + p);
+      await admin.reload();
+      await admin.waitForSelector('#view tbody tr', { timeout: 5000 });
+      if ((await heads()).some(x => x.startsWith('Platform'))) fail('the hidden column came back after a reload');
+      await admin.click('#view summary:has-text("Display")');
+      await admin.click('#view .menu label:has-text("Platform")');
+      // On a phone each row is a card, with nothing cut off sideways.
+      await admin.setViewportSize({ width: 390, height: 844 });
+      const wide = await admin.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (wide > 0) fail(`the device list is ${wide} px too wide for a phone`);
+      await admin.setViewportSize({ width: 1280, height: 900 });
       // Filters come from the URL (shareable links).
       await admin.goto(base + '/#/devices?q=globex');
       await admin.waitForTimeout(600);
@@ -265,8 +296,25 @@ async function visit(page, who, hash, expectHeading) {
       if (!text.includes('Whole fleet') || !text.includes('Availability') || !text.includes('globex-kiosk')) fail('admin report does not cover the fleet');
     }
     if (hash === '#/monitoring') {
-      const text = await admin.textContent('#view');
+      // Each tab has its own address, and lists before it asks.
+      await visit(admin, 'admin', '#/monitoring/maintenance', 'Monitoring');
+      const text = await admin.textContent('#view .tab:not(.hidden)');
       if (!text.includes('Smoke maintenance')) fail('monitoring page does not list the maintenance');
+      await visit(admin, 'admin', '#/monitoring/rules', 'Monitoring');
+      if (await admin.isVisible('select[aria-label="Condition"]')) fail('the alert rule form is open before anyone asked for it');
+      // Editing a rule starts from what it is, and keeps what isn't changed.
+      const ruleRow = '#view tr:has-text("Disk")';
+      await admin.click(ruleRow + ' button:has-text("Edit")').catch(e => fail('no Edit on the alert rule: ' + e.message));
+      const was = (await api('GET', '/api/v1/alert-rules'))[0];
+      if ((await admin.inputValue('input[aria-label="Rule name"]')) !== was.name || (await admin.inputValue('select[aria-label="Condition"]')) !== was.condition) fail('the edit form does not hold the rule');
+      await admin.fill('input[aria-label="Repeat minutes"]', '45');
+      await admin.click('#view button:has-text("Save changes")');
+      await admin.waitForSelector('#toast:has-text("Saved")', { timeout: 5000 }).catch(e => fail('the rule was not saved' + why(e)));
+      const same = ({ repeat_minutes, updated_at, ...rest }) => JSON.stringify(rest);
+      const now = (await api('GET', '/api/v1/alert-rules')).find(r => r.id === was.id);
+      if (now.repeat_minutes !== 45 || same(now) !== same(was))
+        fail(`editing a rule changed more than asked: ${JSON.stringify(was)} -> ${JSON.stringify(now)}`);
+      await admin.click('#view button:has-text("New alert rule")');
       // A forecast rule asks how far ahead to look, and which kinds.
       await admin.selectOption('select[aria-label="Condition"]', 'forecast');
       if (!await admin.isVisible('input[aria-label="Days ahead"]') || !await admin.isVisible('input[aria-label="Check kinds"]')) fail('forecast rule lacks its fields');
@@ -279,15 +327,26 @@ async function visit(page, who, hash, expectHeading) {
       if (!await admin.isVisible('select[aria-label="Minimum severity"]') || sevs !== 'critical,high') fail('vulnerability rule fields: ' + sevs);
       await admin.selectOption('select[aria-label="Condition"]', 'health');
       if ((await admin.$$eval('select[aria-label="Minimum severity"] option', o => o.map(x => x.textContent).join())) !== 'critical,warning') fail('health rule severities');
+      for (const p of await a11y.check(admin, 'admin alert rule form')) fail('accessibility: ' + p);
+      // A channel's secrets survive an edit that doesn't touch them.
+      await visit(admin, 'admin', '#/monitoring/channels', 'Monitoring');
+      const chWas = (await api('GET', '/api/v1/channels'))[0];
+      await admin.click(`#view .tab:not(.hidden) tr:has-text("${chWas.name}") button:has-text("Edit")`).catch(e => fail('no Edit on the channel: ' + e.message));
+      if ((await admin.inputValue('input[aria-label="URL"]')) !== chWas.webhook.url) fail('the edit form does not hold the channel');
+      await admin.click('#view button:has-text("Save changes")');
+      await admin.waitForSelector('#toast:has-text("Saved")', { timeout: 5000 }).catch(e => fail('the channel was not saved' + why(e)));
+      await visit(admin, 'admin', '#/monitoring', 'Monitoring');
       admin.once('dialog', d => d.accept('looking into it'));
       await admin.click('#view button:has-text("Acknowledge")').catch(e => fail('no Acknowledge button: ' + e.message));
       await admin.waitForSelector('#view :text("acked by")', { timeout: 5000 }).catch(e => fail('acknowledgement not shown' + why(e)));
+      await visit(admin, 'admin', '#/monitoring/channels', 'Monitoring');
       // The alert's notification can't reach hooks.example.invalid: it is
       // retried, shown under Notification delivery, and can be retried now.
       await admin.waitForSelector('#view tr:has-text("smoke"):has-text("retrying")', { timeout: 30000 })
         .catch(e => fail('failed notification not shown as retrying' + why(e)));
       await admin.click('#view tr:has-text("smoke") button:has-text("Retry now")').catch(e => fail('no Retry now button: ' + e.message));
       await admin.waitForSelector(':text("Sending again")', { timeout: 5000 }).catch(e => fail('retry not confirmed' + why(e)));
+      await visit(admin, 'admin', '#/monitoring', 'Monitoring');
       // Incidents: a real site outage needs devices silent for minutes, so
       // this response is stubbed; the card is rendered (and checked for
       // accessibility) from it, and Acknowledge all goes to the real
@@ -295,7 +354,7 @@ async function visit(page, who, hash, expectHeading) {
       const started = new Date(Date.now() - 600e3).toISOString();
       await admin.route('**/api/v1/incidents', r => r.fulfill({ json: [{ key: 'rul_x/site=sg', title: 'Site down', condition: 'site_outage',
         rule_name: 'Site down', severity: 'critical', summary: '3 of 4 devices at site=sg are offline', root_alert_id: 'alr_root', alerts: 4, acked: 0,
-        devices: 3, device_names: ['sg-1', 'sg-2', 'sg-3'], started_at: started, updated_at: started, alert_ids: ['alr_root', 'alr_a', 'alr_b', 'alr_c'] }] }));
+        devices: 3, device_names: ['sg-1', 'sg-2', 'sg-3'], device_ids: ['dev_1', 'dev_2', 'dev_3'], customers: ['acme'], started_at: started, updated_at: started, alert_ids: ['alr_root', 'alr_a', 'alr_b', 'alr_c'] }] }));
       await admin.reload(); // the same address: goto would not fetch again
       await admin.waitForSelector('#incidents:has-text("3 of 4 devices at site=sg"):has-text("sg-1, sg-2, sg-3")', { timeout: 5000 })
         .catch(e => fail('incident not shown' + why(e)));
@@ -319,6 +378,9 @@ async function visit(page, who, hash, expectHeading) {
 
   // Inventory: the admin records an asset tag on the device page.
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  if (await admin.isVisible('input[aria-label="Asset tag"]')) fail('the inventory form is open before anyone asked for it');
+  await unfold(admin, 'settings');
+  for (const p of await a11y.check(admin, 'admin device page, settings open')) fail('accessibility: ' + p);
   await admin.fill('input[aria-label="Asset tag"]', 'ACME-00417');
   await admin.click('#view button:has-text("Save inventory")');
   await admin.waitForTimeout(800);
@@ -461,6 +523,7 @@ async function visit(page, who, hash, expectHeading) {
 
   // Client account: only its customer's devices, no fleet pages.
   const client = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  client.setDefaultTimeout(10000);
   watch(client, 'client');
   await client.goto(base + '/');
   await client.fill('#login-email', 'it@acme.example');
@@ -512,6 +575,7 @@ async function visit(page, who, hash, expectHeading) {
   if (!(await client.textContent(svc)).includes('Clean the fans')) fail('client does not see the vendor\'s servicing of its device');
   if (process.env.ARMADA_SHOTS) await client.locator(svc).screenshot({ path: process.env.ARMADA_SHOTS + '/device-servicing.png' });
   const until = new Date(Date.now() + 20 * 24 * 3600e3).toISOString().slice(0, 10);
+  await unfold(client, 'settings');
   await client.fill('input[aria-label="Warranty until"]', until);
   await client.click('button:has-text("Save inventory")');
   await client.waitForSelector('#view dt:has-text("Warranty until")', { timeout: 5000 }).catch(e => fail('the warranty date was not saved' + why(e)));
@@ -541,6 +605,7 @@ async function visit(page, who, hash, expectHeading) {
   // RMA: the admin swaps acme's kiosk for the spare from the device page.
   await api('PATCH', '/api/v1/devices/' + ids.acme, { inventory: { location: 'Front desk', asset_tag: 'A-1' } });
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');
+  await unfold(admin, 'lifecycle');
   await admin.click('#view button:has-text("Replace…")');
   const replSel = '#view select[aria-label="Replacement device"]';
   await admin.waitForSelector(`${replSel} option[value="${ids.stock}"]`, { state: 'attached', timeout: 5000 });
@@ -570,7 +635,7 @@ async function visit(page, who, hash, expectHeading) {
     fail('restore did not copy the location (and only the location): ' + JSON.stringify(restored.device.inventory));
   }
   await visit(client, 'client', '#/devices', 'Devices');
-  const after = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent));
+  const after = await client.$$eval('#view table tbody tr', r => r.map(x => x.textContent + ' ' + x.querySelector('a').getAttribute('href')));
   if (after.length !== 1 || !after[0].includes(ids.stock)) fail(`client devices after the swap: ${JSON.stringify(after)}`);
 
   // Bulk: the admin selects every device, adds a label, then restarts the agents.
@@ -777,6 +842,7 @@ async function visit(page, who, hash, expectHeading) {
   // Transfer: the admin moves globex's kiosk to acme from the device page;
   // acme's account then sees it, but not globex's history on it.
   await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
+  await unfold(admin, 'lifecycle');
   await admin.click('#view button:has-text("Move to another customer…")');
   await admin.fill('#view input[aria-label="New customer"]', 'acme');
   await admin.fill('#view input[aria-label="Reason for the move"]', 'kiosk sold to Acme');
@@ -871,12 +937,14 @@ async function visit(page, who, hash, expectHeading) {
   const hwBox = '#view [data-section="hardware-key"]';
   await visit(admin, 'admin', '#/devices', 'Devices');
   await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
+  await unfold(admin, 'key');
   await admin.waitForSelector(hwBox + ' :text("TPM (IFX)")', { timeout: 5000 }).catch(e => fail('device page does not show the hardware key' + why(e)));
   for (const p of await a11y.check(admin, 'admin device with a hardware key')) fail('accessibility: ' + p);
   await asKiosk('POST', 'session', { challenge, failure: 'the TPM was cleared' });
   await visit(admin, 'admin', '#/devices', 'Devices');
   await visit(admin, 'admin', '#/devices/' + ids.globex, 'globex-kiosk');
   await admin.waitForSelector('#view .banner:has-text("the TPM was cleared")', { timeout: 5000 }).catch(e => fail('device page does not say why the device was refused' + why(e)));
+  await unfold(admin, 'key');
   await admin.click(hwBox + ' button:has-text("Unbind hardware key…")');
   await admin.fill(hwBox + ' input[aria-label="Why unbind it"]', 'board swapped under RMA 4472');
   await admin.click(hwBox + ' button.danger:has-text("Unbind")');

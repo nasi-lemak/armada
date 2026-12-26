@@ -22,7 +22,7 @@ const routes = [
   [/^#\/releases$/, 'releases', viewReleases, 'fleet'],
   [/^#\/enroll$/, 'enroll', viewEnroll, 'operator'],
   [/^#\/apps$/, 'apps', viewApps, 'fleet'],
-  [/^#\/monitoring$/, 'monitoring', viewMonitoring],
+  [/^#\/monitoring(?:\/(\w+))?$/, 'monitoring', viewMonitoring],
   [/^#\/config$/, 'config', viewConfig, 'fleet'],
   [/^#\/activity(?:\?(.*))?$/, 'activity', viewActivity],
   [/^#\/reports$/, 'reports', viewReports],

@@ -120,7 +120,7 @@ th, td { text-align: left; padding: 10px 16px; border-bottom: 1px solid var(--bo
 th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; background: var(--panel-2); }
 tr:last-child td { border-bottom: 0; }
 tr.clickable { cursor: pointer; }
-tr.clickable:hover td { background: var(--panel-2); }
+@media (hover: hover) { tr.clickable:hover td { background: var(--panel-2); } }
 td.num { font-variant-numeric: tabular-nums; }
 .empty { padding: 32px 16px; text-align: center; color: var(--muted); }
 
@@ -568,3 +568,78 @@ dialog.stepup input { width: 100%; }
 .failure-reason { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
 .incident { border-left: 3px solid var(--bad); padding: 6px 10px; margin-top: 10px; background: var(--panel-2); border-radius: 6px; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .plain { list-style: none; padding: 0; margin: 4px 0 0; }
+
+/* ---- device list ---- */
+.filters { align-items: center; margin-bottom: 12px; }
+.filters input[type=search] { flex: 1 1 240px; width: auto; }
+.filters select { flex: 0 1 auto; width: auto; max-width: 180px; }
+.list-count { margin: 0 0 8px; }
+.row-link { color: inherit; font-weight: 600; }
+@media (min-width: 701px) { .device-list .row-link { white-space: nowrap; } }
+.th-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; white-space: nowrap; }
+.th-sort:hover, th[aria-sort] .th-sort { color: var(--text); }
+.dense td, .dense th { padding-top: 5px; padding-bottom: 5px; }
+.dense .detail { display: none; }
+.dense .chips { flex-wrap: nowrap; }
+.group-row td { background: var(--panel-2); }
+.group-toggle { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.tl-more .muted { margin-left: 8px; font-size: 12.5px; }
+.card.flush > .tl-more { padding-top: 12px; }
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-body { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 220px; max-height: 70vh; overflow-y: auto; padding: 12px;
+  display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(16, 24, 40, .16); }
+.menu-body .stack > * + * { margin-top: 6px; }
+
+/* ---- tables on a phone: each row a card, each value beside its column's name ---- */
+@media (max-width: 700px) {
+  table.cards thead { display: none; }
+  table.cards, table.cards tbody { display: block; }
+  table.cards tr { display: block; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+  table.cards tr:last-child { border-bottom: 0; }
+  table.cards td { display: block; border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  table.cards td[data-th] { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 10px; align-items: baseline; justify-items: start; }
+  table.cards td[data-th]::before { content: attr(data-th); grid-row: 1 / span 9; color: var(--muted); font-size: 12px; }
+  table.cards td[data-th] > * { grid-column: 2; }
+  table.cards td:empty { display: none; }
+  table.cards td.pick { float: right; }
+  table.cards td.pick input { width: 20px; height: 20px; }
+  table.cards .nowrap { white-space: normal; }
+  /* The device list: name, then what state it is in and where, on one line. */
+  .device-list table.cards td[data-col] { display: inline-block; margin-right: 8px; }
+  .device-list table.cards td[data-col]::before { content: none; }
+  .device-list table.cards td[data-col=name] { display: block; margin: 0; }
+  .device-list table.cards td[data-col=label], .device-list table.cards td[data-col=seen] { color: var(--muted); font-size: 13px; }
+  .device-list table.cards td:is([data-col=software], [data-col=platform], [data-col=labels], [data-col=agent], [data-col=id], [data-col=channel]) { display: none; }
+  .filters select { flex: 1 1 40%; max-width: none; }
+  .menu-body { right: auto; left: 0; }
+}
+
+/* ---- tabs within a page ---- */
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+.tabs a { padding: 8px 12px; color: var(--muted); font-weight: 500; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { color: var(--text); text-decoration: none; }
+.tabs a[aria-current=page] { color: var(--text); border-bottom-color: var(--accent); }
+.tab > .page-head:first-child { margin-top: 0; }
+.inline-pick { display: flex; gap: 8px; align-items: center; }
+.incident-warning { border-left-color: var(--warn); }
+.incident-head { display: flex; gap: 8px 16px; justify-content: space-between; align-items: start; flex-wrap: wrap; }
+.incident-head > :first-child { flex: 1 1 300px; }
+.incident-head .btn-row { align-items: center; }
+.incident details .table-wrap { margin-top: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+
+/* ---- cards opened on demand ---- */
+.fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; color: var(--text); font-size: inherit; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary h2 { margin: 0; }
+.fold > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -2px); }
+.fold[open] > summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+.fold[open] > summary { margin-bottom: 12px; }
+/* On a phone the device page is one column: what is wrong, then what can be done. */
+@media (max-width: 900px) {
+  .device-grid > .stack { display: contents; }
+  .device-grid > .stack > * { margin: 0; }
+  .device-grid .health-card { order: -2; }
+  .device-grid .action-card { order: -1; }
+}

@@ -103,11 +103,12 @@ async function viewCertificates(root) {
       r.rejected.length ? h('div', {}, h('strong', {}, `${r.rejected.length} not used:`), h('ul', {}, r.rejected.map(x => h('li', {}, `${x.subject}${x.serial ? ' (serial ' + x.serial + ')' : ''}: ${x.reason}`)))) : null));
     refresh();
   };
-  append(root, pageHead('Certificates', count),
-    h('div', { class: 'card mb need-operator' }, h('h2', {}, 'Upload signed certificates'),
+  const uploadCard = h('div', { class: 'card mb need-operator' }, h('h2', {}, 'Upload signed certificates'),
       h('p', { class: 'muted' }, 'Each certificate is matched to the device whose CSR it was issued for, checked, and installed there; the service is reloaded and the old certificate restored if anything fails.'),
       h('form', { class: 'stack', onsubmit: upload }, pemIn, h('div', { class: 'inline' }, filesIn, h('button', { class: 'btn primary', type: 'submit' }, 'Upload and install'))),
-      uploadOut),
+      uploadOut);
+  const form = foldForm('Upload signed certificates', uploadCard, 'need-operator');
+  append(root, pageHead('Certificates', count, form.button), uploadCard,
     h('div', { class: 'toolbar' }, search, filter,
       h('button', { class: 'btn need-operator', onclick: downloadCSRs, title: 'The selected waiting CSRs, or all of them' }, 'Download CSRs'),
       h('button', { class: 'btn need-operator', onclick: emailCSRs, title: 'Email the selected waiting CSRs, or all of them' }, 'Email CSRs…')),

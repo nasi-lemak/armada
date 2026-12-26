@@ -1,7 +1,9 @@
-// Armada dashboard: Monitoring: alerts, monitors, alert rules and channels.
+// Armada dashboard: Monitoring: its tabs, and the setup in them: maintenance, health checks, alert rules and channels.
 'use strict';
 
-// ---------- monitoring: alerts, monitors, rules, channels ----------
+// ---------- monitoring: maintenance, monitors, rules, channels ----------
+
+const MONITORING_TABS = [['', 'Alerts'], ['maintenance', 'Maintenance'], ['checks', 'Health checks', 'fleet-only'], ['rules', 'Alert rules'], ['channels', 'Notifications']];
 
 function kvLines(text) {
   const out = {};
@@ -13,12 +15,19 @@ function kvLines(text) {
   return out;
 }
 
-async function viewMonitoring(root) {
-  const alertsBox = h('div', { class: 'card flush' });
-  // Incidents: firing alerts that are one problem (a site outage with its
-  // devices, the same fault on many devices). Hidden when every incident
-  // is a single alert: the table below says it all.
-  const incidentsBox = h('div', { class: 'card mb hidden', id: 'incidents' });
+async function viewMonitoring(root, tab) {
+  tab = MONITORING_TABS.some(([k]) => k === tab) ? tab : '';
+  const head = pageHead('Monitoring', 'What is wrong now, and who gets told when something goes wrong', h('a', { class: 'btn', href: '#/runbooks' }, 'Runbooks'));
+  const tabs = h('nav', { class: 'tabs', 'aria-label': 'Monitoring' }, MONITORING_TABS.map(([k, l, cls]) =>
+    h('a', { href: '#/monitoring' + (k ? '/' + k : ''), class: cls, 'aria-current': k === tab ? 'page' : undefined }, l)));
+  append(root, head, tabs);
+  if (!tab) {
+    const alerts = alertsSection();
+    append(root, alerts.el);
+    await guard(alerts.refresh);
+    return alerts.refresh;
+  }
+  const on = t => t === tab ? '' : ' hidden';
   const monitorsBox = h('div', { class: 'card flush' });
   const healBox = h('div', { class: 'card flush fleet-only' });
   const hName = h('input', { required: true, placeholder: 'e.g. restart kiosk app', 'aria-label': 'Self-healing rule name' });
@@ -169,7 +178,7 @@ async function viewMonitoring(root) {
     rotationFields.classList.toggle('hidden', cType.value !== 'rotation');
   });
 
-  const section = (title, sub, cls) => h('div', { class: 'page-head mt ' + (cls || '') }, h('div', {}, h('h2', {}, title), h('div', { class: 'muted' }, sub)));
+  const section = (title, sub, cls, ...buttons) => h('div', { class: 'page-head mt ' + (cls || '') }, h('div', {}, h('h2', {}, title), h('div', { class: 'muted' }, sub)), buttons.length ? h('div', { class: 'btn-row' }, buttons) : null);
   monitorsBox.classList.add('fleet-only');
 
   // --- maintenance form ---
@@ -198,7 +207,7 @@ async function viewMonitoring(root) {
     xEnd.closest('label').firstChild.textContent = xKind.value === 'recurring' ? 'Repeat until (optional)' : 'Ends';
   };
   xKind.addEventListener('change', syncKind);
-  const maintForm = h('div', { class: 'card mb' + (canPlan ? '' : ' hidden') }, h('form', { class: 'stack', onsubmit: async e => {
+  const maintForm = h('form', { class: 'stack', onsubmit: async e => {
     e.preventDefault();
     let labels, clientScope;
     try {
@@ -213,74 +222,96 @@ async function viewMonitoring(root) {
       body.windows = xWindows.value.trim(); body.time_zone = xTZ.value.trim();
       body.days = xDays.value.split(/[\s,]+/).filter(Boolean);
     }
-    if (await guard(() => api('POST', '/api/v1/maintenance', body), 'Maintenance planned')) { xName.value = ''; xNote.value = ''; refresh(); }
+    if (await maintPanel.save('/api/v1/maintenance', body, 'Maintenance planned')) refresh();
   } },
   h('div', { class: 'form-grid' }, xForLabel, h('label', {}, 'Name', xName), h('label', {}, 'Devices (labels)', xLabels), h('label', {}, 'Kind', xKind),
     h('label', {}, 'Starts (empty = now)', xStart), h('label', {}, 'Ends', xEnd),
     h('label', {}, 'Daily windows', xWindows), h('label', {}, 'Days', xDays), h('label', {}, 'Time zone', xTZ),
     h('label', { class: 'wide' }, 'Note', xNote)),
   h('label', { class: 'check' }, xAlerts, 'Hold alerts'), h('label', { class: 'check' }, xUpdates, 'Pause updates'),
-  h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Plan maintenance'))));
+  h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Plan maintenance')));
+  const maintPanel = formPanel('maintenance', maintForm, () => syncKind());
 
-  append(root, pageHead('Monitoring', 'Health checks on devices, and who gets told when something goes wrong', h('a', { class: 'btn', href: '#/runbooks' }, 'Runbooks')),
-    incidentsBox, alertsBox,
-    section('Maintenance', 'Planned work: alerts for the covered devices are held and rollouts skip them. For one device, use its page.'),
-    maintForm, maintBox,
-    section('Health monitors', 'Program checks run by every matching device. Hardware checks (storage, temperature, power, battery) run automatically.', 'fleet-only'),
-    h('div', { class: 'card mb need-operator fleet-only' }, h('form', { class: 'stack', onsubmit: async e => {
+  const words = s => s.match(/"[^"]*"|'[^']*'|\S+/g)?.map(a => a.replace(/^(["'])(.*)\1$/, '$2')) || [];
+  // The same words, quoted where they need it, to edit a command.
+  const quoted = argv => (argv || []).map(a => /^[^\s"']+$/.test(a) ? a : a.includes('"') ? `'${a}'` : `"${a}"`).join(' ');
+  const labelText = m => sortedEntries(m).map(([k, v]) => k + '=' + v).join(' ');
+
+  const monitorForm = h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
       let labels;
       try { labels = parseLabels(mLabels.value); } catch (err) { return toast(err.message, true); }
       const check = { type: mType.value, interval_seconds: parseInt(mInterval.value || '60', 10), contains: mContains.value };
-      if (mType.value === 'command') check.command = mCommand.value.match(/"[^"]*"|'[^']*'|\S+/g)?.map(a => a.replace(/^(["'])(.*)\1$/, '$2')) || [];
+      if (mType.value === 'command') check.command = words(mCommand.value);
       else check.target = mTarget.value.trim();
-      if (await guard(() => api('POST', '/api/v1/monitors', { name: mName.value.trim(), enabled: true, selector: { labels }, check }), 'Monitor added')) {
-        mName.value = ''; refresh();
-      }
+      const was = monitorPanel.editing();
+      if (was) for (const k of ['warn_ms', 'expect_status', 'timeout_seconds']) if (was.check[k] && was.check.type === check.type) check[k] = was.check[k];
+      if (await monitorPanel.save('/api/v1/monitors', { name: mName.value.trim(), enabled: true, selector: { labels }, check }, 'Monitor added')) refresh();
     } },
     h('div', { class: 'form-grid' }, h('label', {}, 'Name', mName), h('label', {}, 'Type', mType), h('label', { class: 'wide' }, 'Target', mTarget),
       h('label', { class: 'wide hidden' }, 'Command (exit 0 ok · 1 warning · 2 critical, like Nagios plugins)', mCommand),
       h('label', {}, 'Must contain', mContains), h('label', {}, 'Every (seconds)', mInterval), h('label', {}, 'Devices (labels)', mLabels)),
-    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add monitor')))),
-    monitorsBox,
-    section('Self-healing', 'Fix a failing check on the device as soon as it fails, then check again: if the fix works, no alert fires. Every attempt is in the device\'s timeline.', 'fleet-only'),
-    h('div', { class: 'card mb need-operator fleet-only' }, h('form', { class: 'stack', onsubmit: async e => {
+    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add monitor')));
+  const monitorPanel = formPanel('monitor', monitorForm, m => {
+    if (m) {
+      mName.value = m.name; mType.value = m.check.type; mTarget.value = m.check.target || ''; mCommand.value = quoted(m.check.command);
+      mContains.value = m.check.contains || ''; mInterval.value = m.check.interval_seconds || 60; mLabels.value = labelText(m.selector.labels);
+    }
+    syncType();
+  }, 'need-operator');
+
+  const healForm = h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
       let labels;
       try { labels = parseLabels(hLabels.value); } catch (err) { return toast(err.message, true); }
       const target = hTarget.value.trim();
       const fix = hType.value === 'command'
-        ? { type: 'command', command: target.match(/"[^"]*"|'[^']*'|\S+/g)?.map(a => a.replace(/^(["'])(.*)\1$/, '$2')) || [] }
+        ? { type: 'command', command: words(target) }
         : { type: 'restart-service', service: target };
       const body = { name: hName.value.trim(), enabled: true, check: hCheck.value.trim(), min_status: hMin.value, fix, selector: { labels },
         max_attempts: parseInt(hAttempts.value || '3', 10), cooldown_minutes: parseInt(hCooldown.value || '10', 10) };
-      if (await guard(() => api('POST', '/api/v1/self-healing', body), 'Self-healing rule added')) { hName.value = hCheck.value = hTarget.value = ''; refresh(); }
+      if (await healPanel.save('/api/v1/self-healing', body, 'Self-healing rule added')) refresh();
     } },
     h('div', { class: 'form-grid' }, h('label', {}, 'Name', hName), h('label', {}, 'When this check', hCheck), h('label', {}, 'Is', hMin),
       h('label', {}, 'Fix', hType), h('label', { class: 'wide' }, 'Service or command', hTarget), h('label', {}, 'Devices (labels)', hLabels),
       h('label', {}, 'At most (attempts a day)', hAttempts), h('label', {}, 'Wait between attempts (minutes)', hCooldown)),
-    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add self-healing rule')))),
-    healBox,
-    section('Alert rules', isAdmin ? 'When to notify, and which channels to use. Rules for a client only see that client\'s devices and can only use its channels.'
-      : 'When to notify you about your devices, and where.'),
-    h('div', { class: 'card mb' + (canManageAlerts ? '' : ' hidden') }, h('form', { class: 'stack', onsubmit: async e => {
+    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add self-healing rule')));
+  const healPanel = formPanel('self-healing rule', healForm, r => {
+    if (r) {
+      hName.value = r.name; hCheck.value = r.check; hMin.value = r.min_status === 'warning' ? 'warning' : 'critical';
+      hType.value = r.fix.type; hTarget.value = r.fix.type === 'command' ? quoted(r.fix.command) : r.fix.service || '';
+      hLabels.value = labelText(r.selector.labels); hAttempts.value = r.max_attempts; hCooldown.value = r.cooldown_minutes;
+    }
+    hType.dispatchEvent(new Event('change'));
+  }, 'need-operator');
+
+  // What an existing rule or channel is for: a client's, or vendor-wide.
+  const setScope = (f, sc) => {
+    f.input.value = isAdmin ? labelText((sc || {}).labels) : String(Math.max(0, clientScopes.findIndex(c => scopeText(c) === scopeText(sc))));
+  };
+  // An escalation set over the API can have more steps than the form shows.
+  const plainEscalation = esc => (esc || []).length <= escRows.length && (esc || []).every(st => (st.channels || []).length === 1);
+  const escNote = h('p', { class: 'muted hidden' }, 'Its escalation has more steps or channels than fit here. It is kept as it is; change it over the API.');
+  const ruleForm = h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
       let labels, clientScope;
       try { labels = parseLabels(rLabels.value); clientScope = rFor.read(); } catch (err) { return toast(err.message, true); }
       const chosen = [...rChannels.querySelectorAll('input:checked')].map(i => i.value);
-      if (!chosen.length) return toast('Pick at least one channel (add one below first).', true);
+      if (!chosen.length) return toast('Pick at least one channel (add one under Notifications first).', true);
+      // Only what this kind of alert uses: a rule doesn't carry settings that mean nothing for it.
+      const on = (conds, v) => conds.includes(rCond.value) ? v : undefined, num = (el, dflt) => parseInt(el.value || String(dflt), 10);
       const body = { name: rName.value.trim(), enabled: true, condition: rCond.value, selector: { labels }, channels: chosen,
-        min_severity: rSev.value, check_kinds: rKinds.value.split(/[\s,]+/).filter(Boolean), offline_minutes: parseInt(rOffline.value || '10', 10),
-        for_minutes: rCond.value === 'config' ? parseInt(rForMin.value || '10', 10) : 0,
-        expiry_days: ['cert_expiry', 'server_cert_expiry'].includes(rCond.value) ? parseInt(rExpiry.value || '30', 10) : 0,
-        within_days: rCond.value === 'forecast' ? parseInt(rWithin.value || '7', 10) : rCond.value === 'service_due' ? parseInt(rWithin.value || '0', 10) : 0,
-        disconnections: parseInt(rDrops.value || '5', 10), window_hours: parseInt(rWindow.value || '24', 10),
-        group_by: rCond.value === 'site_outage' ? rGroup.value.trim() : '', min_devices: parseInt(rMinDev.value || '3', 10), min_percent: parseInt(rMinPct.value || '50', 10),
+        min_severity: on(['health', 'vulnerability'], rSev.value), check_kinds: on(['health', 'forecast'], rKinds.value.split(/[\s,]+/).filter(Boolean)),
+        offline_minutes: on(['device_offline', 'site_outage', 'site_silent'], num(rOffline, 10)), for_minutes: on(['config'], num(rForMin, 10)),
+        expiry_days: on(['cert_expiry', 'server_cert_expiry'], num(rExpiry, 30)), within_days: on(['forecast', 'service_due'], num(rWithin, rCond.value === 'forecast' ? 7 : 0)),
+        disconnections: on(['flaky_connectivity'], num(rDrops, 5)), window_hours: on(['flaky_connectivity'], num(rWindow, 24)),
+        group_by: on(['site_outage'], rGroup.value.trim()), min_devices: on(['site_outage'], num(rMinDev, 3)), min_percent: on(['site_outage'], num(rMinPct, 50)),
         repeat_minutes: parseInt(rRepeat.value || '0', 10), notify_resolved: rResolved.checked, client_scope: clientScope,
         runbook_url: rRunbook.value.trim(),
         escalation: escRows.filter(r => r.after.value && r.channel.value)
           .map(r => ({ after_minutes: parseInt(r.after.value, 10), channels: [r.channel.value], label: r.label.value.trim() })) };
-      if (await guard(() => api('POST', '/api/v1/alert-rules', body), 'Rule added')) { rName.value = rRunbook.value = ''; refresh(); }
+      if (rulePanel.editing() && !plainEscalation(rulePanel.editing().escalation)) body.escalation = rulePanel.editing().escalation;
+      if (await rulePanel.save('/api/v1/alert-rules', body, 'Rule added')) refresh();
     } },
     h('div', { class: 'form-grid' }, rFor.label, h('label', {}, 'Name', rName), h('label', {}, 'When', rCond), h('label', {}, 'At least', rSev),
       h('label', {}, 'Only check kinds', rKinds), h('label', { class: 'hidden' }, 'Offline for (minutes)', rOffline),
@@ -294,13 +325,30 @@ async function viewMonitoring(root) {
       h('label', { class: 'wide' }, 'Runbook link (what to do)', rRunbook)),
     h('label', { class: 'check' }, rResolved, 'Also notify when it resolves'),
     h('div', {}, h('div', { class: 'muted mb' }, 'Notify:'), rChannels),
-    h('div', {}, h('div', { class: 'muted mb' }, 'If nobody acknowledges it, escalate (optional):'),
+    escNote, h('div', { class: 'escalation' }, h('div', { class: 'muted mb' }, 'If nobody acknowledges it, escalate (optional):'),
       ...escRows.map(r => h('div', { class: 'inline mb' }, 'after', r.after, 'minutes, notify', r.channel, 'as', r.label))),
-    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add rule')))),
-    rulesBox,
-    section('Notification channels', isAdmin ? 'Webhooks reach any service (PagerDuty, Opsgenie, Teams, Discord, your own API) using an optional body template.'
-      : 'Where your alerts go: a webhook (public HTTPS address; the standard JSON notification), Slack, or email.'),
-    h('div', { class: 'card mb' + (canManageAlerts ? '' : ' hidden') }, h('form', { class: 'stack', onsubmit: async e => {
+    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add rule')));
+  const rulePanel = formPanel('alert rule', ruleForm, r => {
+    setScope(rFor, r && r.client_scope);
+    if (r) {
+      rName.value = r.name; rCond.value = r.condition; rSev.value = r.min_severity || 'critical'; rKinds.value = (r.check_kinds || []).join(' ');
+      for (const [el, v] of [[rOffline, r.offline_minutes], [rForMin, r.for_minutes], [rExpiry, r.expiry_days], [rDrops, r.disconnections], [rWindow, r.window_hours],
+        [rMinDev, r.min_devices], [rMinPct, r.min_percent]]) if (v) el.value = v;
+      if (['forecast', 'service_due'].includes(r.condition)) rWithin.value = r.within_days || 0;
+      if (r.group_by) rGroup.value = r.group_by;
+      rLabels.value = labelText(r.selector.labels); rRepeat.value = r.repeat_minutes || 0; rResolved.checked = !!r.notify_resolved; rRunbook.value = r.runbook_url || '';
+    }
+    syncCond();
+    replace(rChannels); // start from the rule's own channels, not the last form's
+    for (const row of escRows) replace(row.channel);
+    const esc = (r && r.escalation) || [], plain = plainEscalation(esc);
+    escNote.classList.toggle('hidden', plain);
+    ruleForm.querySelector('.escalation').classList.toggle('hidden', !plain);
+    syncRuleChannels(r ? r.channels : []);
+    if (plain) esc.forEach((st, i) => { escRows[i].after.value = st.after_minutes; escRows[i].channel.value = st.channels[0]; escRows[i].label.value = st.label || ''; });
+  });
+
+  const channelForm = h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
       const body = { name: cName.value.trim(), type: cType.value };
       try {
@@ -318,30 +366,80 @@ async function viewMonitoring(root) {
           body.schedule = { hours: qHours.value.trim(), days: qDays.value.split(/[\s,]+/).filter(Boolean), time_zone: qTZ.value.trim(), critical_anytime: qCritical.checked };
         }
       } catch (err) { return toast(err.message, true); }
-      if (await guard(() => api('POST', '/api/v1/channels', body), 'Channel added')) { cName.value = ''; refresh(); }
+      if (channelPanel.editing() && !body.schedule) body.schedule = null;
+      if (await channelPanel.save('/api/v1/channels', body, 'Channel added')) refresh();
     } },
     h('div', { class: 'form-grid' }, cFor.label, h('label', {}, 'Name', cName), h('label', {}, 'Type', cType)),
     webhookFields, slackFields, emailFields, rotationFields, quietFields,
-    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add channel')))),
-    channelsBox, deliveryBox);
-  syncType(); syncCond(); syncKind();
+    h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add channel')));
+  const channelPanel = formPanel('channel', channelForm, c => {
+    setScope(cFor, c && c.client_scope);
+    cType.disabled = !!c; // a different type is a different channel
+    rotOrder.length = 0;
+    quietFields.open = !!(c && c.schedule);
+    if (c) {
+      cName.value = c.name; cType.value = c.type;
+      // Secrets come back masked; sent back like that, the server keeps them.
+      if (c.webhook) {
+        cURL.value = c.webhook.url; cSecret.value = c.webhook.secret || ''; cTemplate.value = c.webhook.body_template || '';
+        cHeaders.value = sortedEntries(c.webhook.headers).map(([k, v]) => k + ': ' + v).join('\n');
+      }
+      if (c.slack) cSlack.value = c.slack.webhook_url;
+      if (c.email) { cHost.value = c.email.host || ''; cPort.value = c.email.port || 587; cUser.value = c.email.username || ''; cPass.value = c.email.password || ''; cFrom.value = c.email.from || ''; cTo.value = c.email.to.join(', '); }
+      if (c.rotation) {
+        rotOrder.push(...c.rotation.members); rotStart.value = c.rotation.start; rotShift.value = c.rotation.shift_days; rotHand.value = c.rotation.handover_at; rotTZ.value = c.rotation.time_zone || 'UTC';
+      }
+      if (c.schedule) { qHours.value = c.schedule.hours || ''; qDays.value = (c.schedule.days || []).join(' '); qTZ.value = c.schedule.time_zone || 'UTC'; qCritical.checked = !!c.schedule.critical_anytime; }
+    }
+    cType.dispatchEvent(new Event('change'));
+    renderRotMembers();
+  });
+
+  const can = (yes, ...x) => yes ? x : [];
+  append(root,
+    h('div', { class: 'tab' + on('maintenance') },
+      section('Maintenance', 'Planned work: alerts for the covered devices are held and rollouts skip them. For one device, use its page.', '', ...can(canPlan, maintPanel.button)),
+      maintPanel.el, maintBox),
+    h('div', { class: 'tab' + on('checks') },
+      section('Health monitors', 'Program checks run by every matching device. Hardware checks (storage, temperature, power, battery) run automatically.', 'fleet-only', monitorPanel.button),
+      monitorPanel.el, monitorsBox,
+      section('Self-healing', 'Fix a failing check on the device as soon as it fails, then check again: if the fix works, no alert fires. Every attempt is in the device\'s timeline.', 'fleet-only', healPanel.button),
+      healPanel.el, healBox),
+    h('div', { class: 'tab' + on('rules') },
+      section('Alert rules', isAdmin ? 'When to notify, and which channels to use. Rules for a client only see that client\'s devices and can only use its channels.'
+        : 'When to notify you about your devices, and where.', '', ...can(canManageAlerts, rulePanel.button)),
+      rulePanel.el, rulesBox),
+    h('div', { class: 'tab' + on('channels') },
+      section('Notification channels', isAdmin ? 'Webhooks reach any service (PagerDuty, Opsgenie, Teams, Discord, your own API) using an optional body template.'
+        : 'Where your alerts go: a webhook (public HTTPS address; the standard JSON notification), Slack, or email.', '', ...can(canManageAlerts, channelPanel.button)),
+      channelPanel.el, channelsBox, h('div', { class: 'spacer' }), deliveryBox));
   // A rule can only notify channels of the same client (or vendor channels
   // for vendor rules): offer just those.
   let allChannels = [];
-  const syncRuleChannels = () => {
+  const syncRuleChannels = ticked => {
+    const chosen = new Set(Array.isArray(ticked) ? ticked : [...rChannels.querySelectorAll('input:checked')].map(i => i.value));
+    const escChosen = escRows.map(r => r.channel.value);
     let want = '';
     try { want = scopeText(rFor.read()); } catch { /* typing */ }
     const usable = allChannels.filter(c => scopeText(c.client_scope) === want);
-    replace(rChannels, usable.length ? usable.map(c => h('label', { class: 'check chip' }, h('input', { type: 'checkbox', value: c.id }), c.name))
-      : h('span', { class: 'muted' }, 'No channels for this client yet — add one below.'));
-    for (const r of escRows) replace(r.channel, h('option', { value: '' }, '(no one)'), usable.map(c => h('option', { value: c.id }, c.name)));
+    replace(rChannels, usable.length ? usable.map(c => h('label', { class: 'check chip' }, h('input', { type: 'checkbox', value: c.id, checked: chosen.has(c.id) }), c.name))
+      : h('span', { class: 'muted' }, 'No channels ', want ? 'for this client ' : '', 'yet: ', h('a', { href: '#/monitoring/channels' }, 'add one'), ' first.'));
+    escRows.forEach((r, i) => {
+      replace(r.channel, h('option', { value: '' }, '(no one)'), usable.map(c => h('option', { value: c.id }, c.name)));
+      if (usable.some(c => c.id === escChosen[i])) r.channel.value = escChosen[i];
+    });
   };
-  rFor.input.addEventListener(isAdmin ? 'input' : 'change', syncRuleChannels);
+  rFor.input.addEventListener(isAdmin ? 'input' : 'change', () => syncRuleChannels());
+  // Rotation members: ordinary channels, ticked in shift order.
+  const renderRotMembers = () => replace(rotMembers, allChannels.filter(c => c.type !== 'rotation').map(c => h('label', { class: 'check chip' },
+    h('input', { type: 'checkbox', value: c.id, checked: rotOrder.includes(c.id), onchange: e => {
+      const i = rotOrder.indexOf(c.id);
+      if (i >= 0) rotOrder.splice(i, 1);
+      if (e.target.checked) rotOrder.push(c.id);
+    } }), c.name)));
 
   async function refresh() {
-    const [alerts, incidents, monitors, rules, chs, maint, heals, sends] = await Promise.all([
-      api('GET', '/api/v1/alerts'),
-      api('GET', '/api/v1/incidents'),
+    const [monitors, rules, chs, maint, heals, sends] = await Promise.all([
       fleetWide() ? api('GET', '/api/v1/monitors') : [],
       api('GET', '/api/v1/alert-rules'),
       api('GET', '/api/v1/channels'),
@@ -350,62 +448,7 @@ async function viewMonitoring(root) {
       api('GET', '/api/v1/notifications?limit=200')]);
     channels = chs;
     const chName = Object.fromEntries(chs.map(c => [c.id, c.name]));
-    const firing = alerts.filter(a => a.status === 'firing');
     const del = (path, msg) => async () => { if (confirm(msg) && await guard(() => api('DELETE', path)) !== undefined) refresh(); };
-    // Operators can acknowledge: fleet operators any alert, client operators
-    // their devices' (the server checks).
-    // Support and above may acknowledge: on the whole fleet, or their client's devices.
-    const fleetSupport = !!me && (ROLE_RANK[me.fleet_role] || 0) >= ROLE_RANK.support;
-    const ackScopes = ((me && me.grants) || []).filter(g => (ROLE_RANK[g.role] || 0) >= ROLE_RANK.support && scopeText(g.scope));
-    const canAck = a => a.status === 'firing' && (fleetSupport || (!!a.device_id && !a.deployment_id && ackScopes.length > 0));
-    const ack = a => async () => {
-      const note = prompt(`Acknowledge "${a.rule_name}"? Repeat notifications stop until it resolves or gets worse.\n\nNote (optional):`, '');
-      if (note === null) return;
-      if (await guard(() => api('POST', `/api/v1/alerts/${a.id}/ack`, { note: note.trim() }), 'Acknowledged')) refresh();
-    };
-    const unack = a => async () => { if (await guard(() => api('POST', `/api/v1/alerts/${a.id}/unack`))) refresh(); };
-    const unacked = firing.filter(a => !a.acked_at).length;
-    const ackIncident = inc => async () => {
-      const note = prompt(`Acknowledge all ${inc.alerts} alerts of "${inc.title}"? Repeat notifications stop until they resolve or get worse.\n\nNote (optional):`, '');
-      if (note === null) return;
-      const res = await guard(() => api('POST', '/api/v1/alerts/ack', { ids: inc.alert_ids, note: note.trim() }));
-      if (!res) return;
-      toast(`Acknowledged ${res.acked.length}` + (res.skipped.length ? `; ${res.skipped.length} skipped (${res.skipped[0].reason})` : ''));
-      refresh();
-    };
-    const grouped = incidents.filter(i => i.alerts > 1);
-    incidentsBox.classList.toggle('hidden', !grouped.length);
-    replace(incidentsBox, h('h2', {}, `Incidents — ${grouped.length}`),
-      h('p', { class: 'muted' }, 'Firing alerts that are probably one problem: a site outage with its offline devices (paged once, as the site), or the same fault on several devices that started together.'),
-      grouped.map(inc => h('div', { class: 'incident' },
-        h('div', { class: 'card-head' },
-          h('div', {}, badge(inc.severity), ' ', h('strong', {}, inc.title), ' ',
-            h('span', { class: 'muted' }, `${inc.alerts} alerts, ${inc.devices} ${inc.devices === 1 ? 'device' : 'devices'}, started ${ago(inc.started_at)}`),
-            inc.acked === inc.alerts ? h('span', {}, ' ', badge('acked')) : inc.acked ? h('span', { class: 'muted' }, ` (${inc.acked} acknowledged)`) : null),
-          inc.acked < inc.alerts && (fleetSupport || ackScopes.length)
-            ? h('button', { class: 'btn small', onclick: ackIncident(inc) }, 'Acknowledge all') : null),
-        h('div', {}, inc.summary),
-        inc.device_names.length ? h('div', { class: 'muted' }, inc.device_names.join(', '),
-          inc.devices > inc.device_names.length ? ` and ${inc.devices - inc.device_names.length} more` : '') : null)));
-    replace(alertsBox, h('h2', {}, `Alerts${firing.length ? ` — ${firing.length} firing` : ''}${unacked && unacked < firing.length ? `, ${unacked} not acknowledged` : ''}`),
-      table(['Status', 'Severity', 'Rule', 'What', 'Since', ''],
-      alerts.slice(0, 50).map(a => h('tr', {},
-        h('td', {}, badge(a.status),
-          a.status === 'firing' && a.acked_at ? h('div', { title: 'Acknowledged ' + ago(a.acked_at) }, badge('acked')) : null,
-          a.status === 'firing' && a.in_maintenance ? h('div', { title: 'Held: the device is in maintenance' }, badge('maintenance')) : null,
-          a.status === 'firing' && a.grouped_under ? h('div', { title: 'Part of a site outage: notified with the site, not on its own' }, badge('grouped')) : null,
-          a.status === 'firing' && a.escalation_level ? h('div', { title: 'Escalated ' + ago(a.escalated_at) + ': nobody acknowledged it' }, badge('escalated')) : null),
-        h('td', {}, badge(a.severity)), h('td', {}, a.rule_name),
-        h('td', {}, a.summary, a.count > 1 ? h('span', { class: 'muted' }, ` (×${a.count})`) : null,
-          a.device_id ? h('div', {}, h('a', { href: '#/devices/' + a.device_id }, a.device_name || a.device_id)) : null,
-          a.deployment_id && !a.device_id ? h('div', {}, h('a', { href: '#/deployments/' + a.deployment_id }, 'rollout')) : null),
-        h('td', { class: 'nowrap' }, ago(a.started_at), a.resolved_at ? h('div', { class: 'muted' }, 'resolved ' + ago(a.resolved_at)) : null),
-        h('td', {}, a.runbook_url ? h('div', {}, h('a', { href: a.runbook_url, target: a.runbook_url.startsWith('/') ? undefined : '_blank', rel: 'noopener' }, 'What to do')) : null,
-          a.acked_at ? h('div', { class: 'muted' }, 'acked by ' + a.acked_by, a.ack_note ? ': ' + a.ack_note : '') : null,
-          !canAck(a) ? null : a.acked_at
-            ? h('button', { class: 'btn small', onclick: unack(a) }, 'Un-acknowledge')
-            : h('button', { class: 'btn small', onclick: ack(a) }, 'Acknowledge')))),
-      'No alerts yet.'));
     const whenText = m => {
       const fmt = ts => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
       const span = m.ends_at ? `${fmt(m.starts_at)} – ${fmt(m.ends_at)}` : 'from ' + fmt(m.starts_at);
@@ -439,6 +482,7 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small', onclick: async () => {
             if (await guard(() => api('PUT', '/api/v1/monitors/' + m.id, { ...m, enabled: !m.enabled }))) refresh();
           } }, m.enabled ? 'Disable' : 'Enable'),
+          h('button', { class: 'btn small', onclick: () => monitorPanel.show(m) }, 'Edit'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/monitors/' + m.id, `Delete monitor ${m.name}?`) }, 'Delete'))))),
       'No program monitors yet.'));
     replace(healBox, table(['Rule', 'When', 'Fix', 'Devices', 'Limits', ''],
@@ -452,6 +496,7 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small', onclick: async () => {
             if (await guard(() => api('PUT', '/api/v1/self-healing/' + r.id, { ...r, enabled: !r.enabled }))) refresh();
           } }, r.enabled ? 'Disable' : 'Enable'),
+          h('button', { class: 'btn small', onclick: () => healPanel.show(r) }, 'Edit'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/self-healing/' + r.id, `Delete self-healing rule ${r.name}?`) }, 'Delete'))))),
       'No self-healing rules yet.'));
     const condLabel = { health: 'health', device_offline: 'offline', update_failed: 'update failed', deployment_paused: 'rollout paused', cert_expiry: 'certificate expiring', server_cert_expiry: "server's certificate expiring",
@@ -480,17 +525,12 @@ async function viewMonitoring(root) {
           h('button', { class: 'btn small', onclick: async () => {
             if (await guard(() => api('PUT', '/api/v1/alert-rules/' + r.id, { ...r, enabled: !r.enabled }))) refresh();
           } }, r.enabled ? 'Disable' : 'Enable'),
+          h('button', { class: 'btn small', onclick: () => rulePanel.show(r) }, 'Edit'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/alert-rules/' + r.id, `Delete rule ${r.name}?`) }, 'Delete'))))),
       'No alert rules yet.'));
     allChannels = chs;
     syncRuleChannels();
-    // Rotation members: ordinary channels, ticked in shift order.
-    replace(rotMembers, chs.filter(c => c.type !== 'rotation').map(c => h('label', { class: 'check chip' },
-      h('input', { type: 'checkbox', value: c.id, onchange: e => {
-        const i = rotOrder.indexOf(c.id);
-        if (i >= 0) rotOrder.splice(i, 1);
-        if (e.target.checked) rotOrder.push(c.id);
-      } }), c.name)));
+    renderRotMembers();
     replace(channelsBox, table(['Channel', 'For', 'Type', 'Destination', ''],
       chs.map(c => h('tr', {},
         h('td', {}, h('strong', {}, c.name), c.quiet_now ? h('div', {}, badge('quiet')) : null,
@@ -500,6 +540,7 @@ async function viewMonitoring(root) {
           : c.rotation ? h('span', {}, 'on call: ' + (c.on_call_now || '?'), h('div', { class: 'muted' }, c.rotation.members.map(id => chName[id] || id).join(' → ') + `, ${c.rotation.shift_days}-day shifts`)) : ''),
         h('td', {}, !canEditScope(c.client_scope) ? null : h('div', { class: 'btn-row' },
           h('button', { class: 'btn small', onclick: () => guard(() => api('POST', `/api/v1/channels/${c.id}/test`), 'Test notification sent') }, 'Send test'),
+          h('button', { class: 'btn small', onclick: () => channelPanel.show(c) }, 'Edit'),
           h('button', { class: 'btn small danger', onclick: del('/api/v1/channels/' + c.id, `Delete channel ${c.name}?`) }, 'Delete'))))),
       'No channels yet.'));
     renderDeliveries(sends, chs);
@@ -530,5 +571,6 @@ async function viewMonitoring(root) {
         'No delivery problems.'));
   }
   await guard(refresh);
-  return async () => { if (!root.contains(document.activeElement) || document.activeElement === document.body) await refresh(); };
+  // Not under someone's hands: a redraw would move what they're using.
+  return async () => { if (![maintPanel, monitorPanel, healPanel, rulePanel, channelPanel].some(p => p.isOpen())) await refresh(); };
 }

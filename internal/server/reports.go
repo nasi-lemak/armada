@@ -251,7 +251,7 @@ func (s *Server) buildReport(ctx context.Context, p *principal, rr reportRequest
 		if d.ParentID != "" {
 			platform = "ble/" + d.Info.Model
 		}
-		line := api.ReportDevice{ID: d.ID, Name: d.Name, Serial: d.Info.Serial, Lifecycle: d.Lifecycle, Platform: platform, Health: d.Health,
+		line := api.ReportDevice{ID: d.ID, Name: d.Name, Serial: d.Info.Serial, Lifecycle: d.Lifecycle, Platform: platform, Health: d.Health, Status: s.presence(d, s.now()),
 			Packages: d.Packages, LastSeenAt: d.LastSeenAt}
 		if d.Inventory != nil {
 			line.AssetTag = d.Inventory.AssetTag
@@ -732,7 +732,7 @@ footer { margin-top: 32px; color: #667085; font-size: 12px; }
 {{if .Devices}}<table><thead><tr><th>Device</th><th>State</th><th class="num">Availability</th><th class="num">Downtime</th><th class="num">Maintenance</th><th class="num">Alerts</th><th class="num">Drops</th><th class="num">Updates</th><th>Health now</th></tr></thead><tbody>
 {{range .Devices}}<tr><td>{{.Name}}<div class="muted mono">{{.ID}}</div></td><td>{{lifecycle .Lifecycle}}</td>
 <td class="num{{if below .Availability $.Summary.AvailabilityGoal}} bad{{end}}">{{pct .Availability}}</td><td class="num">{{if .DowntimeMinutes}}{{dur .DowntimeMinutes}}{{else}}—{{end}}</td><td class="num">{{if .MaintenanceMinutes}}{{dur .MaintenanceMinutes}}{{else}}—{{end}}</td>
-<td class="num">{{.Alerts}}</td><td class="num">{{if .Disconnections}}{{.Disconnections}}{{if .Restarts}}<div class="muted">{{.Restarts}} restart</div>{{end}}{{else}}—{{end}}</td><td class="num">{{.UpdatesSucceeded}}{{if .UpdatesFailed}} <span class="bad">({{.UpdatesFailed}} failed)</span>{{end}}</td><td>{{.Health}}</td></tr>
+<td class="num">{{.Alerts}}</td><td class="num">{{if .Disconnections}}{{.Disconnections}}{{if .Restarts}}<div class="muted">{{.Restarts}} restart</div>{{end}}{{else}}—{{end}}</td><td class="num">{{.UpdatesSucceeded}}{{if .UpdatesFailed}} <span class="bad">({{.UpdatesFailed}} failed)</span>{{end}}</td><td>{{if eq .Status "offline"}}offline, was {{end}}{{.Health}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">No devices.</p>{{end}}
 
 <h2>Alerts</h2>

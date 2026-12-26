@@ -116,7 +116,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/artifact-caches` | [Site caches](artifact-caches.md) with the devices each serves, whether it is online and its last report (fleet-wide users) |
 | `POST /api/v1/artifact-caches` (`{"name": …, "device_id": …, "url": "http://10.9.0.2:8089", "serves": {"site": "hq"}}`), `DELETE /api/v1/artifact-caches/{id}` | Register or remove a site cache (admin, `releases` permission). `409` if the device is retired, an Android device or a peripheral, already a cache, or would serve another customer's devices |
 | `GET/POST /api/v1/releases`, `GET/DELETE /api/v1/releases/{id}`, `GET …/artifact` | Releases (upload is `multipart/form-data`; optional fields `security_version` and `manifest`, a signed manifest that must match the file; releases show `signed_by`) |
-| `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments; one deployment includes its devices, the stage evidence (`progression`) and failures grouped by reason (`failures`) |
+| `GET/POST /api/v1/deployments`, `GET /api/v1/deployments/{id}` | Deployments; one deployment includes its devices, the stage evidence (`progression`), failures grouped by reason (`failures`), names (`device_names`) and the devices of the stage not offered it yet (`waiting`) |
 | `POST /api/v1/deployments/preview` | What a deployment (same body as creating one) would do: each matching device updates, gets it later (offline, maintenance) or is skipped, and why. Creates nothing |
 | `GET /api/v1/freezes` | Rollout freezes (active first) and the [concurrency limits](server.md#rollout-freezes-and-concurrency-limits) with the number of devices updating now |
 | `POST /api/v1/freezes` | Freeze rollouts (operator): `{"reason": "...", "selector": {...}, "ends_at": "..."}`; an empty selector freezes every rollout |
@@ -137,7 +137,7 @@ armadactl webhooks retry <id>
 | `POST /api/v1/sites/report` | A site server's report (site token) |
 | `GET /api/v1/site/snapshot`, `GET /api/v1/site/central` | This server's snapshot (for export), and how its reports to the central one are doing |
 | `GET /api/v1/groupings` | Customers and projects (the `-group-labels` keys) among your devices, for the picker |
-| `GET /api/v1/attention` | What needs someone now, most urgent first: each item's severity, count, customers it touches and next step; customers most affected (only what the caller may see) |
+| `GET /api/v1/attention` | What needs someone now, most urgent first: each item's severity, count, start, customers it touches, runbook and next step (alerts as incidents); customers most affected (only what the caller may see) |
 | `GET /api/v1/forecasts`, `GET /api/v1/devices/{id}/forecasts` | [Predicted to fail](health.md#trends): disk full, out of memory, storage worn out, too hot, with the level now, the rate, the days left and the history it is based on; soonest first (only devices the caller may see). The fleet list is worked out at most every 30 minutes |
 | `GET /api/v1/servicing?state=due\|overdue\|all&plan=&limit=` | [Planned servicing](servicing.md): what is due, soonest first, with the plans' instructions and checklists, and warranties ending |
 | `GET /api/v1/devices/{id}/servicing` | A device's services, their dates and its service records |
@@ -179,7 +179,7 @@ armadactl webhooks retry <id>
 | `GET/POST /api/v1/report-schedules`, `DELETE …/{id}`, `POST …/{id}/send` | Scheduled report emails |
 | `POST /api/v1/alerts/{id}/ack` (`{"note": …}`), `POST …/{id}/unack` | Acknowledge a firing alert, or undo it |
 | `POST /api/v1/alerts/ack` (`{"ids": […], "note": …}`) | Acknowledge several firing alerts (up to 1,000), e.g. an incident's. Returns `acked` and `skipped` (with each reason: not found, not firing, already acknowledged, or not allowed) |
-| `GET /api/v1/incidents` | Firing alerts grouped by probable cause: a site outage with the device alerts grouped under it, or one rule's alerts with the same reason that started within 30 minutes of each other. Each with severity, counts, device names, start and alert IDs (see [Incidents](alerts.md#incidents)) |
+| `GET /api/v1/incidents` | Firing alerts grouped by probable cause: a site outage with the device alerts grouped under it, or one rule's alerts with the same reason that started within 30 minutes of each other. Each with severity, counts, devices (`device_ids`, `device_names`: the first 20), customers, who acknowledged it, its runbook, start and alert IDs (see [Incidents](alerts.md#incidents)) |
 | `GET/POST /api/v1/maintenance`, `POST …/{id}/end`, `DELETE …/{id}` | Maintenance (`?all=1` includes long-ended ones) |
 | `GET /api/v1/devices/{id}/history?range=24h\|7d\|30d\|90d` | A device's check and metric history (raw or hourly) |
 | `GET /api/v1/history/fleet?range=…` | Devices online, health problems and firing alerts over time |

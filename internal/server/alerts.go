@@ -1077,12 +1077,18 @@ func (s *Server) handleDeleteAlertRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
-	alerts, err := s.store.ListAlerts(r.Context(), r.URL.Query().Get("status") == api.AlertFiring, 500)
+	// Every firing alert, or the latest 500. What the caller may not see is
+	// taken out first, so another client's alerts can't crowd theirs out.
+	firing := r.URL.Query().Get("status") == api.AlertFiring
+	alerts, err := s.store.ListAlerts(r.Context(), firing, 10000)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
 	alerts = s.visibleAlerts(r.Context(), principalFrom(r.Context()), alerts)
+	if !firing && len(alerts) > 500 {
+		alerts = alerts[:500]
+	}
 	if rules, err := s.store.ListAlertRules(r.Context()); err == nil {
 		byID := map[string]*api.AlertRule{}
 		for _, ru := range rules {

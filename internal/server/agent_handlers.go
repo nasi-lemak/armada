@@ -470,7 +470,7 @@ func (s *Server) handleUpdateReport(w http.ResponseWriter, r *http.Request, dev 
 		return
 	}
 	if prev != u.Status && api.IsTerminalUpdateStatus(u.Status) {
-		msg := fmt.Sprintf("%s: %s %s → %s", dev.Name, u.Package, u.Version, u.Status)
+		msg := fmt.Sprintf("%s: %s %s %s", dev.Name, u.Package, u.Version, strings.ReplaceAll(u.Status, "_", " "))
 		if u.Message != "" {
 			msg += " (" + u.Message + ")"
 		}

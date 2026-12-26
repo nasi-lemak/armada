@@ -117,7 +117,7 @@ It has three parts, all in Go with no external services:
   - [quick search](docs/inventory.md) (Ctrl+K);
   - a timeline on each device;
   - [CSV import and pre-registration by serial](docs/inventory.md#pre-registration-and-bulk-import);
-  - a [customer/project picker](docs/customers.md), with a *Needs attention* view: software
+  - a [customer/project picker](docs/customers.md), with an *Upkeep* view: software
     not yet updated, certificates to renew, and disconnections;
   - [device groups](docs/inventory.md#device-groups): saved sets of devices to target rollouts, schedules and rules;
   - [scheduled actions](docs/bulk-operations.md#scheduled-actions), such as nightly reboots;

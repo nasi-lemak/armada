@@ -1,10 +1,12 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,7 +220,25 @@ type deploymentDetail struct {
 	Frozen *api.RolloutFreeze `json:"frozen,omitempty"`
 	// Failures groups the failed and rolled-back devices by reason.
 	Failures []api.FailureGroup `json:"failures"`
+	// DeviceNames names the devices in Updates and Failures by ID (those
+	// still in the fleet).
+	DeviceNames map[string]string `json:"device_names"`
+	// Waiting are devices the current stage includes that haven't been
+	// offered the release: offline, busy, or not checked in yet. At most
+	// 200, offline ones first; WaitingTotal counts them all.
+	Waiting      []waitingDevice `json:"waiting"`
+	WaitingTotal int             `json:"waiting_total"`
 }
+
+type waitingDevice struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Status     string    `json:"status"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	Installed  string    `json:"installed,omitempty"`
+}
+
+const maxWaiting = 200
 
 func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -261,20 +281,46 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	byID := make(map[string]*api.Device, len(devs))
+	offered := make(map[string]bool, len(det.Updates))
+	for _, u := range det.Updates {
+		offered[u.DeviceID] = true
+	}
+	det.DeviceNames, det.Waiting = map[string]string{}, []waitingDevice{}
 	for _, dev := range devs {
 		byID[dev.ID] = dev
+		if offered[dev.ID] {
+			det.DeviceNames[dev.ID] = dev.Name
+		}
 		if rollout.Matches(d.Selector, dev) && rollout.PlatformMatches(det.Release, dev) && dev.GetsUpdates() {
 			det.Targeted++
-			if rollout.InStage(d, dev.ID) {
-				det.Eligible++
+			if !rollout.InStage(d, dev.ID) {
+				continue
+			}
+			det.Eligible++
+			if installed := dev.Packages[det.Release.Package]; !offered[dev.ID] && installed != det.Release.Version && !rollout.DeploymentFinal(d.Status) {
+				s.decorate(dev)
+				det.Waiting = append(det.Waiting, waitingDevice{ID: dev.ID, Name: dev.Name, Status: dev.Status, LastSeenAt: dev.LastSeenAt, Installed: installed})
 			}
 		}
 	}
+	slices.SortFunc(det.Waiting, func(a, b waitingDevice) int {
+		return cmp.Or(boolRank(a.Status == api.DeviceOnline)-boolRank(b.Status == api.DeviceOnline), strings.Compare(a.Name, b.Name))
+	})
+	det.WaitingTotal = len(det.Waiting)
+	det.Waiting = det.Waiting[:min(len(det.Waiting), maxWaiting)]
 	det.Failures = failureGroups(det.Updates, func(id string) *api.Device { return byID[id] }, s.cfg.CustomerLabel)
-	if det.Events, err = s.store.ListEvents(ctx, "", d.ID, 100); err != nil {
+	if det.Events, err = s.store.ListEvents(ctx, "", d.ID, 5000); err != nil {
 		s.internalError(w, err)
 		return
-	}
+	}	// Every device's success would crowd out the story of a large rollout
+	// (its pauses, resumes and failures): the latest 100 of each are kept.
+	kept := map[bool]int{}
+	det.Events = slices.DeleteFunc(det.Events, func(e *api.Event) bool {
+		ok := e.Type == "update."+api.UpdateSucceeded
+		kept[ok]++
+		return kept[ok] > 100
+	})
+
 	det.Events = nonNil(det.Events)
 	writeJSON(w, http.StatusOK, det)
 }

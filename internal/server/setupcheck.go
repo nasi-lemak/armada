@@ -293,7 +293,7 @@ func checkAlertRules(rules []*api.AlertRule, channels []*api.NotificationChannel
 		st = api.SetupFail
 	}
 	return setupCheck(id, title, st, detail,
-		"Add a rule for each, covering all devices and sending to a channel (Monitoring → Alert rules).", "#/monitoring")
+		"Add a rule for each, covering all devices and sending to a channel (Monitoring → Alert rules).", "#/monitoring/rules")
 }
 
 // notifyBacklogWarn: notifications waiting longer than this mean a channel
@@ -310,18 +310,18 @@ func checkChannels(channels []*api.NotificationChannel, failures []*api.Event, o
 	}
 	if fleet == 0 {
 		return setupCheck(id, title, api.SetupFail, "There's no notification channel, so alerts reach nobody.",
-			"Add a Slack, email or webhook channel (Monitoring → Channels) and send it a test.", "#/monitoring")
+			"Add a Slack, email or webhook channel (Monitoring → Notifications) and send it a test.", "#/monitoring/channels")
 	}
 	if len(failures) > 0 {
 		return setupCheck(id, title, api.SetupWarn,
 			fmt.Sprintf("%s given up on in the last day; the latest: %s", plural(len(failures), "alert notification"), failures[0].Message),
-			"Fix the channel's settings, send it a test, then retry the notifications (Monitoring → Notification delivery).", "#/monitoring")
+			"Fix the channel's settings, send it a test, then retry the notifications (Monitoring → Notifications).", "#/monitoring/channels")
 	}
 	if !outbox.OldestPending.IsZero() && now.Sub(outbox.OldestPending) > notifyBacklogWarn {
 		return setupCheck(id, title, api.SetupWarn,
 			fmt.Sprintf("%s waiting to be sent; the oldest for %s, so a channel is failing and being retried.",
 				plural(outbox.Pending, "alert notification"), now.Sub(outbox.OldestPending).Round(time.Minute)),
-			"See which channel and why under Monitoring → Notification delivery, and fix its settings.", "#/monitoring")
+			"See which channel and why under Monitoring → Notifications, and fix its settings.", "#/monitoring/channels")
 	}
 	return setupCheck(id, title, api.SetupOK, fmt.Sprintf("%s; no failed deliveries in the last day.", plural(fleet, "channel")), "", "")
 }

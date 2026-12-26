@@ -1,111 +1,5 @@
-// Armada dashboard: Devices: the list, bulk operations, scheduled actions, asset labels, a device's page, its timeline and logs.
+// Armada dashboard: Devices: bulk operations, scheduled actions, asset labels, a device's page, its timeline and logs.
 'use strict';
-
-async function viewDevices(root, query) {
-  const search = h('input', { type: 'search', placeholder: 'Search name, serial, asset tag, IP, label…', 'aria-label': 'Search devices' });
-  const status = h('select', { 'aria-label': 'Status filter' }, h('option', { value: '' }, 'All statuses'), h('option', { value: 'online' }, 'Online'), h('option', { value: 'offline' }, 'Offline'), h('option', { value: 'unknown' }, 'Not heard from since the server was away'));
-  const healthSel = h('select', { 'aria-label': 'Health filter' }, ['', 'critical', 'warning', 'unknown', 'ok'].map(v => h('option', { value: v }, v ? 'Health: ' + v : 'Any health')));
-  const kindSel = h('select', { 'aria-label': 'Kind filter' }, [['', 'All kinds'], ['agent', 'Agents'], ['peripheral', 'Peripherals']].map(([v, l]) => h('option', { value: v }, l)));
-  const lifeSel = h('select', { 'aria-label': 'Lifecycle filter' }, [['', 'In the fleet'], ['active', 'In service'], ['spare', 'Spares'],
-    ['repair', 'In repair'], ['retired', 'Retired'], ['all', 'All, with retired']].map(([v, l]) => h('option', { value: v }, l)));
-  const groupSel = groupPicker('Group filter', 'All groups');
-  const list = h('div', { class: 'card flush' });
-  const count = h('span', {});
-  const selected = new Set();
-  const bulk = bulkBar(selected, () => { render(); guard(refresh); });
-  // Filters live in the URL, so a view can be bookmarked, shared and kept on refresh.
-  const params = new URLSearchParams(query || '');
-  search.value = params.get('q') || '';
-  await guard(() => groupSel.load(params.get('group')));
-  for (const [el, key] of [[status, 'status'], [healthSel, 'health'], [kindSel, 'kind'], [lifeSel, 'lifecycle']]) {
-    const v = params.get(key);
-    if (v && [...el.options].some(o => o.value === v)) el.value = v;
-  }
-  const syncURL = () => {
-    const p = new URLSearchParams();
-    if (search.value.trim()) p.set('q', search.value.trim());
-    for (const [el, key] of [[status, 'status'], [healthSel, 'health'], [kindSel, 'kind'], [lifeSel, 'lifecycle'], [groupSel, 'group']]) if (el.value) p.set(key, el.value);
-    const hash = '#/devices' + (p.toString() ? '?' + p : '');
-    if (location.hash !== hash) history.replaceState(null, '', hash);
-  };
-  let shownDevices = [];
-  const exportCSV = () => {
-    const cell = v => {
-      v = String(v ?? '');
-      if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; // not a formula in spreadsheets
-      return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-    };
-    const head = ['id', 'name', 'serial', 'asset_tag', 'location', 'contact', 'status', 'lifecycle', 'health', 'channel', 'platform', 'labels', 'packages', 'ips', 'last_seen', 'enrolled', 'purchased_on', 'warranty_until'];
-    const rows = shownDevices.map(d => { const inv = d.inventory || {}; return [d.id, d.name, d.info.serial, inv.asset_tag, inv.location, inv.contact, d.status, d.lifecycle, d.health || 'ok',
-      d.channel, d.parent_id ? 'ble/' + d.info.model : `${d.info.os}/${d.info.arch}`, sortedEntries(d.labels).map(([k, v]) => k + '=' + v).join(' '),
-      sortedEntries(d.packages).map(([k, v]) => k + '=' + v).join(' '), (d.info.ips || []).join(' '), d.last_seen_at, d.enrolled_at, inv.purchased_on, inv.warranty_until]; });
-    saveText(`devices-${new Date().toISOString().slice(0, 10)}.csv`, [head, ...rows].map(r => r.map(cell).join(',')).join('\n') + '\n', 'text/csv');
-  };
-  const recent = h('div', { class: 'need-operator mt' });
-  append(root, pageHead('Devices', count, h('a', { class: 'btn fleet-only', href: '#/groups' }, 'Groups'),
-    h('a', { class: 'btn need-operator', href: '#/schedules' }, 'Scheduled actions'),
-    h('a', { class: 'btn primary need-operator', href: '#/enroll' }, 'Enroll devices')),
-    h('div', { class: 'toolbar' }, search, status, healthSel, kindSel, lifeSel, groupSel,
-      h('button', { class: 'btn', onclick: exportCSV, title: 'The devices shown, with their inventory, as a spreadsheet' }, 'Export CSV')),
-    bulk.el, h('div', { class: 'spacer' }), list, recent);
-  let devices = [];
-  function render() {
-    const q = search.value.trim().toLowerCase();
-    const names = Object.fromEntries(devices.map(d => [d.id, d.name]));
-    const shown = devices.filter(d => (!status.value || d.status === status.value) && (!healthSel.value || d.health === healthSel.value) &&
-      (!kindSel.value || (kindSel.value === 'peripheral') === !!d.parent_id) &&
-      (!groupSel.value || (d.groups || []).includes(groupSel.value)) && (!q || [
-      d.id, d.name, d.channel, d.info.hostname, d.info.model, d.info.machine_id, d.info.serial, ...(d.info.ips || []),
-      ...Object.values(d.inventory || {}),
-      ...Object.entries(d.labels).map(([k, v]) => k + '=' + v),
-    ].some(s => (s || '').toLowerCase().includes(q))));
-    shownDevices = shown;
-    syncURL();
-    replace(count, `${devices.length} ${lifeSel.value === 'retired' ? 'retired' : 'enrolled'} · ${devices.filter(d => d.status === 'online' && d.lifecycle !== 'retired').length} online`);
-    // Selection survives refreshes and filtering, but not devices that left the list.
-    const present = new Set(devices.map(d => d.id));
-    for (const id of [...selected]) if (!present.has(id)) selected.delete(id);
-    const allBox = h('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: shown.length > 0 && shown.every(d => selected.has(d.id)),
-      onclick: e => { e.stopPropagation(); for (const d of shown) e.target.checked ? selected.add(d.id) : selected.delete(d.id); render(); } });
-    const pick = d => h('td', { class: 'need-operator pick', onclick: e => e.stopPropagation() },
-      h('input', { type: 'checkbox', 'aria-label': 'Select ' + d.name, checked: selected.has(d.id),
-        onchange: e => { e.target.checked ? selected.add(d.id) : selected.delete(d.id); render(); } }));
-    bulk.update(devices);
-    replace(list, table([h('span', { class: 'need-operator' }, allBox), 'Device', 'Status', 'Health', 'Channel', 'Platform', 'Packages', 'Labels', 'Last seen'],
-      shown.map(d => h('tr', { class: 'clickable' + (selected.has(d.id) ? ' selected' : ''), onclick: () => { location.hash = '#/devices/' + d.id; } },
-        pick(d),
-        h('td', {}, h('div', {}, h('strong', {}, d.name)), h('div', { class: 'muted mono' }, d.id),
-          d.info.serial || (d.inventory && d.inventory.asset_tag) ? h('div', { class: 'muted' },
-            [d.inventory && d.inventory.asset_tag ? 'asset ' + d.inventory.asset_tag : null, d.info.serial ? 'S/N ' + d.info.serial : null].filter(Boolean).join(' · ')) : null,
-          d.parent_id ? h('div', { class: 'muted' }, 'via ', names[d.parent_id] || d.parent_id) : null,
-          d.agent_status ? h('div', { class: 'muted' }, d.agent_status) : null),
-        h('td', {}, d.lifecycle === 'retired' ? lifecycleBadge(d) : badge(d.status),
-          d.lifecycle !== 'retired' && lifecycleBadge(d) ? h('div', {}, lifecycleBadge(d)) : null,
-          d.license_revoked && d.lifecycle !== 'retired' ? h('div', {}, badge('revoked')) : null,
-          d.maintenance ? h('div', {}, maintBadge(d.maintenance)) : null),
-        h('td', {}, badge(d.health || 'ok')),
-        h('td', {}, d.channel),
-        h('td', { class: 'nowrap' }, d.parent_id ? `BLE · ${d.info.model}` : `${d.info.os || '?'}/${d.info.arch || '?'}`),
-        h('td', {}, pkgChips(d.packages)),
-        h('td', {}, labelChips(d.labels)),
-        h('td', { class: 'nowrap', title: d.last_seen_at }, ago(d.last_seen_at)))),
-      devices.length ? 'No devices match.' : 'No devices enrolled yet. Create an enrollment token to add one.'));
-  }
-  search.addEventListener('input', render);
-  [status, healthSel, kindSel, groupSel].forEach(el => el.addEventListener('change', render));
-  lifeSel.addEventListener('change', () => guard(refresh));
-  async function refresh() {
-    const [devs, ops] = await Promise.all([
-      api('GET', '/api/v1/devices' + (lifeSel.value ? '?lifecycle=' + lifeSel.value : '')),
-      atLeast('operator') ? api('GET', '/api/v1/bulk') : []]);
-    devices = devs;
-    render();
-    replace(recent, ops.length ? [h('h2', {}, 'Recent bulk operations'), h('div', { class: 'card flush' }, bulkTable(ops.slice(0, 5)))] : null);
-  }
-  await guard(refresh);
-  search.focus();
-  return refresh;
-}
 
 function inventoryRows(inv) {
   if (!inv) return [];
@@ -117,8 +11,8 @@ function inventoryRows(inv) {
 // ---------- bulk operations ----------
 
 function bulkTable(ops) {
-  return table(['Operation', 'Devices', 'Progress', 'By', 'When'], ops.map(b => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/bulk/' + b.id; } },
-    h('td', {}, h('strong', {}, b.summary)),
+  return table(['Operation', 'Devices', 'Progress', 'By', 'When'], ops.map(b => rowTo('#/bulk/' + b.id,
+    h('td', {}, rowLink('#/bulk/' + b.id, b.summary)),
     h('td', {}, `${b.applied.length}`, b.skipped.length ? h('span', { class: 'muted' }, ` (${b.skipped.length} skipped)`) : null,
       (b.failed || []).length ? h('span', {}, ' ', badge('failed', `${b.failed.length} failed`)) : null),
     h('td', {}, bulkState(b), progressText(b.progress) || (bulkState(b) ? null : h('span', { class: 'muted' }, 'done'))),
@@ -530,13 +424,14 @@ async function viewDevice(root, id) {
   const shotBtn = h('button', { class: 'btn hidden', title: 'Capture the screen (the device must allow it: allow_screenshots). Recorded in the activity log.',
     onclick: () => queue('screenshot') }, 'Screenshot');
   const info = h('div', { class: 'card' });
-  const meta = h('div', { class: 'card need-operator' });
-  const actions = h('div', { class: 'card need-support' });
-  const lifeCard = h('div', { class: 'card fleet-only need-operator' });
+  const meta = foldCard('settings', 'Name, labels and inventory', 'need-operator');
+  const actions = h('div', { class: 'card need-support action-card' });
+  const keyCard = foldCard('key', 'Device key', 'need-operator');
+  const lifeCard = foldCard('lifecycle', 'Lifecycle and customer', 'fleet-only need-operator');
   const updates = h('div', { class: 'card flush' });
   const actionLog = h('div', { class: 'card flush' });
   const timeline = timelineCard(id);
-  const healthCard = h('div', { class: 'card flush' });
+  const healthCard = h('div', { class: 'card flush health-card' });
   // Forecasts: what this device is heading for at the current rate.
   const forecastCard = h('section', { class: 'card hidden', 'aria-label': 'Predicted to fail', 'data-section': 'device-forecasts' });
   let forecastsAt = 0;
@@ -579,9 +474,9 @@ async function viewDevice(root, id) {
   h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Clear alert'),
     h('button', { class: 'btn', type: 'button', onclick: () => idForm.classList.add('hidden') }, 'Cancel')));
   append(root, head, idBanner, attnCard,
-    h('div', { class: 'grid side' },
-      h('div', { class: 'stack' }, info, healthCard, forecastCard, periphCard, configCard, certCard, servicing.el, vulns.el, logs.el, updates, actionLog),
-      h('div', { class: 'stack' }, meta, actions, tunnels.el, lifeCard, snapshots.el, timeline.el)),
+    h('div', { class: 'grid side device-grid' },
+      h('div', { class: 'stack' }, healthCard, forecastCard, info, periphCard, updates, actionLog, configCard, certCard, servicing.el, vulns.el, logs.el),
+      h('div', { class: 'stack' }, actions, timeline.el, meta, lifeCard, keyCard, tunnels.el, snapshots.el)),
     hist.el);
   let dev;
 
@@ -596,14 +491,14 @@ async function viewDevice(root, id) {
   const invNotes = h('textarea', { rows: 2, placeholder: 'anything worth knowing on site', 'aria-label': 'Notes' });
   const invBought = h('input', { type: 'date', 'aria-label': 'Purchased on' });
   const invWarranty = h('input', { type: 'date', 'aria-label': 'Warranty until' });
-  append(meta, h('h2', {}, 'Settings'),
+  append(meta,
     h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
       if (await guard(() => api('PATCH', '/api/v1/devices/' + id, { name: nameIn.value, channel: chanIn.value }), 'Saved')) refresh();
     } },
     h('div', { class: 'form-grid' }, h('label', {}, 'Name', nameIn), h('label', {}, 'Channel', chanIn)),
     h('button', { class: 'btn', type: 'submit' }, 'Save')),
-    h('h2', { class: 'mt' }, 'Inventory'),
+    h('h3', { class: 'mt' }, 'Inventory'),
     h('form', { class: 'stack', onsubmit: async e => {
       e.preventDefault();
       const inventory = { asset_tag: invTag.value.trim(), location: invLoc.value.trim(), contact: invContact.value.trim(), notes: invNotes.value.trim(),
@@ -617,7 +512,7 @@ async function viewDevice(root, id) {
       h('label', {}, 'Purchased on', invBought), h('label', {}, 'Warranty until', invWarranty)),
     h('label', {}, 'Notes', invNotes),
     h('button', { class: 'btn', type: 'submit' }, 'Save inventory')),
-    h('h2', { class: 'mt' }, 'Labels'), h('div', { class: 'mb' }, labelBox),
+    h('h3', { class: 'mt' }, 'Labels'), h('div', { class: 'mb' }, labelBox),
     h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault();
       let set;
@@ -686,11 +581,11 @@ async function viewDevice(root, id) {
   h('div', { class: 'form-grid' }, h('label', {}, 'New customer', custTo), h('label', { class: 'wide' }, 'Reason (kept in the activity log)', custWhy)),
   h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Move device'),
     h('button', { class: 'btn', type: 'button', onclick: () => custForm.classList.add('hidden') }, 'Cancel')));
-  const custBox = h('div', { class: custKey ? '' : 'hidden' }, h('h2', { class: 'mt' }, 'Customer'), custNow,
+  const custBox = h('div', { class: custKey ? '' : 'hidden' }, h('h3', { class: 'mt' }, 'Customer'), custNow,
     h('div', { class: 'btn-row need-admin' + (can('access') ? '' : ' hidden') },
       h('button', { class: 'btn', onclick: () => { custForm.classList.remove('hidden'); custTo.focus(); } }, 'Move to another customer…')),
     custForm);
-  append(lifeCard, h('h2', {}, 'Lifecycle'), lifeNow, lifeButtons, replForm,
+  append(lifeCard, lifeNow, lifeButtons, replForm,
     h('p', { class: 'muted' }, 'Spares get updates but no alerts. Devices in repair get neither. Retiring is final: the key is destroyed, licenses are revoked, and the record and history are kept.'),
     custBox);
   const setLife = async (state, ask) => {
@@ -754,7 +649,7 @@ async function viewDevice(root, id) {
   const maintBox = h('div', {}, h('h2', {}, 'Maintenance'), maintNow, maintForm,
     h('p', { class: 'muted' }, 'While in maintenance, alerts for this device are held and rollouts skip it. Alerts that are still true afterwards fire then.'));
   const keyNow = h('p', { class: 'muted' });
-  const keyBox = h('div', {}, h('h2', {}, 'Device key'), keyNow,
+  const keyBox = h('div', {}, keyNow,
     h('button', { class: 'btn', onclick: async () => {
       if (!confirm('Give this device a new key at its next check-in? Its old key stops working as soon as it uses the new one. Use this if the key may have been copied (a cloned disk, a leaked backup).')) return;
       if (await guard(() => api('POST', `/api/v1/devices/${id}/rotate-key`), 'The device gets a new key at its next check-in')) refresh();
@@ -775,6 +670,7 @@ async function viewDevice(root, id) {
   const hwOpen = h('button', { class: 'btn', onclick: () => { hwForm.classList.remove('hidden'); hwWhy.focus(); } }, 'Unbind hardware key…');
   const hwBox = h('div', { class: 'mt', 'data-section': 'hardware-key' }, hwNow, hwOpen, hwForm);
   append(keyBox, hwBox);
+  keyCard.append(keyBox);
   // The support bundle: fresh agent logs first when the device is connected
   // (up to 20 s), then the zip.
   const supportBundle = async btn => {
@@ -810,15 +706,13 @@ async function viewDevice(root, id) {
       } }, 'Check in now'),
       h('button', { class: 'btn', onclick: () => confirm('Reboot this device?') && queue('reboot') }, 'Reboot'),
       h('button', { class: 'btn', onclick: () => queue('restart-agent') }, 'Restart agent'),
-      h('button', { class: 'btn', title: 'Test the route from the device to the server: DNS, connection, TLS, HTTPS, gateway. The report shows under Actions.', onclick: () => queue('netcheck') }, 'Network check'),
+      h('button', { class: 'btn', title: 'Test the route from the device to the server: DNS, connection, TLS, HTTPS, gateway. The report shows under Actions run here.', onclick: () => queue('netcheck') }, 'Network check'),
       shotBtn,
       h('button', { class: 'btn', title: 'Download one zip for support: the device record, events, alerts, updates, configuration, outages, health history and recent action output. A connected device is asked for its agent log first.',
         onclick: e => supportBundle(e.currentTarget) }, 'Support bundle')),
     h('div', { class: 'need-operator' }, execBox, androidBox,
       h('hr', { class: 'sep' }),
-      maintBox,
-      h('hr', { class: 'sep' }),
-      keyBox),
+      maintBox),
     h('hr', { class: 'sep' }),
     licenseBox,
     h('button', { class: 'btn danger fleet-only', onclick: async () => {
@@ -845,7 +739,7 @@ async function viewDevice(root, id) {
           h('button', { class: 'btn', onclick: () => { idForm.classList.remove('hidden'); idWhy.focus(); } }, 'Clear the alert…')),
         idForm);
     }
-    keyBox.classList.toggle('hidden', !!dev.parent_id); // peripherals have no key
+    keyCard.classList.toggle('hidden', !!dev.parent_id); // peripherals have no key
     replace(keyNow, !kr ? 'The key it was given when it enrolled.'
       : kr.pending ? `Rotation requested ${ago(kr.requested_at)}${kr.requested_by ? ' by ' + kr.requested_by : ''}: ` + (kr.issued_at ? 'new key sent, waiting for the device to use it (agents before this version keep their key).' : 'waiting for its next check-in.')
       : `Last replaced ${ago(kr.completed_at)}.`);
@@ -953,11 +847,14 @@ async function viewDevice(root, id) {
           h('dt', {}, 'Memory'), h('dd', {}, usage(m.mem_available_bytes, m.mem_total_bytes)),
           h('dt', {}, 'Disk'), h('dd', {}, usage(m.disk_free_bytes, m.disk_total_bytes, m.disk_used_bytes)))));
     const checks = [...(d.checks || [])].sort((a, b) => healthRank(b.status) - healthRank(a.status) || a.name.localeCompare(b.name));
-    replace(healthCard, h('h2', {}, 'Health ', badge(d.health || 'ok')), table(['Status', 'Check', 'Details', 'Checked'],
+    const unsure = d.status !== 'online' && !d.parent_id; // what follows is from before it went
+    replace(healthCard, h('h2', {}, 'Health ', badge(d.health || 'ok', unsure ? 'was ' + (d.health || 'ok') : undefined)),
+      unsure && checks.length ? h('p', { class: 'pad muted' }, `As it last reported, ${ago(d.last_seen_at)}.`) : null, table(['Check', 'Status', 'Details', 'Checked'],
       checks.map(c => h('tr', {},
+        h('td', {}, c.name),
         h('td', {}, badge(c.status)),
-        h('td', {}, h('div', { class: 'mono' }, c.name), h('div', { class: 'muted' }, c.kind)),
-        h('td', {}, c.message, c.value !== undefined && c.value !== null ? h('div', { class: 'muted' }, `${c.value} ${c.unit || ''}`) : null,
+        // The value only where the message doesn't say it already.
+        h('td', {}, c.message, !c.message && c.value !== undefined && c.value !== null ? h('div', { class: 'muted' }, `${c.value} ${c.unit || ''}`) : null,
           c.details && Object.keys(c.details).length ? h('div', { class: 'muted mono small' },
             sortedEntries(c.details).filter(([, v]) => v !== '').map(([k, v]) => `${k}=${v}`).join(' ')) : null),
         h('td', { class: 'nowrap' }, ago(c.checked_at)))),
@@ -965,8 +862,8 @@ async function viewDevice(root, id) {
     const periphs = det.peripherals || [];
     periphCard.classList.toggle('hidden', periphs.length === 0);
     replace(periphCard, h('h2', {}, `Peripherals (${periphs.length})`), table(['Device', 'Status', 'Health', 'Model', 'Firmware', 'Battery', 'Signal', 'Last seen'],
-      periphs.map(p => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + p.id; } },
-        h('td', {}, h('strong', {}, p.name), h('div', { class: 'muted mono' }, p.info.machine_id)),
+      periphs.map(p => rowTo('#/devices/' + p.id,
+        h('td', {}, rowLink('#/devices/' + p.id, p.name), h('div', { class: 'muted mono' }, p.info.machine_id)),
         h('td', {}, badge(p.status)), h('td', {}, badge(p.health || 'ok')),
         h('td', { class: 'mono' }, p.info.model), h('td', { class: 'mono' }, p.packages[p.info.model] || '—'),
         h('td', {}, p.metrics.battery_percent ? p.metrics.battery_percent + '%' : '—'),
@@ -990,7 +887,9 @@ async function viewDevice(root, id) {
         h('td', { class: 'nowrap' }, ago(u.updated_at)),
         h('td', {}, h('a', { href: '#/deployments/' + u.deployment_id }, 'deployment'), u.message ? h('div', { class: 'muted' }, u.message) : null))),
       'This device has not received any updates.'));
-    replace(actionLog, h('h2', {}, 'Actions'), table(['Action', 'Status', 'Updated', 'Output'],
+    actionLog.classList.toggle('hidden', !(det.actions || []).length);
+    updates.classList.toggle('hidden', !(det.updates || []).length);
+    replace(actionLog, h('h2', {}, 'Actions run here'), table(['Action', 'Status', 'Updated', 'Output'],
       (det.actions || []).map(a => h('tr', {},
         h('td', { class: 'mono' }, a.type, a.type === 'os-update' ? h('div', { class: 'muted' }, shortList((a.args || []).map(x => x.replace(/^package=/, '')), 6)) : a.args && a.args.length ? ' ' + a.args.join(' ') : ''),
         h('td', {}, badge(a.status)),

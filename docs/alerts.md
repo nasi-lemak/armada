@@ -66,7 +66,7 @@ restart, crash or full queue doesn't lose it. From there:
 - **Given up on** after `-notify-max-attempts` (default 20) attempts or `-notify-max-age` (default
   24h), whichever comes first. That is recorded in the activity log as `alert.delivery_failed`,
   and the setup check warns. Given-up notifications are kept 30 days, delivered ones 7.
-- **Retry by hand** from **Monitoring → Notification delivery**, or
+- **Retry by hand** from **Monitoring → Notifications**, or
   `armadactl notifications retry <id>`, once the channel is fixed. Someone who may edit the
   channel can retry it; the retry is logged as `alert.delivery_retry`.
 - **The same notification isn't queued twice** while an identical one is still waiting.
@@ -114,7 +114,7 @@ When a site loses its internet, every device there goes offline at once. Armada 
   now its own problem. Devices that came back with the site resolve quietly: nobody was told about
   them, so there is no "resolved" either.
 
-The **Incidents** card at the top of the Monitoring page (and `GET /api/v1/incidents`,
+The Monitoring page (and `GET /api/v1/incidents`,
 `armadactl incidents`) groups firing alerts that are probably one problem:
 
 - a site outage with the device alerts grouped under it;
@@ -236,7 +236,7 @@ In the dashboard, the rule form has two optional steps.
 **Rotations.** A channel of type *rotation* forwards to whichever member channel is on shift: the
 members take turns, each for `shift_days` (7 by default), handing over at `handover_at` (09:00) in
 the rotation's time zone, starting with the first member on `start`. Point alert rules and
-escalation steps at the rotation, not at people. **Monitoring → Notification channels** shows who
+escalation steps at the rotation, not at people. **Monitoring → Notifications** shows who
 is on call now and until when; *Send test* reaches them.
 
 ```bash

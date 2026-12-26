@@ -251,10 +251,19 @@ type Incident struct {
 	Alerts      int    `json:"alerts"`
 	Acked       int    `json:"acked"`
 	// Devices counts distinct devices; DeviceNames lists the first 20.
-	Devices     int       `json:"devices"`
-	DeviceNames []string  `json:"device_names"`
-	StartedAt   time.Time `json:"started_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Devices     int      `json:"devices"`
+	DeviceNames []string `json:"device_names"`
+	// DeviceIDs are those devices' IDs, in the same order.
+	DeviceIDs []string `json:"device_ids"`
+	// Customers are the devices' customers (by the customer label), most
+	// affected first.
+	Customers []string `json:"customers,omitempty"`
+	// AckedBy names who acknowledged its alerts.
+	AckedBy   []string  `json:"acked_by,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// RunbookURL says what to do about it.
+	RunbookURL string `json:"runbook_url,omitempty"`
 	// AlertIDs lists the incident's alerts (at most 500), for acknowledging.
 	AlertIDs []string `json:"alert_ids"`
 }

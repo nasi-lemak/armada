@@ -9,6 +9,23 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-26 — M1-1 Operator experience, seen with a realistic fleet
+
+- **Method:** `tools/demofleet` fills a server with four customers, their sites, 136 devices (or
+  thousands with `-extra`) and things going wrong: a site down, full disks, a failing drive, a bad
+  release. Every page was then looked at in a browser, as an admin and as a technician on a phone.
+- **Worst findings:** 3,136 devices were drawn as one page of 84,787 elements; one site outage was
+  listed as nine alerts and again as nine offline devices; a rollout listed devices by ID and didn't
+  say which it was waiting for; alert rules, channels, monitors and self-healing rules could only be
+  deleted and made again; an offline device was shown as "ok".
+- **Now:** [the device list](customers.md#the-device-list) with groups, columns and saved views;
+  attention and Monitoring list incidents with devices, customers, start and runbook; Monitoring has
+  tabs with addresses and every rule has Edit; the device page starts with health and actions, and
+  what is rarely needed is folded; forms open when asked for (or when there is nothing yet).
+- **Tests:** `operatorviews_test.go`; the smoke test edits a rule and a channel (nothing else may
+  change), groups, hides a column across a reload, and measures the phone width. That test caught
+  the rule form adding settings that mean nothing for the rule's kind.
+
 ### 2026-12-26 — M0-2 Full disks, read-only disks, the server's own absences (part 1)
 
 - **Tried for real:** server and agent on small tmpfs file systems, filled up and remounted

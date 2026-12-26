@@ -69,13 +69,15 @@ type ReportDevice struct {
 	Availability    *float64 `json:"availability,omitempty"`
 	DowntimeMinutes *int     `json:"downtime_minutes,omitempty"` // outside maintenance
 	// MaintenanceMinutes is time in planned maintenance, left out of availability.
-	MaintenanceMinutes *int              `json:"maintenance_minutes,omitempty"`
-	Alerts             int               `json:"alerts"`
-	UpdatesSucceeded   int               `json:"updates_succeeded"`
-	UpdatesFailed      int               `json:"updates_failed"`
-	Health             string            `json:"health"`
-	Packages           map[string]string `json:"packages"`
-	LastSeenAt         time.Time         `json:"last_seen_at"`
+	MaintenanceMinutes *int   `json:"maintenance_minutes,omitempty"`
+	Alerts             int    `json:"alerts"`
+	UpdatesSucceeded   int    `json:"updates_succeeded"`
+	UpdatesFailed      int    `json:"updates_failed"`
+	Health             string `json:"health"`
+	// Status is whether it is online now; Health is from before it went.
+	Status     string            `json:"status,omitempty"`
+	Packages   map[string]string `json:"packages"`
+	LastSeenAt time.Time         `json:"last_seen_at"`
 	// Disconnections in the period, split by cause.
 	Disconnections int `json:"disconnections"`
 	NetworkDrops   int `json:"network_drops"`

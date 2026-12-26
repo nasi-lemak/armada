@@ -145,11 +145,11 @@ async function viewConfig(root) {
     if (p.system_update) { suType.value = p.system_update.type; suStart.value = p.system_update.window_start || ''; suEnd.value = p.system_update.window_end || ''; }
     if (p.agent) { agWin.value = p.agent.maintenance_window || ''; agAuto.value = p.agent.auto_update === undefined ? '' : String(p.agent.auto_update); }
     syncKind();
+    form.open();
     nameIn.scrollIntoView({ block: 'center' });
   };
 
-  append(root, pageHead('Configuration', 'Settings and files kept applied on matching devices'),
-    h('div', { class: 'card need-operator' }, title,
+  const formCard = h('div', { class: 'card mb need-operator' }, title,
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         let labels;
@@ -170,20 +170,23 @@ async function viewConfig(root) {
         if (editing) body.updated_at = editing.updated_at;
         const saved = await guard(() => editing ? api('PUT', '/api/v1/config-profiles/' + editing.id, body) : api('POST', '/api/v1/config-profiles', body),
           'Saved — connected devices apply it within seconds');
-        if (saved) { reset(); refresh(); }
+        if (saved) { reset(); form.close(); refresh(); }
       } },
       h('div', { class: 'form-grid' }, h('label', {}, 'Name', nameIn), h('label', {}, 'Kind', kindIn), targetLabel,
         h('label', {}, 'Devices (labels)', labelsIn), h('label', {}, 'Channel', chanIn), h('label', {}, 'In group', groupIn),
         h('label', {}, 'Priority (higher wins)', prioIn), driftLabel, h('label', { class: 'check' }, enabledIn, 'Enabled')),
       filesFields, appFields, suFields, agentFields,
       h('p', { class: 'muted' }, 'When several profiles of the same kind and target match a device, the highest priority wins; they are not merged. Files only go into directories the device lists in managed_config, and a failed reload restores the previous files.'),
-      h('div', { class: 'btn-row' }, submit, h('button', { class: 'btn ghost', type: 'button', onclick: reset }, 'Clear')))),
-    h('div', { class: 'spacer' }), list, historyCard, driftCard);
+      h('div', { class: 'btn-row' }, submit, h('button', { class: 'btn ghost', type: 'button', onclick: () => { reset(); form.close(); } }, 'Cancel'))));
+  const form = foldForm('New profile', formCard, 'need-operator');
+  form.button.addEventListener('click', () => reset());
+  append(root, pageHead('Configuration', 'Settings and files kept applied on matching devices', form.button), formCard, list, historyCard, driftCard);
   reset();
 
   async function refresh() {
     const ps = await api('GET', '/api/v1/config-profiles');
     const del = p => async () => { if (confirm(`Delete ${p.name}? Devices remove its configuration.`) && await guard(() => api('DELETE', '/api/v1/config-profiles/' + p.id), 'Profile deleted') !== undefined) refresh(); };
+    form.openIfEmpty(ps.length);
     replace(list, table(['Profile', 'Devices', 'Priority', 'State', ''],
       ps.map(p => {
         const c = p.compliance || {};

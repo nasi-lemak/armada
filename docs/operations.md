@@ -429,7 +429,7 @@ connections keep SQLite from reusing at once; it is capped back to 16 MB when re
 - **Memory** grows with push connections (roughly 50 KB each, measured) and with the device list (a few KB
   per device).
 - **Fleet-wide pages cost the most.** Each open dashboard tab refreshes its page every 10 seconds.
-  *Needs attention* refreshes once a minute. With many people watching a large fleet, give the
+  *Upkeep* refreshes once a minute. With many people watching a large fleet, give the
   server a couple of cores. Run the load test on your own hardware to see where you stand, and
   watch `armada_http_request_duration_seconds` in [Prometheus](#prometheus).
 - **What the measurements changed:**

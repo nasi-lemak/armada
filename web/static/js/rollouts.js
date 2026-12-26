@@ -181,8 +181,8 @@ async function viewDeployments(root) {
     await freezes.load();
     const deps = await api('GET', '/api/v1/deployments');
     replace(list, table(['Deployment', 'Status', 'Stage', 'Progress', 'Created'],
-      deps.map(d => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/deployments/' + d.id; } },
-        h('td', {}, h('strong', {}, d.name), h('div', { class: 'muted mono' }, d.package + ' ' + d.version)),
+      deps.map(d => rowTo('#/deployments/' + d.id,
+        h('td', {}, rowLink('#/deployments/' + d.id, d.name), h('div', { class: 'muted mono' }, d.package + ' ' + d.version)),
         h('td', {}, badge(d.status), d.status_reason ? h('div', { class: 'muted' }, d.status_reason) : null),
         h('td', { class: 'nowrap' }, currentPercent(d) + '%', h('div', { class: 'muted' }, `stage ${Math.min(d.stage_index + 1, d.strategy.stages.length)} of ${d.strategy.stages.length}`)),
         h('td', {}, progressBar(d.stats)),
@@ -198,9 +198,10 @@ async function viewDeployment(root, id) {
   const summary = h('div', { class: 'card' });
   const failures = h('div', { class: 'card failures-card' });
   const devs = h('div', { class: 'card flush' });
+  const waitBox = h('div', {});
   const events = h('div', { class: 'card flush' });
-  append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, failures, devs), events));
-  let statusFilter = '';
+  append(root, head, h('div', { class: 'grid side' }, h('div', { class: 'stack' }, summary, failures, devs, waitBox), events));
+  let statusFilter = '', allEvents = false;
 
   const op = async (name, msg) => { if (await guard(() => api('POST', `/api/v1/deployments/${id}/${name}`), msg)) refresh(); };
   // Advancing by hand skips the soak time, never the evidence. If the stage
@@ -251,39 +252,54 @@ async function viewDeployment(root, id) {
     const sel = d.selector;
     if (sel.group) await guard(() => loadDeviceGroups());
     const selParts = [sel.group && 'group ' + groupName(sel.group), sel.channel && 'channel ' + sel.channel, ...sortedEntries(sel.labels).map(([k, v]) => k + '=' + v),
-      sel.device_ids && sel.device_ids.length && sel.device_ids.length + ' specific device(s)'].filter(Boolean);
+      sel.device_ids && sel.device_ids.length && countOf(sel.device_ids.length, 'chosen device')].filter(Boolean);
     replace(summary,
       h('div', { class: 'grid cols-2' },
         h('dl', { class: 'kv' },
           h('dt', {}, 'Release'), h('dd', { class: 'mono' }, `${r.package} ${r.version}`),
-          h('dt', {}, 'Targets'), h('dd', {}, selParts.join(', ') || 'all devices', h('div', { class: 'muted' }, `${det.targeted} device(s) match · ${det.eligible} in current stage`)),
+          h('dt', {}, 'Targets'), h('dd', {}, selParts.join(', ') || 'all devices', h('div', { class: 'muted' }, `${countOf(det.targeted, 'device')} match · ${det.eligible} in the current stage`)),
           h('dt', {}, 'SHA-256'), h('dd', { class: 'mono' }, r.sha256.slice(0, 16) + '…')),
         h('dl', { class: 'kv' },
           h('dt', {}, 'Stage'), h('dd', {}, d.status === 'scheduled' ? `${currentPercent(d)}% · not started yet` : `${currentPercent(d)}% · started ${ago(d.stage_started_at)}`),
-          h('dt', {}, 'Advance'), h('dd', {}, d.strategy.auto_advance ? `automatically every ${duration(d.strategy.stage_duration_seconds)}` : 'manually'),
+          h('dt', {}, 'Advance'), h('dd', {}, last ? 'this is the last stage' : !d.strategy.auto_advance ? 'by hand' : d.strategy.stage_duration_seconds
+            ? `by itself after ${duration(d.strategy.stage_duration_seconds)}, once the evidence is in` : 'by itself, as soon as the evidence is in'),
           h('dt', {}, 'Safety'), h('dd', {}, `pause above ${Math.round(d.strategy.max_failure_rate * 100)}% failures (after ${d.strategy.min_samples} results)`))),
       h('div', { class: 'mt' }, stageStrip(d), scheduleLine(d), h('div', { class: 'spacer' }), progressBar(s, det.targeted)),
       det.progression ? progressionView(det.progression) : null);
 
-    const all = det.updates || [];
+    // What went wrong first, then what is under way, then the rest.
+    const order = { failed: 0, rolled_back: 0, installing: 1, downloading: 1, pending: 1 };
+    const all = [...(det.updates || [])].sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2));
+    const names = det.device_names || {};
     const counts = {};
     all.forEach(u => { counts[u.status] = (counts[u.status] || 0) + 1; });
     const shown = all.filter(u => !statusFilter || u.status === statusFilter);
     const filter = h('select', { 'aria-label': 'Show devices by status', onchange: e => { statusFilter = e.target.value; guard(refresh); } },
       h('option', { value: '' }, `All (${all.length})`),
       ...Object.keys(counts).sort().map(st => h('option', { value: st, selected: st === statusFilter || undefined }, `${st.replace('_', ' ')} (${counts[st]})`)));
-    replace(failures, failureGroupsView(det.failures || []));
+    replace(failures, failureGroupsView(det.failures || [], names));
     replace(devs, h('div', { class: 'card-head' }, h('h2', {}, 'Devices'), all.length ? filter : null),
-      shown.length > DEVICE_ROWS ? h('p', { class: 'muted', style: 'padding: 0 16px' }, `Showing the ${DEVICE_ROWS} most recently updated of ${shown.length}.`) : null,
+      shown.length > DEVICE_ROWS ? h('p', { class: 'muted', style: 'padding: 0 16px' }, `Showing ${DEVICE_ROWS} of ${shown.length}, failed ones first.`) : null,
       table(['Device', 'From', 'Status', 'Updated', 'Details'],
-      shown.slice(0, DEVICE_ROWS).map(u => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/devices/' + u.device_id; } },
-        h('td', { class: 'mono' }, u.device_id),
+      shown.slice(0, DEVICE_ROWS).map(u => rowTo('#/devices/' + u.device_id,
+        h('td', {}, rowLink('#/devices/' + u.device_id, names[u.device_id] || u.device_id)),
         h('td', { class: 'mono' }, u.from_version || '—'),
         h('td', {}, badge(u.status)),
         h('td', { class: 'nowrap' }, ago(u.updated_at)),
         h('td', { class: 'muted' }, u.message || ''))),
       d.status === 'paused' ? 'Rollout is paused.' : 'No device has been offered this release yet. Devices pick it up on their next check-in.'));
-    replace(events, h('h2', {}, 'Timeline'), eventFeed(det.events));
+    // Devices of this stage that haven't been offered it: why the numbers above don't add up yet.
+    const waiting = det.waiting || [];
+    replace(waitBox, waiting.length ? h('div', { class: 'card flush' }, h('h2', {}, `Not offered it yet (${det.waiting_total})`),
+      table(['Device', 'Installed', 'Why', 'Last seen'], waiting.map(w => rowTo('#/devices/' + w.id,
+        h('td', {}, rowLink('#/devices/' + w.id, w.name)), h('td', { class: 'mono' }, w.installed || '—'),
+        h('td', {}, badge(w.status), h('div', { class: 'muted' }, w.status === 'offline' ? 'gets it when it is back' : d.status === 'paused' ? 'the rollout is paused' : 'at its next check-in, if nothing holds it back')),
+        h('td', { class: 'nowrap' }, ago(w.last_seen_at))))),
+      det.waiting_total > waiting.length ? h('p', { class: 'pad muted' }, `The first ${waiting.length}, offline ones first.`) : null) : null);
+    // Each device's success is in the table; the timeline tells the story.
+    const evs = det.events || [], ok = evs.filter(e => e.type === 'update.succeeded').length;
+    replace(events, h('h2', {}, 'Timeline'), eventFeed(allEvents ? evs : evs.filter(e => e.type !== 'update.succeeded'), names, 'Nothing but successful updates so far.'),
+      ok ? h('div', { class: 'tl-more' }, h('button', { class: 'btn small', onclick: () => { allEvents = !allEvents; guard(refresh); } }, allEvents ? 'Hide successful updates' : `Show ${countOf(ok, 'successful update')}`)) : null);
   }
   await guard(refresh);
   return refresh;
@@ -295,7 +311,7 @@ const DEVICE_ROWS = 200;
 
 // failureGroupsView: why devices failed, one line per reason, with what
 // the devices in it have in common.
-function failureGroupsView(groups) {
+function failureGroupsView(groups, names = {}) {
   if (!groups.length) return null;
   const spread = (m, none) => sortedEntries(m || {}).sort((a, b) => b[1] - a[1]).slice(0, 4)
     .map(([k, n]) => `${k || none} ×${n}`).join(', ');
@@ -311,7 +327,7 @@ function failureGroupsView(groups) {
         spread(g.platforms, '?'),
         g.customers ? 'customers ' + spread(g.customers, '(none)') : '',
       ].filter(Boolean).join(' · ')),
-      h('div', {}, g.devices.map((id, i) => [i ? ', ' : '', h('a', { href: '#/devices/' + id, class: 'mono' }, id)]),
+      h('div', {}, g.devices.map((id, i) => [i ? ', ' : '', h('a', { href: '#/devices/' + id }, names[id] || id)]),
         g.count > g.devices.length ? h('span', { class: 'muted' }, ` and ${g.count - g.devices.length} more`) : null)))));
 }
 
@@ -326,7 +342,7 @@ function progressionView(p) {
     ['unknown', c.unknown], ['already on it', c.already_current], ['can\'t take it', c.excluded]].filter(([, n]) => n);
   return h('div', { class: 'mt' },
     h('h2', {}, p.final ? 'Final stage' : `Evidence to go past ${p.percent}%`),
-    h('div', { class: 'muted' }, `${c.size} device(s) in this stage` + (parts.length ? ': ' + parts.map(([w, n]) => `${n} ${w}`).join(', ') : '') +
+    h('div', { class: 'muted' }, `${countOf(c.size, 'device')} in this stage` + (parts.length ? ': ' + parts.map(([w, n]) => `${n} ${w}`).join(', ') : '') +
       (c.offline_after_update ? ` · ${c.offline_after_update} went offline after taking it` : '')),
     p.final ? null : h('ul', { class: 'gates' }, p.gates.map(g => h('li', {},
       h('span', { class: g.ok ? 'ok' : 'bad', 'aria-label': g.ok ? 'passed' : 'not met' }, g.ok ? '✓ ' : '✗ '),
@@ -354,8 +370,7 @@ async function viewReleases(root) {
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Upload');
   const caches = cachesCard();
 
-  append(root, pageHead('Releases', 'Signed artifacts that can be rolled out'),
-    h('div', { class: 'card need-operator' }, h('h2', {}, 'Upload a release'),
+  const uploadCard = h('div', { class: 'card mb need-operator' }, h('h2', {}, 'Upload a release'),
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         const fd = new FormData();
@@ -376,6 +391,7 @@ async function viewReleases(root) {
           const res = await uploadForm('/api/v1/releases', fd, p => { fill.style.width = (p * 100) + '%'; });
           toast(`Uploaded ${res.release.package} ${res.release.version}` + (res.deployment ? ' — rollout started' : ''));
           verIn.value = ''; fileIn.value = ''; notesIn.value = '';
+          upload.close();
           if (res.deployment) location.hash = '#/deployments/' + res.deployment.id; else refresh();
         } catch (err) {
           if (err.status === 401) showLogin(); else toast(err.message, true);
@@ -393,11 +409,10 @@ async function viewReleases(root) {
         h('label', { class: 'wide' }, 'Notes', notesIn)),
       h('label', { class: 'check' }, autoIn, 'Automatically roll out to every device on this channel (staged, auto-pauses on failures)'),
       progress,
-      h('div', {}, submit))),
-    h('div', { class: 'spacer' }),
-    trustCard,
-    caches.el,
-    list);
+      h('div', {}, submit)));
+  const upload = foldForm('Upload a release', uploadCard, 'need-operator');
+  append(root, pageHead('Releases', 'Signed artifacts that can be rolled out', upload.button), uploadCard, list,
+    h('div', { class: 'spacer' }), h('div', { class: 'stack' }, trustCard, caches.el));
 
   // Release signing: the root and the keys it lets sign (armadactl trust).
   function renderTrust(st) {
@@ -421,6 +436,7 @@ async function viewReleases(root) {
     api('GET', '/api/v1/trust').then(renderTrust).catch(() => {});
     caches.refresh().catch(() => {});
     const rels = await api('GET', '/api/v1/releases');
+    upload.openIfEmpty(rels.length);
     replace(list, table(['Release', 'Channel', 'Platform', 'Size', 'Uploaded', ''],
       rels.map(r => h('tr', {},
         h('td', {}, h('strong', { class: 'mono' }, r.package + ' ' + r.version), r.notes ? h('div', { class: 'muted' }, r.notes) : null,
@@ -480,8 +496,7 @@ async function viewApps(root) {
     licIn.checked = a.licensing; ttlIn.value = Math.round(a.license_ttl_seconds / 60);
     pkgIn.focus();
   };
-  append(root, pageHead('Apps', 'Android apps Armada installs, and licenses to enrolled devices only'),
-    h('div', { class: 'card need-admin' }, h('h2', {}, 'Register or update an app'),
+  const formCard = h('div', { class: 'card mb need-admin' }, h('h2', {}, 'Register or update an app'),
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         const body = {
@@ -489,7 +504,7 @@ async function viewApps(root) {
           license_ttl_seconds: Math.round(parseFloat(ttlIn.value || '60') * 60),
           signers: signersIn.value.split(/[\s,]+/).filter(Boolean),
         };
-        if (await guard(() => api('PUT', '/api/v1/apps/' + encodeURIComponent(pkgIn.value.trim()), body), 'App saved')) refresh();
+        if (await guard(() => api('PUT', '/api/v1/apps/' + encodeURIComponent(pkgIn.value.trim()), body), 'App saved')) { form.close(); refresh(); }
       } },
       h('div', { class: 'form-grid' },
         h('label', {}, 'Package name', pkgIn), h('label', {}, 'Display name', nameIn),
@@ -497,11 +512,13 @@ async function viewApps(root) {
         h('label', { class: 'wide' }, 'Signing certificate SHA-256 (one per line)', signersIn)),
       h('label', { class: 'check' }, licIn, 'Issue licenses: the app only works on devices you enrolled'),
       h('p', { class: 'muted' }, 'Register the Android agent here too (without licensing) so devices can verify its updates and the setup QR can be generated.'),
-      h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Save')))),
-    h('div', { class: 'spacer' }), list);
+      h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Save'))));
+  const form = foldForm('Register app', formCard, 'need-admin');
+  append(root, pageHead('Apps', 'Android apps Armada installs, and licenses to enrolled devices only', form.button), formCard, list);
 
   async function refresh() {
     const apps = await api('GET', '/api/v1/apps');
+    form.openIfEmpty(apps.length);
     replace(list, table(['App', 'Signing certificates', 'Licensing', ''],
       apps.map(a => h('tr', {},
         h('td', {}, h('strong', { class: 'mono' }, a.package), a.name ? h('div', { class: 'muted' }, a.name) : null),

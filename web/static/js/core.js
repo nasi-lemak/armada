@@ -200,6 +200,7 @@ function duration(sec) {
   const d = Math.floor(sec / 86400), hr = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
   return [d && d + 'd', hr && hr + 'h', m && m + 'm'].filter(Boolean).join(' ') || Math.floor(sec) + 's';
 }
+function countOf(n, one, many) { return `${n} ${n === 1 ? one : many || one + 's'}`; }
 function sortedEntries(obj) { return Object.entries(obj || {}).sort(([a], [b]) => a.localeCompare(b)); }
 function labelChips(labels, onRemove) {
   const e = sortedEntries(labels);
@@ -267,11 +268,12 @@ function attentionRow(it, customerLabel) {
   const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
   return h('li', { class: 'attn-item attn-' + it.severity, 'data-kind': it.kind },
     h('div', { class: 'attn-title' }, badge(it.severity), ' ',
-      it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title)),
-    it.detail ? h('div', { class: 'muted' }, it.detail) : null,
-    it.customers && it.customers.length ? h('div', { class: 'small' }, (customerLabel ? cap(customerLabel) + 's' : 'Customers') + ': ' +
-      it.customers.slice(0, 5).join(', ') + (it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : '')) : null,
-    h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action));
+      it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title),
+      it.since ? h('span', { class: 'muted small', title: new Date(it.since).toLocaleString() }, ' · started ' + ago(it.since)) : null),
+    it.detail || (it.customers || []).length ? h('div', { class: 'muted small' }, it.detail,
+      (it.customers || []).length ? [it.detail ? ' · ' : '', it.customers.length > 1 ? `${it.customers.length} ${customerLabel || 'customer'}s: ` : `${cap(customerLabel || 'customer')}: `,
+        it.customers.slice(0, 5).join(', '), it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : ''] : null) : null,
+    h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action, it.runbook_url ? [' ', h('a', { href: it.runbook_url }, 'What to do')] : null));
 }
 
 function badge(status, text) {
@@ -279,13 +281,29 @@ function badge(status, text) {
   return h('span', { class: 'badge ' + tone }, h('span', { class: 'dot ' + (tone === 'info' ? '' : tone) }), text || status.replace('_', ' '));
 }
 
+// table builds a table from header names (or ready-made th elements) and
+// tr elements. Each cell carries its column's name, which a phone shows
+// beside the value instead of a header row (style.css, "tables on a phone").
 function table(headers, rows, emptyMsg) {
   rows = rows || [];
   if (!rows.length) return h('div', { class: 'empty' }, emptyMsg || 'Nothing here yet.');
-  return h('div', { class: 'table-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, headers.map(x => h('th', {}, x)))),
-    h('tbody', {}, rows)));
+  const ths = headers.map(x => x instanceof HTMLTableCellElement ? x : h('th', {}, x));
+  const names = ths.map(th => th.dataset.name ?? th.textContent);
+  const title = names.findIndex(Boolean); // the first column needs no caption: it names the row
+  for (const tr of rows.flat(Infinity)) {
+    if (tr && tr.cells.length === names.length) [...tr.cells].forEach((td, i) => { if (i > title && names[i]) td.dataset.th = names[i]; });
+  }
+  return h('div', { class: 'table-wrap' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ths)), h('tbody', {}, rows)));
 }
+// rowTo is a table row that opens a page when clicked anywhere; rowLink is
+// the link in it, for the keyboard and for opening it in another tab.
+function rowTo(href, ...cells) {
+  return h('tr', { class: 'clickable', onclick: e => {
+    if (e.target.closest('a, button, input, select, label') || String(getSelection())) return;
+    if (e.ctrlKey || e.metaKey) window.open(href, '_blank'); else location.hash = href;
+  } }, cells);
+}
+function rowLink(href, text) { return h('a', { class: 'row-link', href }, text); }
 
 function progressBar(stats, total) {
   const s = stats || {};
@@ -409,4 +427,65 @@ function pageHead(title, sub, ...actions) {
   return h('div', { class: 'page-head' },
     h('div', {}, h('h1', {}, title), sub && h('div', { class: 'sub' }, sub)),
     actions.length ? h('div', { class: 'btn-row' }, actions) : null);
+}
+
+// foldForm hides a page's "add one" form behind its button in the page
+// head, so the page opens on what there is. With nothing there yet the form
+// is what the page is for: openIfEmpty shows it.
+function foldForm(text, card, cls) {
+  let touched = false;
+  const button = h('button', { class: 'btn primary ' + (cls || ''), type: 'button', 'aria-expanded': 'false', onclick: () => { touched = true; open(card.classList.contains('hidden'), true); } }, text);
+  const open = (yes, focus) => {
+    card.classList.toggle('hidden', !yes);
+    button.setAttribute('aria-expanded', String(yes));
+    const first = yes && focus && card.querySelector('input:not([type=hidden]), select, textarea');
+    if (first) first.focus();
+  };
+  open(false);
+  return { button, open: () => { touched = true; open(true); }, close: () => { touched = true; open(false); },
+    openIfEmpty: n => { if (!touched && !n) open(true); touched = true; } };
+}
+
+// foldCard is a card that opens on demand: what an operator needs now and
+// then. Which ones are open is remembered.
+function foldCard(key, title, cls, ...body) {
+  const all = () => { try { return JSON.parse(localStorage.getItem('armada.folds')) || {}; } catch { return {}; } };
+  return h('details', { class: 'card fold ' + (cls || ''), 'data-section': key, open: !!all()[key],
+    ontoggle: e => { try { localStorage.setItem('armada.folds', JSON.stringify({ ...all(), [key]: e.target.open })); } catch { /* private window */ } } },
+    h('summary', {}, h('h2', {}, title)), body);
+}
+
+// formPanel keeps a form out of the way until "New …" or an Edit button
+// opens it. fill(item) puts an existing item's values in after a reset.
+function formPanel(noun, form, fill, cls) {
+  let editing = null;
+  const title = h('h3', {});
+  const el = h('div', { class: 'card mb hidden ' + (cls || '') }, title, form);
+  const close = () => { el.classList.add('hidden'); editing = null; };
+  const submit = form.querySelector('button[type=submit]');
+  submit.after(' ', h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel'));
+  const show = item => {
+    editing = item || null;
+    form.reset();
+    title.textContent = item ? `Edit ${item.name}` : 'New ' + noun;
+    submit.textContent = item ? 'Save changes' : 'Add ' + noun;
+    fill(item || null);
+    el.classList.remove('hidden');
+    el.scrollIntoView({ block: 'nearest' });
+    const first = form.querySelector('input:not(.hidden input), select');
+    if (first) first.focus();
+  };
+  // save creates, or changes what was opened: it keeps what the form
+  // doesn't show, and names the version it is based on.
+  const save = async (path, body, okMsg) => {
+    if (editing) {
+      body = { ...editing, ...body, enabled: editing.enabled, updated_at: editing.updated_at };
+      if (body.selector && editing.selector) body.selector = { ...editing.selector, ...body.selector };
+    }
+    const r = await guard(() => editing ? api('PUT', `${path}/${editing.id}`, body) : api('POST', path, body), editing ? 'Saved' : okMsg);
+    if (r) close();
+    return r;
+  };
+  return { el, save, show, close, isOpen: () => !el.classList.contains('hidden'), editing: () => editing,
+    button: h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: () => show() }, 'New ' + noun) };
 }

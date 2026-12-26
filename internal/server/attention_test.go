@@ -110,11 +110,14 @@ func TestAttention(t *testing.T) {
 		!strings.Contains(it[0].Detail, "Every device of globex") || !strings.Contains(it[0].Action, "site") {
 		t.Errorf("offline: %+v", it)
 	}
-	if it := k["health"]; len(it) != 1 || it[0].Count != 1 || it[0].Customers[0] != "acme" || it[0].Link != "#/devices?health=critical" {
-		t.Errorf("health: %+v", it)
+	// The overheating till has an alert: it is listed once, as that, with
+	// when it began and where its runbook is.
+	if it := k["health"]; len(it) != 0 {
+		t.Errorf("health repeats what an alert says: %+v", it)
 	}
 	if it := k["alerts"]; len(it) != 1 || it[0].Severity != api.AttentionCritical || it[0].Count != 1 || it[0].Customers[0] != "acme" ||
-		!strings.Contains(it[0].Action, "Acknowledge") {
+		!strings.Contains(it[0].Action, "Acknowledge") || !strings.Contains(it[0].Title, "acme-till-1") || it[0].Since == nil ||
+		it[0].RunbookURL != "/#/runbooks/health" {
 		t.Errorf("alerts: %+v", it)
 	}
 	if it := k["approval"]; len(it) != 1 || it[0].Severity != api.AttentionWarning || it[0].Link != "#/deployments/"+dep.ID ||
@@ -148,7 +151,7 @@ func TestAttention(t *testing.T) {
 		t.Errorf("client account sees other customers or fleet matters: %s", raw)
 	}
 	ck := byKind(ca)
-	if len(ck["identity"]) != 1 || len(ck["health"]) != 1 || len(ck["alerts"]) != 1 || len(ck["offline"]) != 0 || len(ck["approval"]) != 0 || len(ck["freeze"]) != 0 {
+	if len(ck["identity"]) != 1 || len(ck["health"]) != 0 || len(ck["alerts"]) != 1 || len(ck["offline"]) != 0 || len(ck["approval"]) != 0 || len(ck["freeze"]) != 0 {
 		t.Errorf("client account items: %+v", ca.Items)
 	}
 	if len(ca.Customers) != 1 || ca.Customers[0].Customer != "acme" {

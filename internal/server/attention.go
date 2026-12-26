@@ -76,7 +76,8 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		}
 		return impact[c]
 	}
-	offline, critical, ident := customerTally{}, customerTally{}, customerTally{}
+	ident := customerTally{}
+	var offlineDevs, criticalDevs []*api.Device
 	var identDevs []*api.Device
 	unknown := 0
 	for _, d := range devs {
@@ -97,14 +98,14 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		c.Devices++
 		switch d.Status {
 		case api.DeviceOffline:
-			offline.add(customerOf(d))
+			offlineDevs = append(offlineDevs, d)
 			c.Offline++
 		case api.DeviceUnknown:
 			unknown++
 			c.Unknown++
 		}
 		if d.Health == api.HealthCritical {
-			critical.add(customerOf(d))
+			criticalDevs = append(criticalDevs, d)
 			c.HealthCritical++
 		}
 	}
@@ -137,8 +138,9 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		return nil, err
 	}
 	firing = s.visibleAlerts(ctx, p, firing)
-	bySev := map[string][]*api.Alert{}
-	alertCust := map[string]customerTally{}
+	seenAlerts := firing[:0:0]
+	// Devices whose trouble an alert already tells about.
+	offlineTold, healthTold := map[string]bool{}, map[string]bool{}
 	for _, al := range firing {
 		if al.DeviceID != "" {
 			d := inView[al.DeviceID]
@@ -146,52 +148,35 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 				continue // outside the picked customer or project
 			}
 			imp(customerOf(d)).Alerts++
-			if alertCust[al.Severity] == nil {
-				alertCust[al.Severity] = customerTally{}
+			switch al.Condition {
+			case api.ConditionDeviceOffline:
+				offlineTold[al.DeviceID] = true
+			case api.ConditionHealth:
+				healthTold[al.DeviceID] = healthTold[al.DeviceID] || al.Severity == api.HealthCritical
 			}
-			alertCust[al.Severity].add(customerOf(d))
 		}
-		bySev[al.Severity] = append(bySev[al.Severity], al)
+		seenAlerts = append(seenAlerts, al)
 	}
-	for _, sev := range []string{"critical", "warning"} {
-		list := bySev[sev]
-		if len(list) == 0 {
-			continue
-		}
-		acked := 0
-		var names []string
-		for _, al := range list {
-			if al.AckedBy != "" {
-				acked++
-			}
-			names = append(names, al.Summary)
-		}
-		detail := listSome(names, 3) + "."
-		if acked > 0 {
-			detail += fmt.Sprintf(" %d acknowledged.", acked)
-		}
-		severity := api.AttentionCritical
-		if sev == "warning" {
-			severity = api.AttentionWarning
-		}
-		action := "Acknowledge them so others know you're on it, and follow each alert's runbook."
-		if acked == len(list) {
-			action = "Everyone's alerted and someone is on each; check on progress."
-		}
-		add(api.AttentionItem{Kind: "alerts", Severity: severity, Count: len(list),
-			Title:  countOf(len(list), sev+" alert firing", sev+" alerts firing"),
-			Detail: detail, Action: action, Link: "#/monitoring"}, alertCust[sev])
+	incs := incidents(seenAlerts)
+	s.nameCustomers(incs, seenAlerts, func(id string) string { return customerOf(inView[id]) })
+	if err := s.linkRunbooks(ctx, incs); err != nil {
+		return nil, err
 	}
+	alertsAt := len(a.Items) // where the incidents go, once it is known what else is listed
 
-	if n := len(critical); n > 0 {
-		total := 0
-		for _, c := range critical {
-			total += c
+	rest, critical := criticalDevs[:0:0], customerTally{}
+	for _, d := range criticalDevs {
+		if !healthTold[d.ID] {
+			rest = append(rest, d)
+			critical.add(customerOf(d))
 		}
-		add(api.AttentionItem{Kind: "health", Severity: api.AttentionCritical, Count: total,
-			Title:  countOf(total, "device in critical health", "devices in critical health"),
-			Action: "Open each device's Health tab to see which check fails.",
-			Link:   "#/devices?health=critical"}, critical)
+	}
+	if n := len(rest); n > 0 {
+		add(api.AttentionItem{Kind: "health", Severity: api.AttentionCritical, Count: n,
+			Title:  countOf(n, "device", "devices") + " in critical health" + map[bool]string{true: ", with no alert for it", false: ""}[len(firing) > 0],
+			Detail: listSome(deviceNames(rest), 5) + ".",
+			Action: "Open the device's page to see which check fails. An alert rule for failing health checks would tell someone.",
+			Link:   deviceLink(rest, "#/devices?health=critical")}, critical)
 	}
 
 	if unknown > 0 {
@@ -205,23 +190,28 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 
 	// Offline devices. A customer with every device offline points to a
 	// site or network outage rather than many separate faults.
-	if len(offline) > 0 {
-		total := 0
-		var down []string
-		for c, n := range offline {
-			total += n
-			if ci := impact[c]; label != "" && c != "" && ci.Devices >= 2 && n == ci.Devices {
-				down = append(down, c)
-			}
+	quiet, offline, down := offlineDevs[:0:0], customerTally{}, []string{}
+	for _, d := range offlineDevs {
+		if !offlineTold[d.ID] {
+			quiet = append(quiet, d)
+			offline.add(customerOf(d))
 		}
+	}
+	for c := range offline {
+		if ci := impact[c]; label != "" && c != "" && ci.Devices >= 2 && ci.Offline == ci.Devices {
+			down = append(down, c)
+		}
+	}
+	if n := len(quiet); n > 0 {
 		sort.Strings(down)
-		it := api.AttentionItem{Kind: "offline", Severity: api.AttentionWarning, Count: total,
-			Title:  countOf(total, "device offline", "devices offline"),
+		it := api.AttentionItem{Kind: "offline", Severity: api.AttentionWarning, Count: n,
+			Title:  countOf(n, "device offline", "devices offline") + map[bool]string{true: ", with no alert for it", false: ""}[len(firing) > 0],
+			Detail: listSome(deviceNames(quiet), 5) + ".",
 			Action: "Check whether they're powered and connected; the device page shows when each was last seen and why it dropped.",
-			Link:   "#/devices?status=offline"}
+			Link:   deviceLink(quiet, "#/devices?status=offline")}
 		if len(down) > 0 {
 			it.Severity = api.AttentionCritical
-			it.Detail = fmt.Sprintf("Every device of %s is offline: likely a site or network outage, not %d separate faults.", listSome(down, 3), total)
+			it.Detail = fmt.Sprintf("Every device of %s is offline: likely a site or network outage, not %d separate faults.", listSome(down, 3), n)
 			it.Action = "Contact the site about power and internet first; the devices will catch up when they're back."
 		}
 		add(it, offline)
@@ -333,6 +323,12 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		}
 	}
 
+	listed := map[string]bool{}
+	for _, it := range a.Items {
+		listed[it.Kind] = true
+	}
+	a.Items = append(a.Items[:alertsAt:alertsAt], append(incidentItems(incs, listed), a.Items[alertsAt:]...)...)
+
 	if label != "" {
 		for _, c := range impact {
 			if c.Offline+c.HealthCritical+c.Alerts+c.Identity > 0 {
@@ -350,6 +346,60 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 	rank := map[string]int{api.AttentionCritical: 0, api.AttentionWarning: 1, api.AttentionInfo: 2}
 	sort.SliceStable(a.Items, func(i, j int) bool { return rank[a.Items[i].Severity] < rank[a.Items[j].Severity] })
 	return a, nil
+}
+
+// maxIncidentItems is how many incidents of one severity are listed one by
+// one; the rest are counted.
+const maxIncidentItems = 5
+
+// incidentItems lists firing alerts as the problems they are: one item for
+// an outage of forty devices, not forty. Alerts about something that has
+// an item of its own (listed holds their kinds) aren't repeated.
+func incidentItems(incs []api.Incident, listed map[string]bool) []api.AttentionItem {
+	toldBy := map[string]string{api.ConditionCertExpiry: "certificates", api.ConditionForecast: "forecast", api.ConditionServiceDue: "servicing",
+		api.ConditionDeploymentPaused: "deployment_paused", api.ConditionUpdateFailed: "deployment_paused"}
+	var out []api.AttentionItem
+	for _, sev := range []string{api.AttentionCritical, api.AttentionWarning} {
+		shown, more, moreAlerts := 0, 0, 0
+		for _, inc := range incs {
+			if (inc.Severity == api.HealthCritical) != (sev == api.AttentionCritical) || listed[toldBy[inc.Condition]] {
+				continue
+			}
+			if shown == maxIncidentItems {
+				more++
+				moreAlerts += inc.Alerts
+				continue
+			}
+			shown++
+			since := inc.StartedAt
+			it := api.AttentionItem{Kind: "alerts", Severity: sev, Count: inc.Alerts, Title: inc.Summary, Since: &since, Customers: inc.Customers, RunbookURL: inc.RunbookURL,
+				Link: "#/monitoring", Detail: inc.Title}
+			if inc.Devices > 1 {
+				names := listSome(inc.DeviceNames, 5)
+				if n := inc.Devices - 5; n > 0 && len(inc.DeviceNames) > 5 {
+					names = listSome(inc.DeviceNames[:5], 5) + fmt.Sprintf(" and %d more", n)
+				}
+				it.Detail += ": " + names + "."
+			}
+			if len(inc.DeviceIDs) == 1 && inc.Alerts == 1 {
+				it.Link = "#/devices/" + inc.DeviceIDs[0]
+			}
+			switch {
+			case inc.Acked == inc.Alerts && len(inc.AckedBy) > 0:
+				it.Action = "Being handled by " + listSome(inc.AckedBy, 3) + "; check on progress."
+			case inc.Condition == api.ConditionSiteOutage:
+				it.Action = "Contact the site about power and internet first, and acknowledge it so others know you're on it."
+			default:
+				it.Action = "Acknowledge it so others know you're on it, then follow its runbook."
+			}
+			out = append(out, it)
+		}
+		if more > 0 {
+			out = append(out, api.AttentionItem{Kind: "alerts", Severity: sev, Count: moreAlerts, Link: "#/monitoring",
+				Title: countOf(more, "more "+sev+" incident", "more "+sev+" incidents"), Action: "See them all on the Monitoring page."})
+		}
+	}
+	return out
 }
 
 // attentionFleet adds what only fleet-wide accounts see.
@@ -453,13 +503,13 @@ func (s *Server) attentionFleet(ctx context.Context, p *principal, now time.Time
 			Title:  countOf(ob.Dead, "alert notification given up on", "alert notifications given up on"),
 			Detail: "The latest " + ago(now, ob.LastDead) + ": people may not have been told about alerts.",
 			Action: "See which channel fails and why, fix it, then retry them.",
-			Link:   "#/monitoring"})
+			Link:   "#/monitoring/channels"})
 	case !ob.OldestPending.IsZero() && now.Sub(ob.OldestPending) > notifyBacklogWarn:
 		a.Items = append(a.Items, api.AttentionItem{Kind: "notifications", Severity: api.AttentionWarning, Count: ob.Pending,
 			Title:  countOf(ob.Pending, "alert notification waiting", "alert notifications waiting"),
 			Detail: fmt.Sprintf("The oldest for %s: a channel keeps failing.", now.Sub(ob.OldestPending).Round(time.Minute)),
 			Action: "See which channel fails and why.",
-			Link:   "#/monitoring"})
+			Link:   "#/monitoring/channels"})
 	}
 
 	if problem := s.storageProblem(); problem != "" {

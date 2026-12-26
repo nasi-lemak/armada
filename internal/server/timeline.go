@@ -311,7 +311,7 @@ func (s *Server) deviceTimeline(r *http.Request, d *api.Device, want map[string]
 			e := api.TimelineEntry{ID: "maintenance:" + m.ID, Time: m.StartsAt, End: m.EndsAt, Kind: "maintenance", Type: m.State,
 				Title: "Maintenance: " + m.Name, Detail: strings.TrimSpace(strings.Join(det, " · ")), Ongoing: m.State == "active"}
 			if see {
-				e.Actor, e.Link = m.CreatedBy, "#/monitoring"
+				e.Actor, e.Link = m.CreatedBy, "#/monitoring/maintenance"
 			}
 			add(e)
 		}

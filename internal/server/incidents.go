@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -40,7 +41,8 @@ func incidents(alerts []*api.Alert) []api.Incident {
 		api.Incident
 		devices map[string]bool
 		last    time.Time // the latest start, for chaining
-		reason  string
+		same    bool      // every alert says exactly the same
+		only    string    // the summary, while there is one alert
 	}
 	var groups []*group
 	byKey := map[string]*group{}
@@ -49,6 +51,9 @@ func incidents(alerts []*api.Alert) []api.Incident {
 		g.Alerts++
 		if a.AckedAt != nil {
 			g.Acked++
+			if a.AckedBy != "" && !slices.Contains(g.AckedBy, a.AckedBy) {
+				g.AckedBy = append(g.AckedBy, a.AckedBy)
+			}
 		}
 		if api.HealthRank(a.Severity) > api.HealthRank(g.Severity) {
 			g.Severity = a.Severity
@@ -69,17 +74,22 @@ func incidents(alerts []*api.Alert) []api.Incident {
 			g.devices[a.DeviceID] = true
 			if len(g.DeviceNames) < maxIncidentNames {
 				g.DeviceNames = append(g.DeviceNames, cmp.Or(a.DeviceName, a.DeviceID))
+				g.DeviceIDs = append(g.DeviceIDs, a.DeviceID)
 			}
 		}
 		if g.RootAlertID == "" {
-			g.Summary = a.Summary // the latest so far
+			g.same = g.same && (g.Summary == "" || withoutDevice(a) == g.Summary)
+			g.Summary = withoutDevice(a) // the latest so far
+			if g.Alerts == 1 {
+				g.only = a.Summary
+			}
 		}
 	}
 	get := func(key string, a *api.Alert) *group {
 		g := byKey[key]
 		if g == nil {
 			g = &group{Incident: api.Incident{Key: key, Condition: a.Condition, RuleName: a.RuleName, Severity: api.HealthOK,
-				DeviceNames: []string{}}, devices: map[string]bool{}}
+				DeviceNames: []string{}, DeviceIDs: []string{}}, devices: map[string]bool{}, same: true}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
@@ -100,7 +110,6 @@ func incidents(alerts []*api.Alert) []api.Incident {
 			g := open[ck]
 			if g == nil || a.StartedAt.Sub(g.last) > incidentWindow {
 				g = get("rule/"+a.RuleID+"/"+a.ID, a)
-				g.reason = reason
 				open[ck] = g
 			}
 			add(g, a)
@@ -113,8 +122,8 @@ func incidents(alerts []*api.Alert) []api.Incident {
 		if g.Title == "" {
 			g.Title = g.Condition
 		}
-		if g.RootAlertID == "" && g.Alerts > 1 {
-			g.Summary = fmt.Sprintf("%d alerts on %d devices: %s", g.Alerts, g.Devices, describeReason(g.Condition, g.reason))
+		if g.RootAlertID == "" {
+			g.Summary = incidentSummary(g.Incident, g.only, g.same)
 		}
 		out = append(out, g.Incident)
 	}
@@ -143,18 +152,80 @@ func alertReason(a *api.Alert) string {
 	if a.Condition == api.ConditionDeviceOffline {
 		return "offline"
 	}
-	msg := a.Summary
-	if a.DeviceName != "" && strings.HasPrefix(msg, a.DeviceName) {
-		msg = strings.TrimLeft(strings.TrimPrefix(msg, a.DeviceName), ": ")
-	}
-	return failureReason(msg)
+	return failureReason(withoutDevice(a))
 }
 
-func describeReason(condition, reason string) string {
-	if condition == api.ConditionDeviceOffline {
-		return "not checking in"
+// withoutDevice is an alert's summary without the device's name in front.
+func withoutDevice(a *api.Alert) string {
+	if a.DeviceName != "" && strings.HasPrefix(a.Summary, a.DeviceName) {
+		return strings.TrimLeft(strings.TrimPrefix(a.Summary, a.DeviceName), ": ")
 	}
-	return reason
+	return a.Summary
+}
+
+// incidentSummary says what an incident without a site outage is: the only
+// alert's text, or what its alerts have in common. Where they differ in the
+// numbers, the latest one stands as an example.
+func incidentSummary(inc api.Incident, only string, same bool) string {
+	if inc.Alerts == 1 {
+		return only
+	}
+	what := inc.Summary
+	switch {
+	case inc.Condition == api.ConditionDeviceOffline:
+		what = "not checking in"
+	case !same:
+		what = "for example " + what
+	}
+	if inc.Devices == 0 {
+		return fmt.Sprintf("%d alerts: %s", inc.Alerts, what)
+	}
+	return countOf(inc.Devices, "device", "devices") + ": " + what
+}
+
+// nameCustomers fills in whose devices each incident is about.
+func (s *Server) nameCustomers(incs []api.Incident, alerts []*api.Alert, customerOf func(deviceID string) string) {
+	if s.cfg.CustomerLabel == "" {
+		return
+	}
+	device := make(map[string]string, len(alerts)) // alert -> device
+	for _, a := range alerts {
+		device[a.ID] = a.DeviceID
+	}
+	for i := range incs {
+		t := customerTally{}
+		seen := map[string]bool{}
+		for _, id := range incs[i].AlertIDs {
+			if d := device[id]; d != "" && !seen[d] {
+				seen[d] = true
+				if c := customerOf(d); c != "" {
+					t.add(c)
+				}
+			}
+		}
+		incs[i].Customers = t.top()
+	}
+}
+
+// linkRunbooks fills in each incident's runbook: its rule's own, or
+// Armada's for that kind of alert.
+func (s *Server) linkRunbooks(ctx context.Context, incs []api.Incident) error {
+	rules, err := s.store.ListAlertRules(ctx)
+	if err != nil {
+		return err
+	}
+	own := map[string]*api.AlertRule{}
+	for _, r := range rules {
+		own[r.Condition+"\x00"+r.Name] = r
+	}
+	for i := range incs {
+		r := own[incs[i].Condition+"\x00"+incs[i].RuleName]
+		if r == nil {
+			r = &api.AlertRule{Condition: incs[i].Condition}
+		}
+		incs[i].RunbookURL = runbookURL(r, "")
+	}
+	return nil
 }
 
 // handleListIncidents lists firing alerts grouped into incidents.
@@ -165,7 +236,22 @@ func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	alerts = s.visibleAlerts(r.Context(), principalFrom(r.Context()), alerts)
-	writeJSON(w, http.StatusOK, incidents(alerts))
+	devs, err := s.store.ListDevices(r.Context())
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	customer := make(map[string]string, len(devs))
+	for _, d := range devs {
+		customer[d.ID] = d.Labels[s.cfg.CustomerLabel]
+	}
+	incs := incidents(alerts)
+	s.nameCustomers(incs, alerts, func(id string) string { return customer[id] })
+	if err := s.linkRunbooks(r.Context(), incs); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, incs)
 }
 
 // handleBulkAck acknowledges several firing alerts at once (an incident's).

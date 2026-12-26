@@ -19,9 +19,11 @@ func TestDependencyLicenses(t *testing.T) {
 		c := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}",
 			"../../cmd/armada-server", "../../cmd/armada-agent", "../../cmd/armadactl")
 		c.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+		var stderr bytes.Buffer
+		c.Stderr = &stderr // says why: a module that couldn't be fetched, for one
 		out, err := c.Output()
 		if err != nil {
-			t.Fatalf("%s: %v", plat, err)
+			t.Fatalf("%s: %v\n%s", plat, err, stderr.Bytes())
 		}
 		for _, l := range strings.Split(string(out), "\n") {
 			if p, v, ok := strings.Cut(l, " "); ok && !seen[l] {

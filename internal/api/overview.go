@@ -64,6 +64,10 @@ type AttentionItem struct {
 	Link   string `json:"link,omitempty"`
 	// Customers it touches (by the customer label), most affected first.
 	Customers []string `json:"customers,omitempty"`
+	// Since is when it started, when that is known.
+	Since *time.Time `json:"since,omitempty"`
+	// RunbookURL says what to do about it, for an incident.
+	RunbookURL string `json:"runbook_url,omitempty"`
 }
 
 // CustomerImpact counts one customer's devices with a problem. Customer ""
