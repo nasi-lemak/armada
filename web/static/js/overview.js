@@ -222,13 +222,13 @@ async function viewOverview(root) {
         const st = await guard(() => api('POST', '/api/v1/backup/run'));
         if (st) { toast(st.last_error ? 'Backup failed: ' + st.last_error : 'Backed up', !!st.last_error); refresh(); }
       } }, 'Back up now')) : null) : null);
-    const inService = sum.online + sum.offline;
+    const inService = sum.online + sum.offline + (sum.unknown || 0);
     const pct = inService ? Math.round(100 * sum.online / inService) : 0;
     const outOfService = [sum.spare && `${sum.spare} spare`, sum.in_repair && `${sum.in_repair} in repair`].filter(Boolean).join(' · ');
     replace(stats,
       tile('Devices', sum.devices, [Object.entries(sum.channels).map(([c, n]) => `${n} ${c}`).join(' · ') || 'none enrolled',
         sum.peripherals ? ` · ${sum.peripherals} peripherals` : '', outOfService ? ' · ' + outOfService : ''].join(''), '#/devices'),
-      tile('Online', sum.online, inService ? `${pct}% of active · ${sum.offline} offline` : '—', '#/devices'),
+      tile('Online', sum.online, inService ? `${pct}% of active · ${sum.offline} offline` + (sum.unknown ? ` · ${sum.unknown} not heard from yet` : '') : '—', '#/devices'),
       tile('Health issues', sum.health_critical + sum.health_warning,
         sum.health_critical + sum.health_warning ? `${sum.health_critical} critical · ${sum.health_warning} warning` : 'all healthy', '#/devices'),
       tile('Firing alerts', sum.firing_alerts, sum.firing_alerts ? 'see Monitoring' : 'nothing firing', '#/monitoring'),

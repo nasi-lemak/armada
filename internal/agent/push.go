@@ -46,7 +46,7 @@ func (a *Agent) pushLoop(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(jitter(backoff)):
+			case <-time.After(spread(backoff)):
 			}
 			backoff = min(backoff*2, 5*time.Minute)
 			continue

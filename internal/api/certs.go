@@ -474,6 +474,7 @@ const (
 type Insights struct {
 	Devices      int                 `json:"devices"`
 	Online       int                 `json:"online"`
+	Unknown      int                 `json:"unknown,omitempty"` // not heard from since the server was away
 	OfflineNow   []InsightDevice     `json:"offline_now"`
 	Software     []SoftwareStatus    `json:"software"`
 	Certificates CertificateInsights `json:"certificates"`

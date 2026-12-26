@@ -78,6 +78,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 	}
 	offline, critical, ident := customerTally{}, customerTally{}, customerTally{}
 	var identDevs []*api.Device
+	unknown := 0
 	for _, d := range devs {
 		if !p.inView(d) || d.Lifecycle == api.LifecycleRetired {
 			continue
@@ -94,9 +95,13 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		}
 		c := imp(customerOf(d))
 		c.Devices++
-		if d.Status != api.DeviceOnline {
+		switch d.Status {
+		case api.DeviceOffline:
 			offline.add(customerOf(d))
 			c.Offline++
+		case api.DeviceUnknown:
+			unknown++
+			c.Unknown++
 		}
 		if d.Health == api.HealthCritical {
 			critical.add(customerOf(d))
@@ -187,6 +192,15 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 			Title:  countOf(total, "device in critical health", "devices in critical health"),
 			Action: "Open each device's Health tab to see which check fails.",
 			Link:   "#/devices?health=critical"}, critical)
+	}
+
+	if unknown > 0 {
+		b := s.lastBlindSpot()
+		add(api.AttentionItem{Kind: "unknown", Severity: api.AttentionInfo, Count: unknown,
+			Title:  countOf(unknown, "device not heard from since the server was away", "devices not heard from since the server was away"),
+			Detail: "The server took no check-ins for " + roundDuration(b.End.Sub(b.Start)) + ", until " + b.End.UTC().Format("15:04 MST") + ". Whether these devices are fine isn't known yet.",
+			Action: "Wait: devices reconnect by themselves within minutes, and those that don't then count as offline.",
+			Link:   "#/devices?status=unknown"}, nil)
 	}
 
 	// Offline devices. A customer with every device offline points to a
@@ -448,6 +462,19 @@ func (s *Server) attentionFleet(ctx context.Context, p *principal, now time.Time
 			Link:   "#/monitoring"})
 	}
 
+	if problem := s.storageProblem(); problem != "" {
+		a.Items = append(a.Items, api.AttentionItem{Kind: "storage", Severity: api.AttentionCritical, Count: 1,
+			Title:  "The server can't save anything: " + problem,
+			Detail: "Check-ins, results and changes are refused, so what you see here is out of date. Devices keep their results and send them later.",
+			Action: "Free space on, or repair, the disk of the data directory. The server goes on by itself."})
+	} else if c := s.checkDisk(); c.Status == api.SetupFail || c.Status == api.SetupWarn {
+		sev := api.AttentionWarning
+		if c.Status == api.SetupFail {
+			sev = api.AttentionCritical
+		}
+		a.Items = append(a.Items, api.AttentionItem{Kind: "storage", Severity: sev, Count: 1,
+			Title: "The server's disk is filling up", Detail: c.Detail, Action: c.Fix, Link: "#/setup"})
+	}
 	if p.fleetRole() == api.RoleAdmin {
 		if b := s.backupStatus(ctx); b != nil && b.Enabled && b.Warning != "" {
 			sev := api.AttentionWarning

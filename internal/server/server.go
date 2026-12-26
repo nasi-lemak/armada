@@ -36,6 +36,8 @@ import (
 
 // Config configures a Server.
 type Config struct {
+	clock func() time.Time // tests: the time, from the start on
+
 	DataDir           string
 	AdminTokens       []string
 	HeartbeatInterval time.Duration
@@ -270,7 +272,8 @@ func DefaultConfig() Config {
 // Server is the Armada control plane.
 type Server struct {
 	flush        func() error // the database, to disk; tests replace it
-	stageCutoffs sync.Map     // deployment ID -> stageCutoff (see progression.go)
+	blind        blindSpots
+	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
 	stageSizing  stageSizing
 	// offerMu serialises new update offers while a concurrency limit
 	// applies, so two check-ins can't both take the last slot.
@@ -549,6 +552,13 @@ func New(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("checkpoint folder: %w", err)
 		}
 	}
+	if cfg.clock != nil {
+		s.now = cfg.clock
+	}
+	if err := s.loadBlindSpot(context.Background(), s.now()); err != nil {
+		st.Close()
+		return nil, err
+	}
 	s.checkpoints.exported = -1
 	s.startOutbox()
 	if err := s.startEventHooks(); err != nil {
@@ -611,6 +621,16 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	// Unlike /healthz, which says that the process runs (restarting it
+	// wouldn't free a full disk), this says whether it can do its work.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if p := s.storageProblem(); p != "" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready", "problem": p})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
 	// Device onboarding (public: the agent binary is not secret; enrollment still needs a token).
@@ -1094,10 +1114,13 @@ func (s *Server) Run(ctx context.Context) {
 // Tick runs one evaluation pass over all running deployments.
 func (s *Server) Tick(ctx context.Context) error {
 	now := s.now()
+	if err := s.noteAlive(ctx, now); err != nil {
+		return err // nothing below could be recorded, and none of it would be sure
+	}
 	if err := s.startScheduled(ctx, now); err != nil {
 		return err
 	}
-	stale, err := s.store.FailStaleUpdates(ctx, now.Add(-s.cfg.UpdateTimeout), now)
+	stale, err := s.store.FailStaleUpdates(ctx, now.Add(-s.patience(now, s.cfg.UpdateTimeout)), now)
 	if err != nil {
 		return err
 	}

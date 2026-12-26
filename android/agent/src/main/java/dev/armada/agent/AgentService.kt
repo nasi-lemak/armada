@@ -61,10 +61,10 @@ class AgentService : Service() {
                 Log.w(Agent.TAG, "check-in rejected: ${e.status} ${e.message}")
                 if (e.proof != "") Log.e(Agent.TAG, "the server wants the hardware key this device is bound to; an administrator can unbind it on the device's page")
                 else if (e.status == 401) Log.e(Agent.TAG, "server does not know this device; it may have been deleted. Factory-reset and re-provision to enroll again.")
-                backoffSec.also { backoffSec = min(backoffSec * 2, 300) }
+                spread(backoffSec).also { backoffSec = min(backoffSec * 2, 300) }
             } catch (e: Exception) {
                 Log.w(Agent.TAG, "check-in failed: $e")
-                backoffSec.also { backoffSec = min(backoffSec * 2, 300) }
+                spread(backoffSec).also { backoffSec = min(backoffSec * 2, 300) }
             }
             try {
                 // Sleep until the next heartbeat, or until the server wakes us.
@@ -100,10 +100,10 @@ class AgentService : Service() {
                     if (!sleepQuietly(600)) return
                     continue
                 }
-                if (!sleepQuietly(backoffSec)) return
+                if (!sleepQuietly(spread(backoffSec))) return
                 backoffSec = min(backoffSec * 2, 300)
             } catch (e: Exception) {
-                if (!sleepQuietly(backoffSec)) return
+                if (!sleepQuietly(spread(backoffSec))) return
                 backoffSec = min(backoffSec * 2, 300)
             }
         }
@@ -115,6 +115,9 @@ class AgentService : Service() {
     } catch (e: InterruptedException) {
         false
     }
+
+    /** Between half of [sec] and [sec], so that a fleet doesn't come back all at once when the server does. */
+    private fun spread(sec: Long): Long = (sec * (0.5 + Math.random() * 0.5)).toLong()
 
     private fun jitter(sec: Long): Long = (sec * (0.9 + Math.random() * 0.2)).toLong().coerceAtLeast(5)
 

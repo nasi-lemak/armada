@@ -6,9 +6,11 @@ import (
 
 // FleetSummary powers the dashboard overview.
 type FleetSummary struct {
-	Devices           int `json:"devices"`
-	Online            int `json:"online"`
-	Offline           int `json:"offline"`
+	Devices int `json:"devices"`
+	Online  int `json:"online"`
+	Offline int `json:"offline"`
+	// Unknown devices haven't checked in since the server itself was away.
+	Unknown           int `json:"unknown,omitempty"`
 	ActiveDeployments int `json:"active_deployments"`
 	Releases          int `json:"releases"`
 	Peripherals       int `json:"peripherals"`
@@ -70,6 +72,7 @@ type CustomerImpact struct {
 	Customer       string `json:"customer"`
 	Devices        int    `json:"devices"` // active devices
 	Offline        int    `json:"offline"`
+	Unknown        int    `json:"unknown,omitempty"` // not heard from since the server was away
 	HealthCritical int    `json:"health_critical"`
 	Alerts         int    `json:"alerts"` // firing alerts on its devices
 	Identity       int    `json:"identity"`

@@ -65,7 +65,12 @@ func (s *Server) deviceAttention(ctx context.Context, det *deviceDetail, now tim
 	if d.Lifecycle != "" && d.Lifecycle != api.LifecycleActive {
 		add(api.AttentionItem{Kind: "lifecycle", Severity: api.AttentionInfo, Title: "Out of service (" + d.Lifecycle + ")",
 			Action: "No alerts or updates while out of service. Return it to service from Lifecycle when it is back."})
-	} else if d.Status == "offline" && !d.LastSeenAt.IsZero() {
+	} else if d.Status == api.DeviceUnknown {
+		b := s.lastBlindSpot()
+		add(api.AttentionItem{Kind: "unknown", Severity: api.AttentionInfo, Title: "Not heard from since the server was away",
+			Detail: "The server took no check-ins from " + b.Start.UTC().Format("15:04") + " to " + b.End.UTC().Format("15:04 MST") + ", so it can't tell whether the device is fine. It was, before that.",
+			Action: "Wait: it counts as offline if it hasn't checked in by " + b.End.Add(b.grace(s.offlineLimit(d))).UTC().Format("15:04 MST") + "."})
+	} else if d.Status == api.DeviceOffline && !d.LastSeenAt.IsZero() {
 		gone := now.Sub(d.LastSeenAt)
 		it := api.AttentionItem{Kind: "offline", Severity: api.AttentionWarning, Title: "Offline for " + roundDuration(gone),
 			Action: "Check its power and network. The timeline shows earlier disconnections and their causes."}

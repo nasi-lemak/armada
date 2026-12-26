@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/store"
 )
 
 const maxJSONBody = 1 << 20
@@ -34,6 +35,11 @@ func (s *Server) internalError(w http.ResponseWriter, err error) {
 		// nothing is wrong here, and an ERROR line would say otherwise.
 		s.log.Debug("request cancelled", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "request cancelled")
+		return
+	}
+	if problem := store.StorageProblem(err); problem != "" {
+		s.cannotRecord(s.now(), err)
+		writeError(w, http.StatusInsufficientStorage, "the server can't save anything: "+problem+". This wasn't done; try again once the server's administrator has fixed that")
 		return
 	}
 	s.log.Error("internal error", "err", err)

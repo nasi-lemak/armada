@@ -268,6 +268,9 @@ const PeripheralOS = "ble"
 const (
 	DeviceOnline  = "online"
 	DeviceOffline = "offline"
+	// DeviceUnknown: not heard from since the server itself was away; it
+	// still has time to check in (see server.back in the activity log).
+	DeviceUnknown = "unknown"
 )
 
 // EnrollmentToken lets new devices join the fleet.

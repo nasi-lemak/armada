@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // Version is the agent's version, set at build time with
@@ -100,6 +101,9 @@ func New(cfg *Config, log *slog.Logger) (*Agent, error) {
 		backlog: loadBacklog(filepath.Join(cfg.StateDir, "backlog.json"), log),
 		health:  newHealthRunner(cfg.Health), wake: make(chan struct{}, 1)}
 	a.health.log = a.log
+	if !cfg.Health.Disabled {
+		a.health.builtins = append(a.health.builtins, builtinCheck{"agent-storage", 5 * time.Minute, a.checkOwnStorage})
+	}
 	if cfg.SoftwareInventory == nil || *cfg.SoftwareInventory {
 		a.software = &softwareTracker{root: "/"}
 	}
@@ -199,7 +203,7 @@ func (a *Agent) Run(ctx context.Context) error {
 				// identity is checking in too, and blocks both.
 				a.log.Error("server refuses this device", "err", err)
 			}
-			wait = backoff
+			wait = spread(backoff)
 			backoff = min(backoff*2, 5*time.Minute)
 		} else {
 			backoff = time.Second
@@ -236,6 +240,13 @@ func (a *Agent) healthLoop(ctx context.Context) {
 
 // RunHealthChecks runs all due health checks once (used by -once and tests).
 func (a *Agent) RunHealthChecks(ctx context.Context) { a.health.runDue(ctx) }
+
+// spread is the wait before trying again after a failure: between half of d
+// and d. When a server comes back, everybody who was waiting for it would
+// otherwise arrive together, again and again.
+func spread(d time.Duration) time.Duration {
+	return d/2 + time.Duration(rand.Float64()*float64(d/2))
+}
 
 func jitter(d time.Duration) time.Duration {
 	// ±10% so a fleet that rebooted together doesn't check in in lockstep.
@@ -326,7 +337,7 @@ func (a *Agent) enroll(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(backoff):
+		case <-time.After(spread(backoff)):
 		}
 		backoff = min(backoff*2, 5*time.Minute)
 	}
@@ -764,7 +775,13 @@ func (a *Agent) fetchArtifactNote(ctx context.Context, u api.UpdateInstruction) 
 		}
 	}
 	if note == "" {
+		if err := roomFor(path, u.Size); err != nil {
+			return "", "", err
+		}
 		if err := a.client.downloadTo(dctx, u.ArtifactPath, path, u.Size); err != nil {
+			if disk.Full(err) {
+				os.Remove(path) // don't leave the disk full of a file of no use
+			}
 			return "", "", fmt.Errorf("download: %w", err)
 		}
 		if cacheNote != "" {

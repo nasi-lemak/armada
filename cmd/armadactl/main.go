@@ -719,6 +719,9 @@ func (c *cli) status() error {
 		return c.printJSON(s)
 	}
 	fmt.Fprintf(c.out, "Devices:      %d (%d online, %d offline", s.Devices, s.Online, s.Offline)
+	if s.Unknown > 0 {
+		fmt.Fprintf(c.out, ", %d not heard from since the server was away", s.Unknown)
+	}
 	if s.Spare > 0 || s.InRepair > 0 {
 		fmt.Fprintf(c.out, "; %d spare, %d in repair", s.Spare, s.InRepair)
 	}

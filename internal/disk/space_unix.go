@@ -1,12 +1,12 @@
 //go:build unix
 
-package server
+package disk
 
 import "golang.org/x/sys/unix"
 
-// diskSpace is the space available to the server and the size of the
+// Space is the space this process may use and the size of the
 // file system holding dir.
-func diskSpace(dir string) (free, total uint64, err error) {
+func Space(dir string) (free, total uint64, err error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(dir, &st); err != nil {
 		return 0, 0, err

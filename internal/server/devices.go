@@ -13,16 +13,7 @@ import (
 )
 
 func (s *Server) decorate(d *api.Device) {
-	limit := s.cfg.OfflineAfter
-	if d.ParentID != "" {
-		// Gateways scan for peripherals every few minutes, not every heartbeat.
-		limit = max(limit, s.cfg.PeripheralOfflineAfter)
-	}
-	if s.now().Sub(d.LastSeenAt) > limit {
-		d.Status = api.DeviceOffline
-	} else {
-		d.Status = api.DeviceOnline
-	}
+	d.Status = s.presence(d, s.now())
 	d.Connected = s.push.connected(d.ID)
 }
 

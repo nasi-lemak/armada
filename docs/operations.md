@@ -25,6 +25,9 @@ password. `signing.key` is the one file you can't recover from: keep an extra co
 
 ## Checking the server is healthy
 
+- **Readiness:** `GET /readyz` returns `503` with the problem while the server can't write to its
+  database (a full or read-only disk). Alert on it. Don't restart the server because of it: that
+  doesn't free the disk, and the server goes on by itself once it can write.
 - **Liveness:** `GET /healthz` returns `ok`. Point your uptime monitor at it (through the same URL
   devices use, so TLS and the proxy are checked too).
 - **Logs:**

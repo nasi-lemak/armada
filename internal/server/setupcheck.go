@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/rollout"
 	"github.com/nasi-lemak/armada/internal/store"
 )
@@ -509,7 +510,7 @@ func (s *Server) checkSilentDevices(devices []*api.Device) api.SetupCheck {
 
 func (s *Server) checkDisk() api.SetupCheck {
 	const id, title = "disk", "Disk space"
-	free, total, err := diskSpace(s.cfg.DataDir)
+	free, total, err := disk.Space(s.cfg.DataDir)
 	if err != nil || total == 0 {
 		return setupCheck(id, title, api.SetupInfo, "Couldn't read the free space on the data directory's disk.", "", "")
 	}

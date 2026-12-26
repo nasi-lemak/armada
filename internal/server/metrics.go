@@ -195,7 +195,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	for _, st := range []string{api.DeviceOnline, api.DeviceOffline} {
+	for _, st := range []string{api.DeviceOnline, api.DeviceOffline, api.DeviceUnknown} {
 		for _, life := range []string{api.LifecycleActive, api.LifecycleSpare, api.LifecycleRepair, api.LifecycleRetired} {
 			e.gauge("armada_devices", "Devices, by connection status and lifecycle.", float64(byState[devKey{st, life}]),
 				"status", st, "lifecycle", life)

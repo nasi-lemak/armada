@@ -206,7 +206,8 @@ func (s *Server) evaluateAlerts(ctx context.Context, now time.Time) error {
 				if !ruleCovers(r, d) || d.LastSeenAt.IsZero() || held[d.ID] || !d.Alerting() {
 					continue
 				}
-				if gone := now.Sub(d.LastSeenAt); gone >= limit {
+				if silent, _ := s.silentFor(d, now, limit); silent {
+					gone := now.Sub(d.LastSeenAt)
 					want[r.ID+"/"+d.ID] = candidate{rule: r, key: r.ID + "/" + d.ID, severity: api.HealthCritical, device: d,
 						summary: fmt.Sprintf("%s has not checked in for %s", d.Name, roundDuration(gone))}
 				}
@@ -1276,7 +1277,7 @@ func (s *Server) siteOutageCandidates(r *api.AlertRule, devices []*api.Device, h
 			groups[v] = g
 		}
 		g.total++
-		if now.Sub(d.LastSeenAt) >= limit {
+		if silent, _ := s.silentFor(d, now, limit); silent {
 			g.offline++
 			g.members = append(g.members, d.ID)
 			if g.since.IsZero() || d.LastSeenAt.Before(g.since) {

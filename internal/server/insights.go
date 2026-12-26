@@ -55,9 +55,12 @@ func (s *Server) computeInsights(ctx context.Context, p *principal, rng time.Dur
 			continue // peripherals and stock don't count here
 		}
 		in.Devices++
-		if d.Status == "online" {
+		switch d.Status {
+		case api.DeviceOnline:
 			in.Online++
-		} else {
+		case api.DeviceUnknown:
+			in.Unknown++
+		default:
 			since := d.LastSeenAt
 			in.OfflineNow = append(in.OfflineNow, api.InsightDevice{ID: d.ID, Name: d.Name, Since: &since})
 		}

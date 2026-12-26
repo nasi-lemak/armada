@@ -45,9 +45,12 @@ func (s *Server) fleetSummary(ctx context.Context, p *principal) (*api.FleetSumm
 		case api.LifecycleRepair:
 			sum.InRepair++
 		default:
-			if d.Status == api.DeviceOnline {
+			switch d.Status {
+			case api.DeviceOnline:
 				sum.Online++
-			} else {
+			case api.DeviceUnknown:
+				sum.Unknown++
+			default:
 				sum.Offline++
 			}
 		}

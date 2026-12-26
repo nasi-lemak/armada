@@ -9,6 +9,24 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-26 — M0-2 Full disks, read-only disks, the server's own absences (part 1)
+
+- **Tried for real:** server and agent on small tmpfs file systems, filled up and remounted
+  read-only while running. Before: every request answered "internal error", `/healthz` said `ok`,
+  the agent's partial download stayed and kept the disk full, and a device that could run nothing
+  looked healthy.
+- **Worst finding, by reading:** devices were judged offline by their last check-in alone. After
+  any absence of the server over two minutes the first engine tick would have marked the whole
+  fleet offline, sent an alert per device, paused rollouts and timed out updates. Now
+  `internal/server/blindspot.go`: see [server.md](server.md#when-the-server-itself-was-away).
+- **Tests:** `blindspot_test.go` (stopped for an hour, stopped twice, clock set back a day, disk
+  full by SQLite's own page limit), `ownstorage_test.go` (`/dev/full`).
+- **Windows:** CI failed on `TestRestoreInterrupted`: the test's simulated crash kept a file open,
+  which a dead process doesn't. The restore also ignored errors when it cleaned up; it reports them
+  now.
+- **Limits:** suspending the machine and stepping the clock under a running server are detected by
+  comparing wall and monotonic time; that comparison itself has no test yet.
+
 ### 2026-12-26 — M0-1 Bad networks, crashes and power cuts (done; M0 goes on)
 
 - **Method:** `internal/chaostest` runs a real server process and six real agent processes, killed

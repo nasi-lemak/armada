@@ -32,6 +32,12 @@ verified and how.
 - Power cuts: the server confirms a change only once it is on disk, refuses to start without a key
   its data depends on (it used to make a new one), and recognises an interrupted restore. Agents
   flush what was installed before they report success.
+- The server knows when it was away itself (stopped, disk full, clock changed). Devices then read
+  `unknown` until they had time to reconnect, instead of the whole fleet going offline with an alert
+  each. **New device status:** `unknown`.
+- Full and read-only disks are named as such: `507` with the reason, `GET /readyz`, an item on the
+  overview; on devices a new `agent-storage` health check, and downloads that can't fit don't start.
+- Agents spread out their retries, so a fleet doesn't come back all at once.
 - A test fleet of real server and agent processes is killed at random behind a faulty network, in
   every CI run and weekly with new seeds.
 - Agent self-updates run under a supervisor with A/B slots that rolls back a release that crashes,

@@ -20,12 +20,10 @@ import (
 type stageCutoff struct{ stage, cutoff int }
 
 // isOnline is decorate's online test without mutating the (cached) device.
+// A device not heard from since the server was away counts as it was: a
+// rollout neither pauses nor changes its cohort because of the server.
 func (s *Server) isOnline(d *api.Device, now time.Time) bool {
-	limit := s.cfg.OfflineAfter
-	if d.ParentID != "" {
-		limit = max(limit, s.cfg.PeripheralOfflineAfter)
-	}
-	return now.Sub(d.LastSeenAt) <= limit
+	return s.presence(d, now) != api.DeviceOffline
 }
 
 // applyCutoff sets d.StageCutoff from the last computed cohort for its

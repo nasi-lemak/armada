@@ -309,6 +309,24 @@ deployments don't stay running and keep claiming the package.
   directory, and running the same command again starts over.
 - **Unfinished uploads and backups** of a server that was killed are deleted at the next start.
 
+## When the server itself was away
+
+A device's silence says nothing about the device while the server wasn't listening: it was stopped,
+its disk was full, its machine was suspended or its clock was changed. The server records when it
+last could take check-ins, and after such a gap:
+
+- devices that were fine before it are **`unknown`** ("not heard from since the server was away"),
+  neither online nor offline, until they check in. They have the usual offline limit plus the time
+  their agents may wait between tries (as long as the server was away, at most 5.5 minutes). After
+  that they count as offline. Devices that were offline before stay offline.
+- no offline or site outage alert fires for the unknown ones, rollouts neither pause nor change
+  their cohort because of them, and updates and actions get the lost time on top of their timeouts.
+- the gap isn't recorded as an outage of the devices, except for one that restarted meanwhile.
+- the activity log gets `server.back` with the times and the reason, if it lasted a minute or more.
+
+While the disk is full, everything that would change something is refused with `507` and the
+reason. Agents keep their results and send them later.
+
 ---
 
 [← Armada documentation](../README.md#documentation)

@@ -140,7 +140,8 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		refuseIdentity(w, blocked)
 		return
 	}
-	wasOffline := now.Sub(dev.LastSeenAt) > s.cfg.OfflineAfter
+	silent, unsure := s.silentFor(dev, now, s.cfg.OfflineAfter+1)
+	wasOffline := silent || unsure
 	var checks []api.CheckResult // nil: not reported, keep the last
 	if req.Health != nil {
 		checks = cleanChecks(req.Health)
@@ -148,6 +149,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	// The device row, health included, in one write.
 	if err := s.store.RecordCheckIn(ctx, dev.ID, store.CheckIn{Info: req.Info, Metrics: req.Metrics, Packages: req.Packages,
 		Status: truncate(req.Status, 512), At: now, Health: checks}); err != nil {
+		s.cannotRecord(now, err)
 		s.internalError(w, err)
 		return
 	}
@@ -580,7 +582,8 @@ func (s *Server) handleActionAck(w http.ResponseWriter, r *http.Request, dev *ap
 // sweepActions expires undelivered actions and marks unanswered ones
 // unknown.
 func (s *Server) sweepActions(ctx context.Context, now time.Time) error {
-	changed, err := s.store.SweepActions(ctx, now, store.ActionTimeouts{Legacy: s.cfg.ActionResultTimeout, Running: s.cfg.ActionResultTimeout})
+	wait := s.patience(now, s.cfg.ActionResultTimeout)
+	changed, err := s.store.SweepActions(ctx, now, store.ActionTimeouts{Legacy: wait, Running: wait})
 	if err != nil {
 		return err
 	}
@@ -659,6 +662,9 @@ func (s *Server) outageFrom(dev *api.Device, req *api.HeartbeatRequest, now time
 		} else {
 			o.Cause = api.OutageNetwork // up all along, but couldn't reach us
 		}
+	}
+	if b := s.lastBlindSpot(); o.Cause != api.OutageRestart && b.recent(now, s.cfg.OfflineAfter) && b.Start.Sub(start) < s.cfg.OfflineAfter {
+		return nil // the server was away, not the device
 	}
 	o.Seconds = int64(now.Sub(start).Seconds())
 	return o

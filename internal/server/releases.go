@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/store"
 )
 
@@ -113,6 +114,12 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 			n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(part, s.cfg.MaxArtifactBytes+1))
 			if cerr := f.Close(); err == nil {
 				err = cerr
+			}
+			if store.StorageProblem(err) != "" {
+				os.Remove(tmpPath)
+				tmpPath = ""
+				s.noRoom(w, err)
+				return
 			}
 			if err != nil {
 				writeError(w, http.StatusBadRequest, "upload failed: "+err.Error())
@@ -279,4 +286,16 @@ func (s *Server) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
 	os.Remove(s.artifactPath(id))
 	os.Remove(s.chunkPath(id))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// noRoom answers an upload the disk had no room for. The partial file is
+// gone again, so unlike a failing database this says nothing about the
+// rest of the server.
+func (s *Server) noRoom(w http.ResponseWriter, err error) {
+	s.log.Error("upload failed", "err", err)
+	msg := "the server has no room for this file: " + store.StorageProblem(err)
+	if free, _, derr := disk.Space(s.cfg.DataDir); derr == nil {
+		msg += fmt.Sprintf(" (%s free without it)", humanBytes(int64(free)))
+	}
+	writeError(w, http.StatusInsufficientStorage, msg)
 }

@@ -56,7 +56,9 @@ func RestoreBackup(archive io.Reader, dataDir string) (*RestoreInfo, error) {
 	if _, err := os.Stat(marker); err == nil {
 		// An earlier restore was cut short: nothing in here is of use, and
 		// no server has run on it.
-		cleanDirExcept(dataDir, restoreMarker)
+		if err := cleanDirExcept(dataDir, restoreMarker); err != nil {
+			return nil, fmt.Errorf("clearing what an interrupted restore left: %w", err)
+		}
 	} else if entries, err := os.ReadDir(dataDir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s is not empty: restore into a new data directory (stop the server, move the old one aside)", dataDir)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -78,7 +80,11 @@ func RestoreBackup(archive io.Reader, dataDir string) (*RestoreInfo, error) {
 		}
 	}
 	if err != nil {
-		cleanDir(dataDir)
+		// The marker goes last: while anything is left, it says what that is.
+		if cerr := cleanDirExcept(dataDir, restoreMarker); cerr != nil {
+			return nil, fmt.Errorf("%w (and not all partly restored files could be removed: %v)", err, cerr)
+		}
+		os.Remove(marker)
 		return nil, fmt.Errorf("%w (the partly restored files were removed)", err)
 	}
 	return info, nil
@@ -118,15 +124,26 @@ func VerifyBackup(archive io.Reader, tmpParent string) (*RestoreInfo, error) {
 	return restoreInto(archive, dir)
 }
 
-func cleanDir(dir string) { cleanDirExcept(dir, "") }
-
-func cleanDirExcept(dir, keep string) {
-	entries, _ := os.ReadDir(dir)
+func cleanDirExcept(dir, keep string) error {
+	entries, err := os.ReadDir(dir)
 	for _, e := range entries {
 		if e.Name() != keep {
-			os.RemoveAll(filepath.Join(dir, e.Name()))
+			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}
+	return err
+}
+
+func extract(r io.Reader, path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, r); err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // syncTree flushes every file and folder under dir.
@@ -176,15 +193,7 @@ func restoreInto(archive io.Reader, dir string) (*RestoreInfo, error) {
 			return nil, fmt.Errorf("unexpected entry %q in the archive", hd.Name)
 		}
 		seen[name] = true
-		f, err := os.OpenFile(filepath.Join(dir, filepath.FromSlash(name)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		_, err = io.Copy(f, tr)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
+		if err := extract(tr, filepath.Join(dir, filepath.FromSlash(name))); err != nil {
 			return nil, fmt.Errorf("extracting %s: %w", name, err)
 		}
 	}

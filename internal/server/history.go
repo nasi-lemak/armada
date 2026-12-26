@@ -157,9 +157,10 @@ func (s *Server) historyTick(ctx context.Context, now time.Time) error {
 		var online, offline, warn, crit int
 		for _, d := range devs {
 			s.decorate(d)
-			if d.Status == api.DeviceOnline {
+			switch d.Status {
+			case api.DeviceOnline:
 				online++
-			} else {
+			case api.DeviceOffline:
 				offline++
 			}
 			switch d.Health {

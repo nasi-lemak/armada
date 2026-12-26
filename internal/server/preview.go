@@ -171,7 +171,10 @@ func previewOutcome(rel *api.Release, strat api.Strategy, d *api.Device, android
 		}
 		return api.PreviewLater, why
 	}
-	if d.Status != api.DeviceOnline {
+	switch d.Status {
+	case api.DeviceUnknown:
+		return api.PreviewLater, "not heard from since the server was away; gets it when it checks in"
+	case api.DeviceOffline:
 		return api.PreviewLater, "offline; gets it when it checks in"
 	}
 	if installed == "" {
