@@ -2,7 +2,6 @@ package server
 
 import (
 	"archive/zip"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -95,6 +94,7 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 		body []byte
 	}
 	var parts []part
+	removed := 0
 	var readme strings.Builder
 	who := "unknown"
 	if p := principalFrom(ctx); p != nil {
@@ -108,15 +108,18 @@ func (s *Server) handleSupportBundle(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, err)
 			return
 		}
-		b, err := json.MarshalIndent(v, "", "  ")
+		b, n, err := scrubbedJSON(v)
 		if err != nil {
 			s.internalError(w, err)
 			return
 		}
+		removed += n
 		parts = append(parts, part{f.name, append(b, '\n')})
 		fmt.Fprintf(&readme, "%-20s %s\n", f.name, f.about)
 	}
-	readme.WriteString("\nIt may hold log lines and command output from the device: share it like the device's logs.\n")
+	fmt.Fprintf(&readme, "\nPasswords, tokens and private keys were looked for and replaced with %s (%s).\n"+
+		"Only recognisable ones can be found, and log lines and command output may hold other\nconfidential details: read it before sending it outside your organization.\n",
+		scrubbed, countOf(removed, "place", "places"))
 
 	s.event(ctx, "device.support_bundle", d.ID, "", "support bundle for "+d.Name+" downloaded by "+who)
 	name := fmt.Sprintf("armada-%s-%s.zip", safeFileName(d.Name), now.UTC().Format("20060102-1504"))

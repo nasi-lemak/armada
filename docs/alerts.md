@@ -127,6 +127,31 @@ started. **Acknowledge all** acknowledges every alert in it at once (`armadactl 
 --note …`, or `POST /api/v1/alerts/ack` with the alert IDs); alerts you may not acknowledge are
 skipped with the reason.
 
+### An incident's page
+
+Open an incident from the overview, Monitoring, a device's timeline or a notification
+(`#/incidents/<alert ID>`, `GET /api/v1/incidents/{alert}`). Any of its alerts leads there, and the
+address keeps working after devices recover, for as long as the alerts are kept. It shows:
+
+- **whether it is over:** how long it lasted, and how many of its devices have recovered;
+- **what they have in common:** labels (site, customer…), platform, model, channel and software
+  versions that at least 80% of the affected devices have and at most half of the others do, with
+  the counts. It is where to look first, not proof of a cause;
+- **what changed in the day before** on those devices (updates, configuration, actions, lifecycle)
+  and, for staff, fleet-wide (freezes, maintenance, self-healing rules, rollouts that reached them).
+  "Nothing Armada knows of" means that: changes made outside Armada aren't seen;
+- **what happened since:** who acknowledged it, escalations, recoveries;
+- **notes** by anyone with the support role or above: what you found, tried or agreed. Notes by
+  fleet-wide staff are internal unless you tick *Show it to the customer too*; notes by a customer's
+  account can always be read by staff and by that customer. They are kept as long as the alerts.
+
+A failed update is one alert per rollout. Its page lists every device that failed. A customer's
+account sees its own failed devices, and never the names or number of anyone else's.
+
+If at least 80% of the fleet (and ten devices or more) goes silent within ten minutes, *What needs
+attention* first suggests checking the Armada server's own internet connection, DNS name,
+certificate and proxy.
+
 ## Maintenance
 
 Maintenance marks devices as expected to be down or noisy, for example while you replace a screen,

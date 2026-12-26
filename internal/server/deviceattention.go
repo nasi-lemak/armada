@@ -53,13 +53,13 @@ func (s *Server) deviceAttention(ctx context.Context, det *deviceDetail, now tim
 	}
 	if len(mine) > 0 {
 		title := countOf(len(mine), "alert firing", "alerts firing")
-		action := "Acknowledge it on the Monitoring page if someone is on it, or fix the cause."
+		action := "Open it to see what else is affected and what changed beforehand; acknowledge it if you're on it."
 		if unacked == 0 {
 			action = "Acknowledged: someone is on it."
 			sev = api.AttentionInfo
 		}
 		add(api.AttentionItem{Kind: "alerts", Severity: sev, Count: len(mine), Title: title,
-			Detail: strings.Join(mine, ", "), Action: action, Link: "#/monitoring"})
+			Detail: strings.Join(mine, ", "), Action: action, Link: "#/incidents/" + alerts[0].ID})
 	}
 
 	if d.Lifecycle != "" && d.Lifecycle != api.LifecycleActive {

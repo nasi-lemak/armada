@@ -114,7 +114,7 @@ func (mn *maintenanceNow) holdsAlerts(d *api.Device) bool {
 
 func (mn *maintenanceNow) empty() bool { return mn == nil || len(mn.active) == 0 }
 
-// annotateDevices sets Device.Maintenance on each device. Errors leave the
+// annotateDevices sets Device.Maintenance and Busy on each device. Errors leave the
 // devices unannotated: this is display only.
 func (s *Server) annotateDevices(ctx context.Context, devs ...*api.Device) {
 	mn, err := s.activeMaintenance(ctx, s.now())
@@ -122,9 +122,40 @@ func (s *Server) annotateDevices(ctx context.Context, devs ...*api.Device) {
 		s.log.Error("maintenance", "err", err)
 		return
 	}
-	for _, d := range devs {
-		d.Maintenance = mn.info(d)
+	busy, err := s.busyDevices(ctx, s.now())
+	if err != nil {
+		s.log.Error("updates and restarts in progress", "err", err)
 	}
+	for _, d := range devs {
+		d.Maintenance, d.Busy = mn.info(d), busy[d.ID]
+	}
+}
+
+// busyFor is how long an update or restart may take before it no longer
+// explains anything: after that the device is simply offline or failing.
+const busyFor = 30 * time.Minute
+
+// busyDevices finds the devices that are installing an update or restarting
+// because Armada told them to.
+func (s *Server) busyDevices(ctx context.Context, now time.Time) (map[string]*api.DeviceBusy, error) {
+	out := map[string]*api.DeviceBusy{}
+	ups, err := s.store.InFlightUpdates(ctx, now) // none merely offered
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range ups {
+		if u.Status == api.UpdateInstalling && now.Sub(u.UpdatedAt) < busyFor {
+			out[u.DeviceID] = &api.DeviceBusy{What: "updating", Detail: u.Package + " " + u.Version, Since: u.UpdatedAt}
+		}
+	}
+	acts, err := s.store.RunningReboots(ctx, now.Add(-busyFor))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range acts {
+		out[a.DeviceID] = &api.DeviceBusy{What: "restarting", Since: a.UpdatedAt}
+	}
+	return out, nil
 }
 
 // maintenanceAccess decides who sees and manages a maintenance window.

@@ -106,6 +106,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px; }
 .card.flush > .pad { padding: 8px 16px; margin: 0; }
 .card.flush > .pad:last-child { padding-bottom: 16px; }
 .stack > * + * { margin-top: 16px; }
+.stack > .hidden:first-child + * { margin-top: 0; }
 
 a.card { color: inherit; }
 a.card:hover { text-decoration: none; border-color: var(--accent); }
@@ -603,7 +604,7 @@ dialog.stepup input { width: 100%; }
   table.cards td[data-th]::before { content: attr(data-th); grid-row: 1 / span 9; color: var(--muted); font-size: 12px; }
   table.cards td[data-th] > * { grid-column: 2; }
   table.cards td:empty { display: none; }
-  table.cards td.pick { float: right; }
+  table.cards td.pick { float: right; width: auto; }
   table.cards td.pick input { width: 20px; height: 20px; }
   table.cards .nowrap { white-space: normal; }
   /* The device list: name, then what state it is in and where, on one line. */
@@ -643,3 +644,12 @@ dialog.stepup input { width: 100%; }
   .device-grid .health-card { order: -2; }
   .device-grid .action-card { order: -1; }
 }
+
+/* ---- one incident ---- */
+.incident-title { font-weight: 600; }
+.note-list, .story { list-style: none; margin: 0; padding: 0; }
+.note-list li + li { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+.note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.story { padding: 0 16px 12px; }
+.story li { display: flex; gap: 12px; padding: 6px 0; }
+.story time { color: var(--muted); font-size: 12.5px; flex: none; line-height: 1.6; }

@@ -367,6 +367,26 @@ async function visit(page, who, hash, expectHeading) {
     }
   }
 
+  // An incident's own page, from its card: notes, one of them shared.
+  await visit(admin, 'admin', '#/monitoring', 'Monitoring');
+  await admin.click('#incidents .incident-title').catch(e => fail('no link to the incident: ' + e.message));
+  await admin.waitForSelector('#view h2:has-text("What changed in the day before")').catch(e => fail('incident page' + why(e)));
+  const incidentHash = await admin.evaluate(() => location.hash);
+  if (!/^#\/incidents\/alr_/.test(incidentHash)) fail('incident address: ' + incidentHash);
+  for (const [text, shared] of [['The log rotation is off <b>', false], ['We are clearing the disk', true]]) {
+    await admin.fill('#view textarea[aria-label="Note"]', text);
+    if (shared) await admin.check('#view label:has-text("Show it to the customer too") input');
+    await admin.click('#view button:has-text("Add note")');
+    await admin.waitForSelector(`#view .note-text:text-is("${text}")`, { timeout: 5000 }).catch(e => fail('note not shown' + why(e)));
+  }
+  if (await admin.isChecked('#view label:has-text("Show it to the customer too") input')) fail('sharing stays ticked for the next note');
+  for (const p of await a11y.check(admin, 'admin incident page')) fail('accessibility: ' + p);
+  if (process.env.ARMADA_SHOTS) await admin.screenshot({ path: process.env.ARMADA_SHOTS + '/incident.png', fullPage: true });
+  await admin.reload();
+  await admin.waitForSelector('#view .note-list li:has-text("the customer sees this")').catch(e => fail('incident page after a reload' + why(e)));
+  await admin.goBack();
+  await admin.waitForSelector('#incidents .incident-title').catch(e => fail('Back from an incident' + why(e)));
+
   // Quick search: Ctrl+K, type, Enter.
   await visit(admin, 'admin', '#/', 'Fleet overview');
   await admin.keyboard.press('Control+k');
@@ -595,6 +615,13 @@ async function visit(page, who, hash, expectHeading) {
   if (!clientReport.includes('customer=acme') || clientReport.includes('globex')) fail('client report is not limited to the client');
   await visit(client, 'client', '#/monitoring', 'Monitoring');
   if ((await client.textContent('#view')).includes('Smoke maintenance')) fail('client sees vendor maintenance');
+  // The same incident, as the customer sees it.
+  await visit(client, 'client', incidentHash, '');
+  await client.waitForSelector('#view .note-text').catch(e => fail('client incident page' + why(e)));
+  const clientIncident = await client.textContent('#view');
+  if (!clientIncident.includes('We are clearing the disk') || clientIncident.includes('log rotation') || clientIncident.includes('Show it to the customer') && await client.isVisible('#view label:has-text("Show it to the customer too")')) fail('client incident notes: ' + clientIncident.slice(0, 600));
+  if (await client.isVisible('#scopebar label:has-text("Customer")')) fail('an account with one customer is offered a choice of customers');
+  if (await client.$('#view a[href^="#/deployments/"]')) fail('client is offered a rollout it can\'t open');
   await visit(client, 'client', '#/deployments');
   if (!(await client.evaluate(() => location.hash)).match(/^#\/?$/)) fail('client reached a fleet page');
   // The client's overview lists only its own problems.

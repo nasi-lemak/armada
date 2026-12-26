@@ -22,6 +22,7 @@ const routes = [
   [/^#\/releases$/, 'releases', viewReleases, 'fleet'],
   [/^#\/enroll$/, 'enroll', viewEnroll, 'operator'],
   [/^#\/apps$/, 'apps', viewApps, 'fleet'],
+  [/^#\/incidents\/([\w-]+)$/, 'monitoring', viewIncident],
   [/^#\/monitoring(?:\/(\w+))?$/, 'monitoring', viewMonitoring],
   [/^#\/config$/, 'config', viewConfig, 'fleet'],
   [/^#\/activity(?:\?(.*))?$/, 'activity', viewActivity],
@@ -34,6 +35,9 @@ const routes = [
   [/^#\/setup$/, 'setup', viewSetup, 'admin'],
   [/^#\/account$/, 'account', viewAccount],
 ];
+// pageLink is a link to a page of the dashboard, or only its text for
+// someone whose account can't open that page.
+const pageLink = (href, text, attrs) => routes.some(([re, , , need]) => re.test(href) && !allowed(need)) ? (attrs ? null : text) : h('a', { ...attrs, href }, text);
 const allowed = need => !need || (need === 'fleet' ? fleetWide() : atLeast(need));
 
 async function route() {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -383,9 +384,11 @@ func (s *Server) handleOffboardExport(w http.ResponseWriter, r *http.Request) {
 	}
 	from := now.Add(-s.cfg.HistoryRetention)
 	type deviceExport struct {
-		Device       *api.Device         `json:"device"`
-		Updates      []*api.DeviceUpdate `json:"updates"`
-		Alerts       []*api.Alert        `json:"alerts"`
+		Device  *api.Device         `json:"device"`
+		Updates []*api.DeviceUpdate `json:"updates"`
+		Alerts  []*api.Alert        `json:"alerts"`
+		// Notes are the investigation notes the customer may see.
+		Notes        []api.IncidentNote  `json:"alert_notes"`
 		Outages      []*api.Outage       `json:"disconnections"`
 		Certificates []*api.DeviceCert   `json:"certificates"`
 		History      []api.HistorySeries `json:"health_history_hourly"`
@@ -407,6 +410,14 @@ func (s *Server) handleOffboardExport(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+		}
+		if err == nil {
+			alertIDs := make([]string, len(ex.Alerts))
+			for i, a := range ex.Alerts {
+				alertIDs[i] = a.ID
+			}
+			ex.Notes, err = s.store.AlertNotes(ctx, alertIDs)
+			ex.Notes = slices.DeleteFunc(ex.Notes, func(n api.IncidentNote) bool { return !n.Shared })
 		}
 		if err == nil {
 			err = put("devices/"+fileSafe(d.Name)+"_"+d.ID+".json", ex)

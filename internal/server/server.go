@@ -862,6 +862,8 @@ func (s *Server) Handler() http.Handler {
 	route(api.RoleSupport, scopedOK, "POST /api/v1/alerts/{id}/ack", s.handleAckAlert)
 	route(api.RoleSupport, scopedOK, "POST /api/v1/alerts/ack", s.handleBulkAck)
 	viewer(scopedOK, "GET /api/v1/incidents", s.handleListIncidents)
+	viewer(scopedOK, "GET /api/v1/incidents/{alert}", s.handleGetIncident)
+	route(api.RoleSupport, scopedOK, "POST /api/v1/incidents/{alert}/notes", s.handleAddIncidentNote)
 	viewer(fleetOnly, "GET /api/v1/groups", s.handleListGroups)
 	operator(fleetOnly, "POST /api/v1/groups", s.handleSaveGroup)
 	operator(fleetOnly, "PUT /api/v1/groups/{id}", s.handleSaveGroup)

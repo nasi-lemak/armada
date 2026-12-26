@@ -24,9 +24,19 @@ verified and how.
 - The device list groups by customer, project, site or platform, with chosen columns, compact rows
   and saved views; it stays quick with thousands of devices and is readable on a phone.
 - A rollout names its devices, failed ones first, and lists those it is still waiting for.
+- Every incident has a page: whether it is over, what its devices have in common, what changed in the
+  day before, and notes, internal or shared with the customer.
+- Devices say when Armada has them updating or restarting. If nearly the whole fleet goes silent at
+  once, the overview points at the server's own network first.
+- Customer accounts no longer see choices, links and advice that aren't for them.
 - `tools/demofleet` fills a test server with a realistic fleet.
 - Activity messages about updates read "rolled back" instead of "→ rolled_back" (the event types are
   unchanged).
+
+### Privacy fixes
+- **A rollout's "update failed" alert named other customers' devices** to the customer whose device
+  failed first, and wasn't shown to the others. Each customer now sees its own failed devices only.
+- Support bundles have recognisable passwords, tokens and private keys removed.
 
 ### Deployment safety and recovery
 - Rollout stages advance on evidence (verified installs, completion, failure, rollback and offline

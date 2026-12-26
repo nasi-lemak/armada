@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,8 +17,10 @@ import (
 // undoing what the first did.
 func TestEditsDontOverwrite(t *testing.T) {
 	srv, ts := setup(t)
-	now := time.Now()
-	srv.now = func() time.Time { now = now.Add(5 * time.Millisecond); return now }
+	// Each look at the clock is later than the last; deliveries in the
+	// background look too.
+	start, looks := time.Now(), atomic.Int64{}
+	srv.now = func() time.Time { return start.Add(time.Duration(looks.Add(1)) * 5 * time.Millisecond) }
 	put := func(path, based string, body map[string]any) (int, string) {
 		t.Helper()
 		b, _ := json.Marshal(body)

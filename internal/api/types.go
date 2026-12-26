@@ -76,6 +76,9 @@ type Device struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// Maintenance is set (on read) while a maintenance window covers the device.
 	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
+	// Busy is what Armada has the device doing right now, which explains a
+	// short silence or a failing check; nil otherwise.
+	Busy *DeviceBusy `json:"busy,omitempty"`
 	// Inventory is what people record about the device (asset tag, where it is…).
 	Inventory *Inventory `json:"inventory,omitempty"`
 	// CustomerSince is when the device last moved to another customer
@@ -681,6 +684,13 @@ type DeviceUpdate struct {
 	Message      string    `json:"message,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// DeviceBusy is an update or restart in progress on a device.
+type DeviceBusy struct {
+	What   string    `json:"what"` // updating or restarting
+	Detail string    `json:"detail,omitempty"`
+	Since  time.Time `json:"since"`
 }
 
 // Device update statuses.

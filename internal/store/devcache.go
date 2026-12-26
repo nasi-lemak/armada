@@ -283,6 +283,10 @@ func cloneDevice(d *api.Device) *api.Device {
 		}
 		c.Maintenance = &m
 	}
+	if d.Busy != nil {
+		b := *d.Busy
+		c.Busy = &b
+	}
 	if d.Inventory != nil {
 		inv := *d.Inventory
 		c.Inventory = &inv

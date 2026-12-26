@@ -382,7 +382,7 @@ function timelineCard(id) {
         out.push(h('li', { class: 'tl-item' },
           h('time', { datetime: e.time, title: d.toLocaleString() }, d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })),
           h('span', { class: 'dot ' + ({ good: 'ok', warn: 'warn', bad: 'bad' }[e.tone] || '') + (e.ongoing ? ' halo' : '') }),
-          h('div', {}, h('div', {}, e.link ? h('a', { href: e.link }, e.title) : e.title),
+          h('div', {}, h('div', {}, e.link ? pageLink(e.link, e.title) : e.title),
             e.detail ? h('div', { class: 'muted pre-wrap' }, e.detail) : null,
             h('div', { class: 'type' }, meta.join(' · ')))));
       }
@@ -805,6 +805,7 @@ async function viewDevice(root, id) {
       pageHead(d.name, h('span', {}, d.lifecycle === 'retired' ? null : badge(d.status),
         lifecycleBadge(d) ? [' ', lifecycleBadge(d)] : null,
         d.connected ? [' ', h('span', { title: 'Holding a live connection: actions reach it within seconds' }, badge('live'))] : null,
+        d.busy ? [' ', busyBadge(d.busy)] : null,
         d.license_revoked ? [' ', badge('revoked')] : null,
         d.maintenance ? [' ', maintBadge(d.maintenance), ' ', untilText(d.maintenance.until), ' ·'] : null, ' last seen ', ago(d.last_seen_at),
         d.agent_status ? ' · ' + d.agent_status : ''),
@@ -885,7 +886,7 @@ async function viewDevice(root, id) {
         h('td', { class: 'mono nowrap' }, (u.from_version || '—') + ' → ' + u.version),
         h('td', {}, badge(u.status)),
         h('td', { class: 'nowrap' }, ago(u.updated_at)),
-        h('td', {}, h('a', { href: '#/deployments/' + u.deployment_id }, 'deployment'), u.message ? h('div', { class: 'muted' }, u.message) : null))),
+        h('td', {}, pageLink('#/deployments/' + u.deployment_id, u.package + ' ' + u.version), u.message ? h('div', { class: 'muted' }, u.message) : null))),
       'This device has not received any updates.'));
     actionLog.classList.toggle('hidden', !(det.actions || []).length);
     updates.classList.toggle('hidden', !(det.updates || []).length);

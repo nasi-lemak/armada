@@ -35,11 +35,12 @@ function deviceColumns(devices, names) {
       d.lifecycle === 'retired' ? lifecycleBadge(d) : badge(d.status),
       d.lifecycle !== 'retired' && lifecycleBadge(d) ? h('div', {}, lifecycleBadge(d)) : null,
       d.license_revoked && d.lifecycle !== 'retired' ? h('div', {}, badge('revoked')) : null,
+      d.busy ? h('div', {}, busyBadge(d.busy)) : null,
       d.maintenance ? h('div', {}, maintBadge(d.maintenance)) : null) },
     // An offline device's health is the last thing it said, not how it is now.
     { key: 'health', name: 'Health', on: true, sort: d => -healthRank(d.health || 'ok'), cell: d => h('td', {}, d.status === 'online' || d.lifecycle === 'retired' ? badge(d.health || 'ok')
       : h('span', { class: 'muted', title: 'What it reported before it went quiet' }, 'was ' + (d.health || 'ok'))) },
-    ...own.map(k => ({ key: 'label:' + k, name: cap(k), on: k !== 'project', sort: d => (d.labels[k] || '\uffff').toLowerCase(),
+    ...own.map(k => ({ key: 'label:' + k, name: cap(k), on: k !== 'project' && new Set(devices.map(d => (d.labels || {})[k])).size > 1, sort: d => (d.labels[k] || '\uffff').toLowerCase(),
       cell: d => h('td', {}, d.labels[k] || h('span', { class: 'muted' }, '—')) })),
     { key: 'platform', name: 'Platform', on: true, sort: platform, cell: d => h('td', { class: 'nowrap' }, platform(d)) },
     { key: 'software', name: 'Software', on: true, cell: d => h('td', {}, pkgChips(software(d))) },
@@ -94,7 +95,7 @@ async function viewDevices(root, query) {
 
   // Filters live in the URL, so a view can be bookmarked, shared and kept on refresh.
   const FILTERS = [[status, 'status'], [healthSel, 'health'], [kindSel, 'kind'], [lifeSel, 'lifecycle'], [groupSel, 'group']];
-  let grouped = '';
+  let grouped = '', only = null; // only: devices picked elsewhere, e.g. an incident's
   const readURL = async q => {
     const params = new URLSearchParams(q || '');
     search.value = params.get('q') || '';
@@ -104,6 +105,7 @@ async function viewDevices(root, query) {
       el.value = [...el.options].some(o => o.value === v) ? v : '';
     }
     grouped = params.get('by') || '';
+    only = params.get('ids') ? new Set(params.get('ids').split(',')) : null;
   };
   await readURL(query);
   const filterQuery = () => {
@@ -111,6 +113,7 @@ async function viewDevices(root, query) {
     if (search.value.trim()) p.set('q', search.value.trim());
     for (const [el, key] of FILTERS) if (el.value) p.set(key, el.value);
     if (grouped) p.set('by', grouped);
+    if (only) p.set('ids', [...only].join(','));
     return p.toString();
   };
   const syncURL = () => {
@@ -195,7 +198,7 @@ async function viewDevices(root, query) {
   function render() {
     syncColumns();
     const q = search.value.trim().toLowerCase();
-    const shown = devices.filter(d => (!status.value || d.status === status.value) && (!healthSel.value || d.health === healthSel.value) &&
+    const shown = devices.filter(d => (!only || only.has(d.id)) && (!status.value || d.status === status.value) && (!healthSel.value || d.health === healthSel.value) &&
       (!kindSel.value || (kindSel.value === 'peripheral') === !!d.parent_id) &&
       (!groupSel.value || (d.groups || []).includes(groupSel.value)) && (!q || [
       d.id, d.name, d.channel, d.info.hostname, d.info.model, d.info.machine_id, d.info.serial, ...(d.info.ips || []),
@@ -258,7 +261,7 @@ async function viewDevices(root, query) {
       h('span', { class: 'muted' }, ` ${limit} of ${unfolded} shown`)) : null;
     const filtered = shownDevices.length !== devices.length;
     replace(matching, filtered ? [`${shownDevices.length} of ${devices.length} match. `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => {
-      search.value = ''; for (const [el] of FILTERS) el.value = '';
+      search.value = ''; only = null; for (const [el] of FILTERS) el.value = '';
       limit = LIST_PAGE; guard(refresh);
     } }, 'Clear filters')] : null);
     matching.classList.toggle('hidden', !filtered);

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/nasi-lemak/armada/internal/api"
 )
@@ -136,7 +138,9 @@ func (s *Server) visibleDeviceIDs(ctx context.Context, p *principal) (map[string
 }
 
 // visibleAlerts drops alerts about devices outside the principal's scope
-// (and fleet-wide alerts, for client accounts).
+// (and fleet-wide alerts, for client accounts). An alert about a rollout's
+// failed updates is for everyone one of whose devices failed; an account
+// limited to some devices is told only about those.
 func (s *Server) visibleAlerts(ctx context.Context, p *principal, alerts []*api.Alert) []*api.Alert {
 	if !p.scoped() && !p.viewing() {
 		return alerts
@@ -147,12 +151,78 @@ func (s *Server) visibleAlerts(ctx context.Context, p *principal, alerts []*api.
 	}
 	starts := s.historyStarts(ctx, p)
 	var out []*api.Alert
+	failed := map[string][]*api.DeviceUpdate{} // rollout -> its failures the principal may see
 	for _, a := range alerts {
+		if a.Condition == api.ConditionUpdateFailed && a.DeploymentID != "" {
+			ups, known := failed[a.DeploymentID]
+			if !known {
+				if ups, err = s.failedUpdates(ctx, a.DeploymentID); err != nil {
+					s.log.Error("visible alerts", "err", err)
+					return nil
+				}
+				ups = slices.DeleteFunc(ups, func(u *api.DeviceUpdate) bool {
+					return !visible[u.DeviceID] || before(starts, u.DeviceID, u.UpdatedAt)
+				})
+				failed[a.DeploymentID] = ups
+			}
+			switch {
+			case len(ups) == 0:
+			case p.scoped():
+				out = append(out, s.ownFailures(ctx, a, ups))
+			default:
+				out = append(out, a)
+			}
+			continue
+		}
 		if visible[a.DeviceID] && !before(starts, a.DeviceID, a.StartedAt) {
 			out = append(out, a)
 		}
 	}
+	if p.scoped() {
+		return out
+	}
+	// Staff who picked a customer still see the site outage that explains
+	// its devices' alerts.
+	explains := map[string]bool{}
+	for _, a := range out {
+		if a.GroupedUnder != "" {
+			explains[a.GroupedUnder] = true
+		}
+	}
+	for _, a := range alerts {
+		if a.DeviceID == "" && explains[a.Key] {
+			out = append(out, a)
+		}
+	}
 	return out
+}
+
+// failedUpdates lists the updates of a rollout that failed, oldest first.
+func (s *Server) failedUpdates(ctx context.Context, deploymentID string) ([]*api.DeviceUpdate, error) {
+	ups, err := s.store.ListDeviceUpdates(ctx, deploymentID, "")
+	if err != nil {
+		return nil, err
+	}
+	ups = slices.DeleteFunc(ups, func(u *api.DeviceUpdate) bool {
+		return u.Status != api.UpdateFailed && u.Status != api.UpdateRolledBack
+	})
+	slices.SortStableFunc(ups, func(a, b *api.DeviceUpdate) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	return ups, nil
+}
+
+// ownFailures is a rollout's alert as one customer may see it: about its
+// own failed devices, not where else the rollout failed.
+func (s *Server) ownFailures(ctx context.Context, a *api.Alert, ups []*api.DeviceUpdate) *api.Alert {
+	own := *a
+	own.DeviceID, own.DeviceName, own.Count = ups[0].DeviceID, ups[0].DeviceID, len(ups)
+	if d, err := s.store.GetDevice(ctx, own.DeviceID); err == nil {
+		own.DeviceName = d.Name
+	}
+	own.Summary = fmt.Sprintf("%s: %s %s → %s", own.DeviceName, ups[0].Package, ups[0].Version, ups[0].Status)
+	if ups[0].Message != "" {
+		own.Summary += " (" + truncate(ups[0].Message, 300) + ")"
+	}
+	return &own
 }
 
 // needsApproval reports whether a rollout still needs a second person's

@@ -22,11 +22,30 @@ const (
 	maxBulkAck          = 1000
 )
 
+// incidentGroup is an incident being put together.
+type incidentGroup struct {
+	api.Incident
+	all     []string // every alert's ID
+	devices map[string]bool
+	last    time.Time // the latest start, for chaining
+	same    bool      // every alert says exactly the same
+	only    string    // the summary, while there is one alert
+}
+
 // incidents groups firing alerts into incidents: a site outage alert with
 // the device alerts grouped under it, and otherwise alerts of one rule with
 // the same reason that started within incidentWindow of each other (a
 // chain: each within the window of the one before). Most severe first.
 func incidents(alerts []*api.Alert) []api.Incident {
+	groups := incidentGroups(alerts)
+	out := make([]api.Incident, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, g.Incident)
+	}
+	return out
+}
+
+func incidentGroups(alerts []*api.Alert) []*incidentGroup {
 	sorted := slices.Clone(alerts)
 	slices.SortFunc(sorted, func(a, b *api.Alert) int {
 		return cmp.Or(a.StartedAt.Compare(b.StartedAt), strings.Compare(a.ID, b.ID))
@@ -37,18 +56,12 @@ func incidents(alerts []*api.Alert) []api.Incident {
 			roots[a.GroupedUnder] = true
 		}
 	}
-	type group struct {
-		api.Incident
-		devices map[string]bool
-		last    time.Time // the latest start, for chaining
-		same    bool      // every alert says exactly the same
-		only    string    // the summary, while there is one alert
-	}
-	var groups []*group
-	byKey := map[string]*group{}
-	open := map[string]*group{} // rule + reason -> the latest cluster
-	add := func(g *group, a *api.Alert) {
+	var groups []*incidentGroup
+	byKey := map[string]*incidentGroup{}
+	open := map[string]*incidentGroup{} // rule + reason -> the latest cluster
+	add := func(g *incidentGroup, a *api.Alert) {
 		g.Alerts++
+		g.all = append(g.all, a.ID)
 		if a.AckedAt != nil {
 			g.Acked++
 			if a.AckedBy != "" && !slices.Contains(g.AckedBy, a.AckedBy) {
@@ -81,14 +94,14 @@ func incidents(alerts []*api.Alert) []api.Incident {
 			g.same = g.same && (g.Summary == "" || withoutDevice(a) == g.Summary)
 			g.Summary = withoutDevice(a) // the latest so far
 			if g.Alerts == 1 {
-				g.only = a.Summary
+				g.only = alertText(a)
 			}
 		}
 	}
-	get := func(key string, a *api.Alert) *group {
+	get := func(key string, a *api.Alert) *incidentGroup {
 		g := byKey[key]
 		if g == nil {
-			g = &group{Incident: api.Incident{Key: key, Condition: a.Condition, RuleName: a.RuleName, Severity: api.HealthOK,
+			g = &incidentGroup{Incident: api.Incident{Key: key, Condition: a.Condition, RuleName: a.RuleName, Severity: api.HealthOK,
 				DeviceNames: []string{}, DeviceIDs: []string{}}, devices: map[string]bool{}, same: true}
 			byKey[key] = g
 			groups = append(groups, g)
@@ -115,7 +128,6 @@ func incidents(alerts []*api.Alert) []api.Incident {
 			add(g, a)
 		}
 	}
-	out := make([]api.Incident, 0, len(groups))
 	for _, g := range groups {
 		g.Devices = len(g.devices)
 		g.Title = g.RuleName
@@ -125,9 +137,8 @@ func incidents(alerts []*api.Alert) []api.Incident {
 		if g.RootAlertID == "" {
 			g.Summary = incidentSummary(g.Incident, g.only, g.same)
 		}
-		out = append(out, g.Incident)
 	}
-	slices.SortFunc(out, func(a, b api.Incident) int {
+	slices.SortFunc(groups, func(a, b *incidentGroup) int {
 		return cmp.Or(
 			api.HealthRank(b.Severity)-api.HealthRank(a.Severity),
 			boolRank(a.Acked == a.Alerts)-boolRank(b.Acked == b.Alerts), // unacknowledged first
@@ -135,7 +146,7 @@ func incidents(alerts []*api.Alert) []api.Incident {
 			b.StartedAt.Compare(a.StartedAt),
 			strings.Compare(a.Key, b.Key))
 	})
-	return out
+	return groups
 }
 
 func boolRank(b bool) int {
@@ -171,6 +182,10 @@ func incidentSummary(inc api.Incident, only string, same bool) string {
 		return only
 	}
 	what := inc.Summary
+	if _, site, ok := strings.Cut(inc.Key, "/"); ok && strings.Contains(site, "=") {
+		// Part of a site outage whose own alert the reader can't see.
+		return countOf(inc.Devices, "device", "devices") + " at " + site + ": not checking in"
+	}
 	switch {
 	case inc.Condition == api.ConditionDeviceOffline:
 		what = "not checking in"

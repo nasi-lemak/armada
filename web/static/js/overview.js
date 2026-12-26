@@ -279,5 +279,5 @@ function eventFeed(events, names = {}, empty = 'No activity yet.') {
     h('div', {}, h('div', {}, e.message), h('div', { class: 'type' }, e.type,
       e.actor ? ' · ' + e.actor : null,
       e.device_id ? [' · ', h('a', { href: '#/devices/' + e.device_id }, names[e.device_id] || 'device')] : null,
-      e.deployment_id ? [' · ', h('a', { href: '#/deployments/' + e.deployment_id }, 'rollout')] : null)))));
+      e.deployment_id && fleetWide() ? [' · ', h('a', { href: '#/deployments/' + e.deployment_id }, 'rollout')] : null)))));
 }

@@ -413,6 +413,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS devices_enroll_attempt ON devices(enroll_attem
 UPDATE device_updates SET status='cancelled', message='the rollout ended before the device started installing it'
 	WHERE status='pending' AND deployment_id IN (SELECT id FROM deployments WHERE status IN ('aborted','completed'));
 `},
+	{Version: 44, Name: "investigation notes on alerts", SQL: `
+CREATE TABLE IF NOT EXISTS alert_notes (
+	id TEXT NOT NULL,
+	alert_id TEXT NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+	at INTEGER NOT NULL,
+	author TEXT NOT NULL,
+	text TEXT NOT NULL,
+	shared INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (alert_id, id)
+) WITHOUT ROWID;
+`},
 }
 
 // LatestSchemaVersion is the schema version this build expects.

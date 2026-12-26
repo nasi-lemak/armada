@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +81,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 	ident := customerTally{}
 	var offlineDevs, criticalDevs []*api.Device
 	var identDevs []*api.Device
-	unknown := 0
+	unknown, activeDevs := 0, 0
 	for _, d := range devs {
 		if !p.inView(d) || d.Lifecycle == api.LifecycleRetired {
 			continue
@@ -96,6 +98,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		}
 		c := imp(customerOf(d))
 		c.Devices++
+		activeDevs++
 		switch d.Status {
 		case api.DeviceOffline:
 			offlineDevs = append(offlineDevs, d)
@@ -122,6 +125,15 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		return all
 	}
 
+	// Nearly everything gone at once is seldom that many faults.
+	if n, at := wentTogether(offlineDevs); !p.scoped() && !p.viewing() && activeDevs >= 10 && n*10 >= activeDevs*8 {
+		add(api.AttentionItem{Kind: "server_network", Severity: api.AttentionCritical, Count: n, Since: &at,
+			Title:  fmt.Sprintf("%d of %d devices went silent at about the same time", n, activeDevs),
+			Detail: "Devices at different sites seldom fail together, so the cause may be here rather than there.",
+			Action: "Check this server first, from outside its own network: its internet connection, DNS name, TLS certificate and any proxy in front of it.",
+			Link:   "#/setup"}, nil)
+	}
+
 	// A device whose identity is in question may be a stolen copy.
 	if n := len(identDevs); n > 0 {
 		sort.Slice(identDevs, func(i, j int) bool { return identDevs[i].Name < identDevs[j].Name })
@@ -138,6 +150,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 		return nil, err
 	}
 	firing = s.visibleAlerts(ctx, p, firing)
+	canAck := slices.ContainsFunc(p.grants, func(g api.Grant) bool { return api.RoleRank(g.Role) >= api.RoleRank(api.RoleSupport) })
 	seenAlerts := firing[:0:0]
 	// Devices whose trouble an alert already tells about.
 	offlineTold, healthTold := map[string]bool{}, map[string]bool{}
@@ -327,7 +340,7 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 	for _, it := range a.Items {
 		listed[it.Kind] = true
 	}
-	a.Items = append(a.Items[:alertsAt:alertsAt], append(incidentItems(incs, listed), a.Items[alertsAt:]...)...)
+	a.Items = append(a.Items[:alertsAt:alertsAt], append(incidentItems(incs, listed, canAck), a.Items[alertsAt:]...)...)
 
 	if label != "" {
 		for _, c := range impact {
@@ -348,6 +361,28 @@ func (s *Server) attention(ctx context.Context, p *principal) (*api.Attention, e
 	return a, nil
 }
 
+// wentTogether is how many of the devices were last heard from within the
+// same ten minutes, and when that began.
+func wentTogether(offline []*api.Device) (most int, at time.Time) {
+	var seen []time.Time
+	for _, d := range offline {
+		if !d.LastSeenAt.IsZero() {
+			seen = append(seen, d.LastSeenAt)
+		}
+	}
+	slices.SortFunc(seen, time.Time.Compare)
+	first := 0
+	for i, t := range seen {
+		for t.Sub(seen[first]) > 10*time.Minute {
+			first++
+		}
+		if n := i - first + 1; n > most {
+			most, at = n, seen[first]
+		}
+	}
+	return most, at
+}
+
 // maxIncidentItems is how many incidents of one severity are listed one by
 // one; the rest are counted.
 const maxIncidentItems = 5
@@ -355,7 +390,7 @@ const maxIncidentItems = 5
 // incidentItems lists firing alerts as the problems they are: one item for
 // an outage of forty devices, not forty. Alerts about something that has
 // an item of its own (listed holds their kinds) aren't repeated.
-func incidentItems(incs []api.Incident, listed map[string]bool) []api.AttentionItem {
+func incidentItems(incs []api.Incident, listed map[string]bool, canAck bool) []api.AttentionItem {
 	toldBy := map[string]string{api.ConditionCertExpiry: "certificates", api.ConditionForecast: "forecast", api.ConditionServiceDue: "servicing",
 		api.ConditionDeploymentPaused: "deployment_paused", api.ConditionUpdateFailed: "deployment_paused"}
 	var out []api.AttentionItem
@@ -373,7 +408,7 @@ func incidentItems(incs []api.Incident, listed map[string]bool) []api.AttentionI
 			shown++
 			since := inc.StartedAt
 			it := api.AttentionItem{Kind: "alerts", Severity: sev, Count: inc.Alerts, Title: inc.Summary, Since: &since, Customers: inc.Customers, RunbookURL: inc.RunbookURL,
-				Link: "#/monitoring", Detail: inc.Title}
+				Link: "#/incidents/" + cmp.Or(inc.RootAlertID, inc.AlertIDs[0]), Detail: inc.Title}
 			if inc.Devices > 1 {
 				names := listSome(inc.DeviceNames, 5)
 				if n := inc.Devices - 5; n > 0 && len(inc.DeviceNames) > 5 {
@@ -381,12 +416,13 @@ func incidentItems(incs []api.Incident, listed map[string]bool) []api.AttentionI
 				}
 				it.Detail += ": " + names + "."
 			}
-			if len(inc.DeviceIDs) == 1 && inc.Alerts == 1 {
-				it.Link = "#/devices/" + inc.DeviceIDs[0]
-			}
 			switch {
 			case inc.Acked == inc.Alerts && len(inc.AckedBy) > 0:
 				it.Action = "Being handled by " + listSome(inc.AckedBy, 3) + "; check on progress."
+			case inc.Condition == api.ConditionSiteOutage && !canAck:
+				it.Action = "Contact the site about power and internet first."
+			case !canAck:
+				it.Action = "Follow its runbook."
 			case inc.Condition == api.ConditionSiteOutage:
 				it.Action = "Contact the site about power and internet first, and acknowledge it so others know you're on it."
 			default:

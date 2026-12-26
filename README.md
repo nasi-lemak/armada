@@ -80,7 +80,8 @@ It has three parts, all in Go with no external services:
 - **Remote logs.** Fetch recent systemd journal lines (any unit) or named log files from a device,
   filtered by time and text, from the dashboard or `armadactl devices logs`. A **support bundle**
   (device → Support bundle, or `armadactl devices bundle`) puts a device's record, events, alerts,
-  updates, configuration, outages, health history and recent logs into one zip to hand to support.
+  updates, configuration, outages, health history and recent logs into one zip to hand to support, with recognisable
+  passwords, tokens and keys removed.
 - **Remote support tunnels** ([details](docs/tunnels.md)). SSH, RDP or a device's local web UI
   through the server (`armadactl tunnel`), with no inbound port on the device. Opt-in on the
   server and per device (`tunnel_targets`), limited in time, every one in the activity log.

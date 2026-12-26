@@ -328,3 +328,23 @@ func (s *Store) CompleteAction(ctx context.Context, id, deviceID string, r api.A
 	}
 	return false, nil
 }
+
+// RunningReboots returns reboots devices were told to do since a time and
+// haven't reported back on.
+func (s *Store) RunningReboots(ctx context.Context, since time.Time) ([]*api.Action, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+actionCols+` FROM actions WHERE status IN (?,?) AND type=? AND updated_at >= ?`,
+		api.ActionSent, api.ActionRunning, api.ActionReboot, ts(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*api.Action
+	for rows.Next() {
+		a, err := scanAction(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

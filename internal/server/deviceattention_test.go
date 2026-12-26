@@ -46,7 +46,7 @@ func TestDeviceAttention(t *testing.T) {
 	if kinds(got) != "alerts:critical health:critical health:warning" {
 		t.Fatalf("health problems: %s", kinds(got))
 	}
-	if got[0].Title != "1 alert firing" || got[0].Detail != "Disk" || got[0].Link != "#/monitoring" || got[2].Title != "1 health check warning" || !strings.Contains(got[1].Detail, "disk /: 99% full") {
+	if got[0].Title != "1 alert firing" || got[0].Detail != "Disk" || !strings.HasPrefix(got[0].Link, "#/incidents/alr_") || got[2].Title != "1 health check warning" || !strings.Contains(got[1].Detail, "disk /: 99% full") {
 		t.Fatalf("details: %+v", got)
 	}
 

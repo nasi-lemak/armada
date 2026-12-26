@@ -497,7 +497,8 @@ func (s *Server) alertOnEvent(ctx context.Context, typ, deviceID, deploymentID, 
 			continue
 		}
 		existing.Count++
-		existing.Summary = fmt.Sprintf("%d failed updates in this rollout; latest: %s", existing.Count, msg)
+		// The summary stays about the first device, the alert's own: that
+		// device's customer may read it, and the others belong to someone else.
 		existing.UpdatedAt = now
 		if existing.AckedAt == nil && r.RepeatMinutes > 0 && now.Sub(existing.LastNotifiedAt) >= time.Duration(r.RepeatMinutes)*time.Minute {
 			if err := s.fire(ctx, r, existing, dev, now); err != nil {
@@ -523,6 +524,15 @@ func (s *Server) fire(ctx context.Context, r *api.AlertRule, a *api.Alert, dev *
 
 // dispatch queues a notification on each channel the alert has reached:
 // the rule's own and those of escalation steps already taken.
+// alertText is an alert's summary for those who see the whole fleet: how
+// many devices of a rollout failed, not only the first.
+func alertText(a *api.Alert) string {
+	if a.Condition == api.ConditionUpdateFailed && a.Count > 1 {
+		return fmt.Sprintf("%d updates failed in this rollout; the first: %s", a.Count, a.Summary)
+	}
+	return a.Summary
+}
+
 func (s *Server) dispatch(ctx context.Context, r *api.AlertRule, a *api.Alert, dev *api.Device) {
 	s.dispatchTo(ctx, r, a, dev, reachedChannels(r, a), "")
 }
@@ -531,7 +541,7 @@ func (s *Server) dispatch(ctx context.Context, r *api.AlertRule, a *api.Alert, d
 // the escalation step it is for, if any.
 func (s *Server) dispatchTo(ctx context.Context, r *api.AlertRule, a *api.Alert, dev *api.Device, channels []string, escalation string) {
 	n := api.AlertNotification{Escalation: escalation, Version: "1", AlertID: a.ID, Status: a.Status, Severity: a.Severity, Rule: r.Name,
-		Condition: r.Condition, Summary: a.Summary, DeviceID: a.DeviceID, DeviceName: a.DeviceName,
+		Condition: r.Condition, Summary: alertText(a), DeviceID: a.DeviceID, DeviceName: a.DeviceName,
 		DeploymentID: a.DeploymentID, StartedAt: a.StartedAt, ResolvedAt: a.ResolvedAt, Count: a.Count}
 	if dev == nil && a.DeviceID != "" {
 		dev, _ = s.store.GetDevice(ctx, a.DeviceID)
@@ -544,10 +554,15 @@ func (s *Server) dispatchTo(ctx context.Context, r *api.AlertRule, a *api.Alert,
 		switch {
 		case a.DeviceID != "":
 			n.URL = base + "/#/devices/" + a.DeviceID
+			if coversSeveral(a.Condition) || a.Condition == api.ConditionUpdateFailed {
+				n.URL = base + "/#/incidents/" + a.ID
+			}
 		case a.DeploymentID != "":
 			n.URL = base + "/#/deployments/" + a.DeploymentID
 		case a.Condition == api.ConditionVulnerability:
 			n.URL = base + "/#/vulnerabilities"
+		case a.Condition == api.ConditionSiteOutage:
+			n.URL = base + "/#/incidents/" + a.ID
 		}
 	}
 	n.RunbookURL = runbookURL(r, s.cfg.Android.PublicURL)

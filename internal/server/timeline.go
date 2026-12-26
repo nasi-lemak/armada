@@ -191,7 +191,7 @@ func (s *Server) deviceTimeline(r *http.Request, d *api.Device, want map[string]
 		}
 		for _, a := range alerts {
 			e := api.TimelineEntry{ID: "alert:" + a.ID, Time: a.StartedAt, End: a.ResolvedAt, Kind: "alert", Type: a.Condition,
-				Title: a.RuleName + ": " + a.Summary, Tone: "warn", Ongoing: a.Status == api.AlertFiring, Link: "#/monitoring"}
+				Title: a.RuleName + ": " + a.Summary, Tone: "warn", Ongoing: a.Status == api.AlertFiring, Link: "#/incidents/" + a.ID}
 			if a.Severity == "critical" {
 				e.Tone = "bad"
 			}

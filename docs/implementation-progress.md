@@ -9,6 +9,23 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-26 — M2 Incidents: what they share, what changed, notes
+
+- **Audit:** grouping, acknowledgement, escalation, maintenance holds, runbooks and a device timeline
+  were there. Missing: one place per incident, comparison with healthy devices, what came before,
+  notes, and an answer to "is it over?". An incident disappeared once its alerts resolved.
+- **Now:** [the incident page](alerts.md#an-incidents-page) (`internal/server/incident.go`,
+  migration 44 `alert_notes`); `Device.busy`; a `server_network` attention item; `scrub.go`.
+- **Found on the way (customer view):** a rollout's failure alert showed one customer the names and
+  errors of other customers' devices, also in the activity log; customers whose devices failed later
+  saw no alert. Fixed at the source and in what each account is shown.
+- **Tests:** `TestIncidentPage` (two outages of one site stay apart, partial recovery, what a customer
+  sees), `TestIncidentNotes`, `TestIncidentOfRollout`, `TestRolloutAlertPerCustomer` (no customer reads
+  another's name on seven endpoints), `TestAttentionServerNetwork`, `TestScrub*`; the smoke test
+  writes notes as staff and reads them as the customer.
+- **Limits:** traits are compared as devices are now, not as they were at the start; secrets are found
+  by form or name, so a bundle can still hold one.
+
 ### 2026-12-26 — M1-1 Operator experience, seen with a realistic fleet
 
 - **Method:** `tools/demofleet` fills a server with four customers, their sites, 136 devices (or

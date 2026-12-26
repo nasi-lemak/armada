@@ -83,7 +83,7 @@ function snapshotsCard(id) {
     const render = (p, done) => {
       const rows = [];
       for (const x of p.packages) rows.push(item('Package', x.package, x.step, done, `${x.have || 'not installed'} → ${x.want || '—'}`,
-        x.reason, x.note, x.deployment_id ? h('div', {}, h('a', { href: '#/deployments/' + x.deployment_id }, 'deployment')) : null));
+        x.reason, x.note, x.deployment_id && fleetWide() ? h('div', {}, h('a', { href: '#/deployments/' + x.deployment_id }, 'deployment')) : null));
       for (const x of p.certificates) rows.push(item('Certificate', x.target, x.step, done,
         [x.subject.common_name, ...(x.dns_names || [])].filter((v, i, a) => v && a.indexOf(v) === i).join(', ') || null,
         x.reason, x.renewal_id ? h('div', {}, h('a', { href: '#/certificates' }, 'sign the CSR')) : null));

@@ -231,7 +231,7 @@ const STATUS_TONE = {
   running: 'info', interrupted: 'warn', paused: 'warn', aborted: 'bad', completed: 'ok',
   succeeded: 'ok', failed: 'bad', rolled_back: 'warn', pending: '', downloading: 'info', installing: 'info',
   queued: '', sent: 'info', rejected: 'warn', expired: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', bound: 'ok', 'attested (unlocked)': 'warn',
-  maintenance: 'info', drifted: 'warn', acked: 'info', grouped: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
+  updating: 'info', restarting: 'info', maintenance: 'info', drifted: 'warn', acked: 'info', grouped: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
   spare: '', repair: 'warn', retired: '', skipped: '', applied: 'ok',
   delivered: 'ok', dead: 'bad', retrying: 'warn',
   requested: 'info', csr_ready: 'warn', installing: 'info', installed: 'ok', cancelled: '',
@@ -249,6 +249,13 @@ function lifecycleBadge(d) {
 }
 // untilText describes when a maintenance ends ("until 14:00", "until Nov 20").
 function untilText(ts) { return ts ? 'until ' + fmtTime(ts).replace(/:\d\d$/, '') : 'open-ended'; }
+// busyBadge says Armada has the device updating or restarting, which explains
+// a short silence.
+function busyBadge(b) {
+  const el = badge(b.what, b.what === 'updating' ? `updating ${b.detail}` : b.what);
+  el.title = `Since ${fmtTime(b.since)}. It may go quiet or fail checks for a moment.`;
+  return el;
+}
 function maintBadge(mi) {
   if (!mi) return null;
   const what = [mi.alerts_held && 'alerts held', mi.updates_paused && 'updates paused'].filter(Boolean).join(', ');
@@ -265,14 +272,15 @@ const actionPending = s => s === 'queued' || s === 'sent' || s === 'running';
 // device page's): severity written out, title (linked when there is a
 // page for it), details, customers touched, and the next step.
 function attentionRow(it, customerLabel) {
+  const customers = severalCustomers(customerLabel) ? it.customers || [] : [];
   const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
   return h('li', { class: 'attn-item attn-' + it.severity, 'data-kind': it.kind },
     h('div', { class: 'attn-title' }, badge(it.severity), ' ',
-      it.link ? h('a', { href: it.link }, it.title) : h('strong', {}, it.title),
+      it.link ? pageLink(it.link, it.title) : h('strong', {}, it.title),
       it.since ? h('span', { class: 'muted small', title: new Date(it.since).toLocaleString() }, ' · started ' + ago(it.since)) : null),
-    it.detail || (it.customers || []).length ? h('div', { class: 'muted small' }, it.detail,
-      (it.customers || []).length ? [it.detail ? ' · ' : '', it.customers.length > 1 ? `${it.customers.length} ${customerLabel || 'customer'}s: ` : `${cap(customerLabel || 'customer')}: `,
-        it.customers.slice(0, 5).join(', '), it.customers.length > 5 ? ` and ${it.customers.length - 5} more` : ''] : null) : null,
+    it.detail || customers.length ? h('div', { class: 'muted small' }, it.detail,
+      customers.length ? [it.detail ? ' · ' : '', customers.length > 1 ? `${customers.length} ${customerLabel || 'customer'}s: ` : `${cap(customerLabel || 'customer')}: `,
+        customers.slice(0, 5).join(', '), customers.length > 5 ? ` and ${customers.length - 5} more` : ''] : null) : null,
     h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action, it.runbook_url ? [' ', h('a', { href: it.runbook_url }, 'What to do')] : null));
 }
 
@@ -403,9 +411,15 @@ function setView(key, value) {
   renderScopeBar();
   route();
 }
+// severalCustomers: a customer's own account sees one customer, whose name
+// needs no repeating.
+function severalCustomers(label) {
+  const g = (groupings || []).find(x => x.key === (label || 'customer'));
+  return !g || g.values.length > 1;
+}
 function renderScopeBar() {
   const bar = $('#scopebar');
-  const groups = (groupings || []).filter(g => g.values.length || view[g.key]);
+  const groups = (groupings || []).filter(g => g.values.length > 1 || view[g.key]); // one customer is no choice
   bar.classList.toggle('hidden', !groups.length);
   bar.classList.toggle('active', Object.keys(view).length > 0);
   if (!groups.length) return replace(bar);

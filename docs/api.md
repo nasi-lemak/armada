@@ -87,7 +87,7 @@ armadactl webhooks retry <id>
 | `GET /api/v1/summary` | Fleet counts and version distribution |
 | `GET /api/v1/devices` (`?channel=&label=k=v&status=&lifecycle=`) | List devices (retired ones only with `lifecycle=retired` or `all`) |
 | `GET/PATCH/DELETE /api/v1/devices/{id}` | Device detail (with updates, actions, events, and `attention`: what needs doing on it, most urgent first), edit name/channel/labels/inventory, remove |
-| `GET /api/v1/devices/{id}/support-bundle` | A zip for support: the device record, events, alerts, updates, configuration, outages, health history, certificates and recent action output (support role; recorded in the activity log) |
+| `GET /api/v1/devices/{id}/support-bundle` | A zip for support: the device record, events, alerts, updates, configuration, outages, health history, certificates and recent action output, with recognisable passwords, tokens and private keys removed (support role; recorded in the activity log) |
 | `GET/POST /api/v1/devices/{id}/actions` | List or queue `reboot`, `restart-agent`, `netcheck`, `screenshot`, `exec`, `logs`, [`os-update`](vulnerabilities.md#installing-the-fixes); on Android `lock`, `wipe`. Optional `expires_in_seconds`. See [action delivery](#action-delivery) |
 | `POST /api/v1/devices/{id}/tunnels` | Open a [remote support tunnel](tunnels.md): `{"target":"127.0.0.1:22","reason":"…","ttl_seconds":3600}` (server `-tunnels`; fleet operators with `tunnels`) |
 | `GET /api/v1/tunnels`, `GET/DELETE /api/v1/tunnels/{id}` | List (`?device_id=`), get or close tunnels |
@@ -179,6 +179,8 @@ armadactl webhooks retry <id>
 | `GET/POST /api/v1/report-schedules`, `DELETE …/{id}`, `POST …/{id}/send` | Scheduled report emails |
 | `POST /api/v1/alerts/{id}/ack` (`{"note": …}`), `POST …/{id}/unack` | Acknowledge a firing alert, or undo it |
 | `POST /api/v1/alerts/ack` (`{"ids": […], "note": …}`) | Acknowledge several firing alerts (up to 1,000), e.g. an incident's. Returns `acked` and `skipped` (with each reason: not found, not firing, already acknowledged, or not allowed) |
+| `GET /api/v1/incidents/{alert}` | The incident an alert belongs to, resolved alerts included: `affected` devices, `firing`, `resolved_at`, `common` (what sets them apart, with counts), `before` (changes in the 24 hours before), `notes`, `alert_list` ([details](alerts.md#an-incidents-page)) |
+| `POST /api/v1/incidents/{alert}/notes` | Add an investigation note: `{"text": "…", "shared": true}`; `shared` lets the customer read it (support role) |
 | `GET /api/v1/incidents` | Firing alerts grouped by probable cause: a site outage with the device alerts grouped under it, or one rule's alerts with the same reason that started within 30 minutes of each other. Each with severity, counts, devices (`device_ids`, `device_names`: the first 20), customers, who acknowledged it, its runbook, start and alert IDs (see [Incidents](alerts.md#incidents)) |
 | `GET/POST /api/v1/maintenance`, `POST …/{id}/end`, `DELETE …/{id}` | Maintenance (`?all=1` includes long-ended ones) |
 | `GET /api/v1/devices/{id}/history?range=24h\|7d\|30d\|90d` | A device's check and metric history (raw or hourly) |

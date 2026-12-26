@@ -141,3 +141,48 @@ func TestAttentionIncidents(t *testing.T) {
 		t.Errorf("incidents %q, %d devices without an alert", alerts, health)
 	}
 }
+
+// A device says when Armada has it updating or restarting, until that has
+// taken too long to explain anything.
+func TestDeviceBusy(t *testing.T) {
+	r := newIncidentRig(t)
+	rel := upload(t, r.ts, "pos", "2.0.0")
+	r.enroll(t, nil, map[string]string{"pos": "1.0.0"}, "d1", "d2", "d3")
+	busy := func() string {
+		var devs []api.Device
+		call(t, r.ts, admin, "GET", "/api/v1/devices", nil, &devs)
+		out := ""
+		for _, d := range devs {
+			if d.Busy != nil {
+				out += d.Name + " " + d.Busy.What + " " + d.Busy.Detail + ";"
+			}
+		}
+		return out
+	}
+	beat := func(n string) {
+		call(t, r.ts, r.keys[n], "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"pos": "1.0.0"}}, nil)
+	}
+	var dep api.Deployment
+	if c := call(t, r.ts, admin, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: rel.ID, Strategy: &api.Strategy{Stages: []int{100}, MaxFailureRate: 1}}, &dep); c/100 != 2 {
+		t.Fatalf("deployment: %d", c)
+	}
+	beat("d1")
+	if got := busy(); got != "" {
+		t.Fatalf("only offered: %q", got)
+	}
+	call(t, r.ts, r.keys["d1"], "POST", "/api/v1/agent/updates", api.UpdateReport{DeploymentID: dep.ID, Status: api.UpdateInstalling}, nil)
+	call(t, r.ts, admin, "POST", "/api/v1/devices/"+r.ids["d2"]+"/actions", api.CreateActionRequest{Type: api.ActionReboot}, nil)
+	call(t, r.ts, admin, "POST", "/api/v1/devices/"+r.ids["d3"]+"/actions", api.CreateActionRequest{Type: api.ActionRestartAgent}, nil)
+	if got := busy(); got != "d1 updating pos 2.0.0;" {
+		t.Fatalf("a queued reboot isn't one: %q", got)
+	}
+	beat("d2") // takes the reboot
+	beat("d3")
+	if got := busy(); got != "d1 updating pos 2.0.0;d2 restarting ;" {
+		t.Fatalf("both: %q", got)
+	}
+	r.pass(busyFor + time.Minute)
+	if got := busy(); got != "" {
+		t.Fatalf("half an hour later: %q", got)
+	}
+}

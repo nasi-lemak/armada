@@ -22,7 +22,7 @@ func TestSupportBundle(t *testing.T) {
 	// Logs fetched earlier: in the bundle.
 	var act api.Action
 	call(t, ts, admin, "POST", "/api/v1/devices/"+er.DeviceID+"/actions", api.CreateActionRequest{Type: api.ActionLogs, Args: []string{"journal", "unit=armada-agent"}}, &act)
-	if code := call(t, ts, er.DeviceKey, "POST", "/api/v1/agent/actions/"+act.ID+"/result", api.ActionResult{Status: api.ActionSucceeded, Output: "agent: check-in failed: timeout"}, nil); code >= 300 {
+	if code := call(t, ts, er.DeviceKey, "POST", "/api/v1/agent/actions/"+act.ID+"/result", api.ActionResult{Status: api.ActionSucceeded, Output: "agent: check-in failed: timeout\nconnecting with password=hunter2"}, nil); code >= 300 {
 		t.Fatalf("action result: %d", code)
 	}
 
@@ -71,6 +71,9 @@ func TestSupportBundle(t *testing.T) {
 	}
 	if !strings.Contains(files["actions.json"], "check-in failed: timeout") {
 		t.Errorf("actions.json: %s", files["actions.json"])
+	}
+	if strings.Contains(files["actions.json"], "hunter2") || !strings.Contains(files["README.txt"], "(1 place)") {
+		t.Errorf("a password in the output is in the bundle: %s\n%s", files["actions.json"], files["README.txt"])
 	}
 	if !strings.Contains(files["events.json"], "device.enrolled") {
 		t.Errorf("events.json: %.300s", files["events.json"])

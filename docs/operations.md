@@ -322,7 +322,9 @@ devices have no such way in: wipe them and set them up again with a new QR code.
 **A device misbehaves and you need help from someone else** (your team, the app's vendor):
 download its **support bundle** (device page → Support bundle, or `armadactl devices bundle <id>`).
 A connected device is asked for its agent log first. The zip has `README.txt` listing what's in it.
-It can hold log lines and command output, so share it like the device's logs. On the device
+Passwords, tokens and private keys that can be recognised
+are replaced with `[removed]`. Logs and command output can hold others, or other confidential details:
+read it before you send it outside your organization. On the device
 itself, `sudo armada-agent doctor` checks its setup.
 
 **A bad release is going out.**
