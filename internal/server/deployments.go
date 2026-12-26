@@ -60,6 +60,23 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	if !s.groupExists(w, r, req.Selector) {
 		return
 	}
+	if req.Expect != nil {
+		devs, err := s.store.ListDevices(r.Context())
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		n := 0
+		for _, d := range devs {
+			if rollout.Matches(req.Selector, d) {
+				n++
+			}
+		}
+		if n != *req.Expect {
+			writeError(w, http.StatusConflict, fmt.Sprintf("%s now, not %d: preview it again", countOf(n, "device matches", "devices match"), *req.Expect))
+			return
+		}
+	}
 	d, err := s.createDeployment(r.Context(), req)
 	var ve validationError
 	if errors.As(err, &ve) {

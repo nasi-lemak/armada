@@ -380,6 +380,7 @@ func main() {
 		}
 	}
 	deploy(release("signage-player", "3.2.0", "linux", "arm64", "Smoother transitions."), "Signage player 3.2.0", api.Selector{Labels: map[string]string{"role": "menuboard"}})
+	release("pos-app", "4.2.1", "windows", "amd64", "Receipt printer fix.") // still here to go back to
 	deploy(release("pos-app", "4.3.0", "windows", "amd64", "New loyalty screen. Needs the license service restarted."), "POS 4.3.0 for Northwind", api.Selector{Labels: map[string]string{"role": "till"}})
 	release("edge-gateway", "1.10.0", "linux", "amd64", "Buffered uplink.")
 

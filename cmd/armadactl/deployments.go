@@ -25,6 +25,26 @@ func (c *cli) previewDeployment(req api.CreateDeploymentRequest) error {
 	}
 	fmt.Fprintf(c.out, "%s %s: %d devices match; %d would update, %d later, %d skipped; the first stage (%d%%) reaches about %d\n",
 		p.Package, p.Version, p.Matched, p.Update, p.Later, p.Skip, p.FirstStagePercent, p.FirstStage)
+	for _, k := range p.Checks {
+		fmt.Fprintf(c.out, "%s: %s\n", k.Severity, k.Title)
+		if k.Detail != "" {
+			fmt.Fprintln(c.out, "  "+k.Detail)
+		}
+		if len(k.DeviceNames) > 0 {
+			more := ""
+			if k.Count > len(k.DeviceNames) {
+				more = fmt.Sprintf(" and %d more", k.Count-len(k.DeviceNames))
+			}
+			fmt.Fprintln(c.out, "  "+strings.Join(k.DeviceNames, ", ")+more)
+		}
+	}
+	if len(p.Customers) > 1 {
+		var by []string
+		for _, cu := range p.Customers {
+			by = append(by, fmt.Sprintf("%s %d", dash(cu.Customer), cu.Devices))
+		}
+		fmt.Fprintln(c.out, "customers: "+strings.Join(by, ", "))
+	}
 	for _, n := range p.Notes {
 		fmt.Fprintln(c.out, "note: "+n)
 	}

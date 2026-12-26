@@ -291,3 +291,23 @@ func (s *Store) FailStaleUpdates(ctx context.Context, cutoff, now time.Time) ([]
 	}
 	return stale, nil
 }
+
+// FailedOnDevices returns what a release failed with on each device that
+// failed to install it, in any rollout: the latest failure.
+func (s *Store) FailedOnDevices(ctx context.Context, releaseID string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT device_id, message FROM device_updates WHERE release_id=? AND status IN (?,?) ORDER BY updated_at`,
+		releaseID, api.UpdateFailed, api.UpdateRolledBack)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, msg string
+		if err := rows.Scan(&id, &msg); err != nil {
+			return nil, err
+		}
+		out[id] = msg
+	}
+	return out, rows.Err()
+}

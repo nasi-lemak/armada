@@ -837,7 +837,9 @@ async function visit(page, who, hash, expectHeading) {
   const relOption = await admin.$eval('#view select[aria-label="Release"]', sel => [...sel.options].find(o => o.textContent.startsWith('myapp 1.1.0')).value);
   await admin.selectOption('#view select[aria-label="Release"]', relOption);
   await admin.fill('#view input[aria-label="Labels"]', 'customer=globex');
-  await admin.click('#view button:has-text("Preview")');
+  await admin.waitForSelector('#view .reach:has-text("1 device matches")', { timeout: 5000 }).catch(e => fail('the number of matching devices is not shown' + why(e)));
+  if (await admin.isVisible('#view button:has-text("Start rollout")')) fail('a rollout can be started before its review');
+  await admin.click('#view button:text-is("Review")');
   await admin.waitForSelector('#preview-h', { timeout: 5000 }).catch(e => fail('no rollout preview' + why(e)));
   const previewRows = await admin.$$eval('section[aria-labelledby="preview-h"] tbody tr', rows => rows.map(r => r.textContent));
   if (previewRows.length !== 1 || !previewRows[0].includes('globex-kiosk') || !previewRows[0].includes('later') || !previewRows[0].includes('in maintenance')) {
@@ -845,6 +847,24 @@ async function visit(page, who, hash, expectHeading) {
   }
   for (const p of await a11y.check(admin, 'admin #/deployments preview')) fail('accessibility: ' + p);
   if ((await api('GET', '/api/v1/deployments')).length !== before) fail('preview created a deployment');
+  // A change puts the start out of reach until it is reviewed again.
+  await admin.fill('#view input[aria-label="Labels"]', '');
+  await admin.waitForSelector('#view .reach:has-text("The whole fleet")', { timeout: 5000 }).catch(e => fail('an empty target is not called the whole fleet' + why(e)));
+  if (await admin.isVisible('#view button:has-text("Start rollout")')) fail('a changed rollout can be started without a review');
+  // A device chosen by name, everyone at once: started from the review.
+  await admin.fill('#view input[aria-label="Add a device"]', 'globex-kiosk');
+  await admin.keyboard.press('Enter');
+  await admin.waitForSelector('#view .chips .chip:has-text("globex-kiosk")', { timeout: 5000 }).catch(e => fail('device not chosen' + why(e)));
+  await admin.selectOption('#view select[aria-label="Pace"]', '100');
+  await admin.click('#view button:text-is("Review")');
+  await admin.click('#view button:has-text("Start rollout to 1 device")', { timeout: 5000 }).catch(e => fail('no start after the review' + why(e)));
+  await admin.waitForFunction(() => /^#\/deployments\/dep_/.test(location.hash), null, { timeout: 5000 }).catch(e => fail('the rollout did not start' + why(e)));
+  const startedID = await admin.evaluate(() => location.hash.split('/').pop());
+  const startedDep = (await api('GET', '/api/v1/deployments/' + startedID)).deployment;
+  if (JSON.stringify(startedDep.selector.device_ids) !== JSON.stringify([ids.globex]) || startedDep.strategy.stages.join() !== '100' || startedDep.strategy.observe_seconds !== 300) fail(`started rollout: ${JSON.stringify(startedDep)}`);
+  await api('POST', `/api/v1/deployments/${startedID}/abort`);
+  await admin.goto(base + '/#/deployments');
+  await admin.waitForTimeout(600);
   // Freeze every rollout from the Deployments page, see it on a rollout, lift it.
   await admin.click('#view button:has-text("Freeze…")');
   await admin.fill('#view input[aria-label="Freeze reason"]', 'smoke test freeze');

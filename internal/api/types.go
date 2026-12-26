@@ -670,6 +670,9 @@ type CreateDeploymentRequest struct {
 	ReleaseID string    `json:"release_id"`
 	Selector  Selector  `json:"selector"`
 	Strategy  *Strategy `json:"strategy,omitempty"` // nil = server default
+	// Expect is how many devices the preview matched. If others match by
+	// now, nothing is created (409): preview it again.
+	Expect *int `json:"expect,omitempty"`
 }
 
 // DeviceUpdate tracks one device's progress within one deployment.

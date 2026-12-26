@@ -331,8 +331,9 @@ itself, `sudo armada-agent doctor` checks its setup.
 - **Pause** the rollout (Deployments → Pause, or `armadactl deployments pause <id>`). Devices that
   haven't updated won't.
 - **Abort** it to stop it for good.
-- **Roll back** devices that already updated: make a new rollout of the previous release with
-  **Allow downgrade**.
+- **Roll back** devices that already updated: **Go back to …** on the rollout's page fills in a new
+  rollout of the version they came from, to those devices only. Pause or abort the bad one first.
+  From the command line: a new rollout of the previous release with `--allow-downgrade`.
 - **Already happening automatically:** rollouts pause themselves when the failure rate passes the
   limit, and each device rolls back if its health check fails.
 

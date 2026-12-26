@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -72,6 +74,18 @@ func (s *Server) previewDeployment(r *http.Request, req api.CreateDeploymentRequ
 	}
 
 	p := &api.DeploymentPreview{Package: rel.Package, Version: rel.Version, FirstStagePercent: strat.Stages[0], Devices: []api.PreviewDevice{}}
+	freezes, err := s.activeFreezes(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	failed, err := s.store.FailedOnDevices(ctx, rel.ID)
+	if err != nil {
+		return nil, err
+	}
+	pc := previewChecks{rel: rel, strat: strat, freezes: freezes, failed: failed}
+	customers := map[string]int{}
+	sel := req.Selector
+	p.WholeFleet = len(sel.Labels) == 0 && len(sel.DeviceIDs) == 0 && sel.Channel == "" && sel.Group == ""
 	replaced := map[string]int{} // other deployments of the package -> devices they'd lose
 	for _, d := range devices {
 		if !rollout.Matches(req.Selector, d) {
@@ -90,6 +104,8 @@ func (s *Server) previewDeployment(r *http.Request, req api.CreateDeploymentRequ
 			p.Skip++
 		}
 		if pd.Outcome != api.PreviewSkip {
+			pc.device(d)
+			customers[d.Labels[s.cfg.CustomerLabel]]++
 			for _, o := range active {
 				if o.Package == rel.Package && rollout.Matches(o.Selector, d) {
 					replaced[o.Name]++
@@ -137,10 +153,92 @@ func (s *Server) previewDeployment(r *http.Request, req api.CreateDeploymentRequ
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		p.Notes = append(p.Notes, fmt.Sprintf("It takes over from %q, which still targets %s of these devices: as each device reaches its stage, this one decides its %s version.",
-			n, plural(replaced[n], "device"), rel.Package))
+		p.Notes = append(p.Notes, fmt.Sprintf("It takes over from %q, which still targets %d of these devices: as each device reaches its stage, this one decides its %s version.",
+			n, replaced[n], rel.Package))
+	}
+	p.Checks = pc.result(reach)
+	if s.cfg.CustomerLabel != "" && reach > 0 {
+		for c, n := range customers {
+			p.Customers = append(p.Customers, api.PreviewCustomer{Customer: c, Devices: n})
+		}
+		slices.SortFunc(p.Customers, func(a, b api.PreviewCustomer) int {
+			return cmp.Or(b.Devices-a.Devices, strings.Compare(a.Customer, b.Customer))
+		})
 	}
 	return p, nil
+}
+
+// previewChecks collects what is worth a look before a rollout starts, for
+// the devices that would get it.
+type previewChecks struct {
+	rel     *api.Release
+	strat   api.Strategy
+	freezes freezesNow
+	failed  map[string]string // device -> how this release failed on it before
+
+	frozen, full, critical, again []string // device names
+	freeze                        *api.RolloutFreeze
+	failure                       string
+}
+
+func (c *previewChecks) device(d *api.Device) {
+	if f := c.freezes.covering(d); f != nil {
+		c.frozen = append(c.frozen, d.Name)
+		c.freeze = f
+	}
+	// The download is stored next to what is installed, then unpacked.
+	if m := d.Metrics; m.DiskTotalBytes > 0 && c.rel.Size > 0 && m.DiskFreeBytes < 2*uint64(c.rel.Size) {
+		c.full = append(c.full, d.Name)
+	}
+	if d.Health == api.HealthCritical {
+		c.critical = append(c.critical, d.Name)
+	}
+	if msg, ok := c.failed[d.ID]; ok {
+		c.again = append(c.again, d.Name)
+		c.failure = cmp.Or(msg, c.failure)
+	}
+}
+
+func (c *previewChecks) result(reach int) []api.PreviewCheck {
+	out := []api.PreviewCheck{}
+	add := func(severity, title, detail string, names []string) {
+		slices.Sort(names)
+		out = append(out, api.PreviewCheck{Severity: severity, Title: title, Detail: detail, Count: len(names), DeviceNames: names[:min(len(names), 20)]})
+	}
+	if reach == 0 {
+		return out
+	}
+	if n := len(c.again); n > 0 {
+		sev := api.AttentionWarning
+		if n*2 >= reach {
+			sev = api.AttentionCritical
+		}
+		detail := "The new rollout tries again. Check first that what went wrong is fixed."
+		if c.failure != "" {
+			detail = "Last time: " + strings.TrimSuffix(truncate(c.failure, 200), ".") + ". " + detail
+		}
+		add(sev, fmt.Sprintf("%s %s already failed on %d of these devices", c.rel.Package, c.rel.Version, n), detail, c.again)
+	}
+	if n := len(c.full); n > 0 {
+		add(api.AttentionWarning, plural(n, "device")+" may not have room", "Less free disk space than twice the size of the download; the install may fail there.", c.full)
+	}
+	if n := len(c.frozen); n > 0 {
+		add(api.AttentionWarning, fmt.Sprintf("%s frozen: they get nothing until the freeze is lifted", countOf(n, "device is", "devices are")), freezeText(c.freeze), c.frozen)
+	}
+	if n := len(c.critical); n > 0 {
+		add(api.AttentionWarning, countOf(n, "device has", "devices have")+" a critical health problem now",
+			"An update may fail there for reasons that aren't its own, and count towards the failure limit.", c.critical)
+	}
+	if c.strat.Stages[0] == 100 && reach > 1 {
+		add(api.AttentionWarning, "Every device gets it at once", "There is no smaller first stage to notice a problem on. Start with a few, for example 5,25,50,100.", nil)
+	}
+	if c.strat.MaxFailureRate >= 1 && reach > 1 {
+		add(api.AttentionWarning, "It doesn't stop by itself when updates fail", "No failure rate pauses it.", nil)
+	}
+	if c.strat.ObserveSeconds == 0 && len(c.strat.Stages) > 1 && c.strat.AutoAdvance {
+		add(api.AttentionInfo, "A device counts as good as soon as it reports success", "An app that crashes a minute later isn't noticed. Watching each device for some minutes finds that before the next stage.", nil)
+	}
+	return out
 }
 
 // previewOutcome is what a new deployment would do for one device. It

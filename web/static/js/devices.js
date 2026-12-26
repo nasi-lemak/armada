@@ -244,7 +244,7 @@ function bulkBar(selected, done) {
   const ops = [
     ['reboot', 'Reboot'], ['restart-agent', 'Restart agent'], ['wake', 'Check in now'], ['netcheck', 'Network check'], ['os-update', 'Install security updates'], ['lock', 'Lock screen (Android)'],
     fleetOp && ['exec', 'Run command…'], ['set_labels', 'Add labels…'], ['remove_labels', 'Remove labels…'], ['set_channel', 'Set channel…'],
-    ['maintenance', 'Start maintenance…'], ['labels', 'Print QR labels'],
+    ['maintenance', 'Start maintenance…'], fleetOp && ['rollout', 'Roll out a release…'], ['labels', 'Print QR labels'],
     fleetOp && ['lifecycle:spare', 'Mark as spare'], fleetOp && ['lifecycle:repair', 'Send for repair'],
     fleetOp && ['lifecycle:active', 'Put in service'], fleetOp && ['lifecycle:retired', 'Retire…'],
   ].filter(Boolean);
@@ -265,6 +265,7 @@ function bulkBar(selected, done) {
   opSel.addEventListener('change', sync);
   const run = async () => {
     const ids = [...selected], op = opSel.value, v = arg.value.trim();
+    if (op === 'rollout') { location.hash = '#/deployments?ids=' + ids.join(','); return; }
     if (op === 'labels') { location.hash = '#/labels?ids=' + ids.join(','); return; }
     if (op === 'maintenance') {
       const ends = new Date(Date.now() + parseInt(dur.value, 10) * 3600e3).toISOString();

@@ -110,7 +110,7 @@ func TestDeploymentPreview(t *testing.T) {
 	}
 	notes := strings.Join(p.Notes, " | ")
 	if !p.NeedsApproval || !strings.Contains(notes, "first stage (25%) is above the 10% allowed") ||
-		!strings.Contains(notes, `takes over from "myapp 1.5", which still targets 4 devices`) {
+		!strings.Contains(notes, `takes over from "myapp 1.5", which still targets 4 of these devices`) {
 		t.Errorf("notes: %s", notes)
 	}
 	// Downgrades allowed: "ahead" would get it too. A small canary needs no approval.
@@ -129,5 +129,110 @@ func TestDeploymentPreview(t *testing.T) {
 	}
 	if code := call(t, ts, admin, "POST", "/api/v1/deployments/preview", api.CreateDeploymentRequest{ReleaseID: "rel_nope"}, nil); code != 400 {
 		t.Errorf("unknown release: %d", code)
+	}
+}
+
+// The preview says what is worth a look first, about the devices that would
+// get the release and only those, and starting it is held to what was seen.
+func TestPreviewChecks(t *testing.T) {
+	r := newIncidentRig(t)
+	bad := upload(t, r.ts, "pos", "2.0.0")
+	pkgs := map[string]string{"pos": "1.0.0"}
+	r.enroll(t, map[string]string{"customer": "acme"}, pkgs, "a1", "a2", "a3")
+	r.enroll(t, map[string]string{"customer": "globex"}, pkgs, "g1")
+	r.enroll(t, map[string]string{"customer": "globex"}, map[string]string{"pos": "2.0.0"}, "g2-has-it")
+	beat := func(n string, m api.Metrics, health ...api.CheckResult) {
+		v := "1.0.0"
+		if n == "g2-has-it" {
+			v = "2.0.0"
+		}
+		if c := call(t, r.ts, r.keys[n], "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"pos": v}, Metrics: m, Health: health}, nil); c != 200 {
+			t.Fatalf("heartbeat: %d", c)
+		}
+	}
+	// a1 failed this release before, a2 has no room, a3 is in trouble, and
+	// so is a device that would be skipped.
+	var dep api.Deployment
+	call(t, r.ts, admin, "POST", "/api/v1/deployments", api.CreateDeploymentRequest{ReleaseID: bad.ID, Selector: api.Selector{DeviceIDs: []string{r.ids["a1"]}}, Strategy: &api.Strategy{Stages: []int{100}, MaxFailureRate: 1}}, &dep)
+	beat("a1", api.Metrics{})
+	if c := call(t, r.ts, r.keys["a1"], "POST", "/api/v1/agent/updates", api.UpdateReport{DeploymentID: dep.ID, Status: api.UpdateRolledBack, Message: "exit status 3"}, nil); c != 200 {
+		t.Fatalf("report: %d", c)
+	}
+	call(t, r.ts, admin, "POST", "/api/v1/deployments/"+dep.ID+"/abort", nil, nil)
+	broken := api.CheckResult{Name: "disk /", Kind: "disk_space", Status: api.HealthCritical, Message: "99% used"}
+	beat("a2", api.Metrics{DiskTotalBytes: 1000, DiskFreeBytes: 1})
+	beat("a3", api.Metrics{DiskTotalBytes: 1 << 40, DiskFreeBytes: 1 << 39}, broken)
+	beat("g2-has-it", api.Metrics{DiskTotalBytes: 1000, DiskFreeBytes: 1}, broken)
+
+	req := api.CreateDeploymentRequest{ReleaseID: bad.ID, Strategy: &api.Strategy{Stages: []int{100}, MaxFailureRate: 1}}
+	preview := func() (api.DeploymentPreview, map[string]api.PreviewCheck) {
+		t.Helper()
+		var p api.DeploymentPreview
+		if c := call(t, r.ts, admin, "POST", "/api/v1/deployments/preview", req, &p); c != 200 {
+			t.Fatalf("preview: %d", c)
+		}
+		by := map[string]api.PreviewCheck{}
+		for _, k := range p.Checks {
+			by[k.Title] = k
+		}
+		return p, by
+	}
+	p, by := preview()
+	for title, dev := range map[string]string{
+		"pos 2.0.0 already failed on 1 of these devices": "a1",
+		"1 device may not have room":                     "a2",
+		"1 device has a critical health problem now":     "a3",
+		"Every device gets it at once":                   "",
+		"It doesn't stop by itself when updates fail":    "",
+	} {
+		if k, ok := by[title]; !ok || strings.Join(k.DeviceNames, ",") != dev {
+			t.Errorf("%q: %+v", title, by)
+		}
+	}
+	if len(p.Checks) != 5 || !strings.Contains(p.Checks[0].Detail, "exit status 3") || !p.WholeFleet || p.Matched != 5 {
+		t.Errorf("%+v", p)
+	}
+	if len(p.Customers) != 2 || p.Customers[0] != (api.PreviewCustomer{Customer: "acme", Devices: 3}) || p.Customers[1].Devices != 1 {
+		t.Errorf("customers: %+v", p.Customers)
+	}
+	// Careful stages: only the hint about watching devices is left of the
+	// strategy; a freeze of one customer shows up.
+	req.Strategy = &api.Strategy{Stages: []int{25, 100}, MaxFailureRate: 0.2, AutoAdvance: true}
+	req.Selector = api.Selector{Labels: map[string]string{"customer": "globex"}}
+	call(t, r.ts, admin, "POST", "/api/v1/freezes", map[string]any{"reason": "stocktake", "selector": req.Selector}, nil)
+	p, by = preview()
+	if len(p.Checks) != 2 || by["1 device is frozen: they get nothing until the freeze is lifted"].Count != 1 || p.Checks[1].Severity != api.AttentionInfo || p.WholeFleet {
+		t.Errorf("careful: %+v", p.Checks)
+	}
+	req.Strategy.ObserveSeconds = 300
+	if p, _ = preview(); len(p.Checks) != 1 {
+		t.Errorf("watching devices: %+v", p.Checks)
+	}
+
+	for _, sel := range []api.Selector{{DeviceIDs: []string{r.ids["a2"]}}, {Channel: "stable"}, {Labels: map[string]string{"customer": "*"}}} {
+		was := req.Selector
+		req.Selector = sel
+		if p, _ := preview(); p.WholeFleet {
+			t.Errorf("%+v isn't the whole fleet", sel)
+		}
+		req.Selector = was
+	}
+
+	// Another device joined since the preview: nothing starts.
+	expect := p.Matched
+	req.Expect = &expect
+	r.enroll(t, map[string]string{"customer": "globex"}, pkgs, "g3")
+	var before, after []api.Deployment
+	call(t, r.ts, admin, "GET", "/api/v1/deployments", nil, &before)
+	if c := call(t, r.ts, admin, "POST", "/api/v1/deployments", req, nil); c != 409 {
+		t.Errorf("other devices than previewed: %d", c)
+	}
+	call(t, r.ts, admin, "GET", "/api/v1/deployments", nil, &after)
+	if len(after) != len(before) {
+		t.Error("a refused rollout was created")
+	}
+	expect++
+	if c := call(t, r.ts, admin, "POST", "/api/v1/deployments", req, nil); c != 201 {
+		t.Errorf("as previewed: %d", c)
 	}
 }

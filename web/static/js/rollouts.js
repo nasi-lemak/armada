@@ -1,47 +1,5 @@
-// Armada dashboard: Deployments, releases and Android apps.
+// Armada dashboard: Deployments (the form for a new one is rolloutform.js), releases and Android apps.
 'use strict';
-
-function strategyFields() {
-  const f = {
-    stages: h('input', { value: '5,25,50,100', 'aria-label': 'Stages' }),
-    soak: h('input', { value: '15', type: 'number', min: '0', 'aria-label': 'Minutes per stage' }),
-    maxFail: h('input', { value: '20', type: 'number', min: '0', max: '100', 'aria-label': 'Max failure %' }),
-    minSamples: h('input', { value: '3', type: 'number', min: '1', 'aria-label': 'Min samples' }),
-    manual: h('input', { type: 'checkbox' }),
-    downgrade: h('input', { type: 'checkbox' }),
-    startAt: h('input', { type: 'datetime-local', 'aria-label': 'Start at' }),
-    windows: h('input', { placeholder: 'any time, or 22:00-05:00', 'aria-label': 'Rollout windows' }),
-    days: h('div', { class: 'btn-row', role: 'group', 'aria-label': 'Days' },
-      ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map(d => h('label', { class: 'check chip' }, h('input', { type: 'checkbox', value: d }), d))),
-    tz: h('input', { 'aria-label': 'Time zone' }),
-  };
-  try { f.tz.value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { f.tz.value = 'UTC'; }
-  f.nodes = [
-    h('label', {}, 'Stages (cumulative %)', f.stages),
-    h('label', {}, 'Minutes per stage', f.soak),
-    h('label', {}, 'Pause above failure %', f.maxFail),
-    h('label', {}, 'Min results before judging', f.minSamples),
-    h('label', { class: 'check' }, f.manual, 'Advance stages manually'),
-    h('label', { class: 'check' }, f.downgrade, 'Allow downgrade (rollback)'),
-    h('label', {}, 'Start at (empty = now, your local time)', f.startAt),
-    h('label', {}, 'Only during (HH:MM-HH:MM, comma separated)', f.windows),
-    h('label', {}, 'Window time zone', f.tz),
-    h('div', { class: 'wide' }, h('div', { class: 'muted mb' }, 'Only on these days (none = every day)'), f.days),
-  ];
-  f.value = () => ({
-    stages: f.stages.value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n)),
-    stage_duration_seconds: Math.round(parseFloat(f.soak.value || '0') * 60),
-    auto_advance: !f.manual.checked,
-    max_failure_rate: parseFloat(f.maxFail.value || '0') / 100,
-    min_samples: parseInt(f.minSamples.value || '1', 10),
-    allow_downgrade: f.downgrade.checked,
-    start_at: f.startAt.value ? new Date(f.startAt.value).toISOString() : undefined,
-    windows: f.windows.value.trim() || undefined,
-    days: [...f.days.querySelectorAll('input:checked')].map(i => i.value),
-    time_zone: f.windows.value.trim() || f.days.querySelector('input:checked') ? f.tz.value.trim() : undefined,
-  });
-  return f;
-}
 
 // Rollout freezes: the emergency stop for every rollout, or for some
 // devices (a customer, a site), and the concurrency limits in force.
@@ -102,80 +60,13 @@ function freezePanel(onChange) {
   };
 }
 
-async function viewDeployments(root) {
+async function viewDeployments(root, query) {
   const list = h('div', { class: 'card flush' });
-  const form = h('div', { class: 'card hidden' });
   const freezes = freezePanel(() => refresh());
-  const relSel = h('select', { required: true, 'aria-label': 'Release' });
-  const nameIn = h('input', { placeholder: 'optional', 'aria-label': 'Name' });
-  const chanIn = h('input', { placeholder: 'any', 'aria-label': 'Channel' });
-  const labelsIn = h('input', { placeholder: 'site=sg role=kiosk', 'aria-label': 'Labels' });
-  const devIn = h('input', { placeholder: 'dev_… (comma separated)', 'aria-label': 'Device IDs' });
-  const groupIn = groupPicker('Target group');
-  const strat = strategyFields();
-  const previewOut = h('section', { class: 'stack hidden', 'aria-labelledby': 'preview-h', 'aria-live': 'polite' });
-  const request = () => {
-    let labels;
-    try { labels = parseLabels(labelsIn.value); } catch (err) { toast(err.message, true); return null; }
-    return {
-      name: nameIn.value, release_id: relSel.value, strategy: strat.value(),
-      selector: { channel: chanIn.value.trim(), labels, group: groupIn.value || undefined, device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) },
-    };
-  };
-  const preview = async () => {
-    const body = request();
-    if (!body) return;
-    const p = await guard(() => api('POST', '/api/v1/deployments/preview', body));
-    if (!p) return;
-    const outcome = { update: ['ok', 'updates'], later: ['info', 'later'], skip: ['', 'skipped'] };
-    const shown = p.devices.slice(0, 200);
-    replace(previewOut, h('h3', { id: 'preview-h' }, `Preview: ${p.package} ${p.version}`),
-      h('p', {}, p.matched
-        ? `${p.matched} device${p.matched === 1 ? '' : 's'} match: ${p.update} would update, ${p.later} later, ${p.skip} skipped. ` +
-          `The first stage (${p.first_stage_percent}%) reaches about ${p.first_stage}.`
-        : 'No device matches.'),
-      p.notes && p.notes.length ? h('ul', { class: 'mini-list' }, p.notes.map(n => h('li', {}, n))) : null,
-      p.devices.length ? table(['Device', 'Installed', 'Outcome', 'Why'], shown.map(d => h('tr', {},
-        h('td', {}, h('a', { href: '#/devices/' + d.id }, d.name)),
-        h('td', { class: 'mono' }, d.installed || '—'),
-        h('td', {}, h('span', { class: 'badge ' + outcome[d.outcome][0] }, h('span', { class: 'dot ' + (outcome[d.outcome][0] === 'info' ? '' : outcome[d.outcome][0]) }), outcome[d.outcome][1])),
-        h('td', {}, d.reason)))) : null,
-      p.matched > shown.length ? h('p', { class: 'muted' }, `Showing ${shown.length} of ${p.matched}.`) : null);
-    previewOut.classList.remove('hidden');
-  };
-  append(form, h('h2', {}, 'New deployment'),
-    h('form', { class: 'stack', oninput: () => previewOut.classList.add('hidden'), onchange: () => previewOut.classList.add('hidden'), onsubmit: async e => {
-      e.preventDefault();
-      const body = request();
-      if (!body) return;
-      const d = await guard(() => api('POST', '/api/v1/deployments', body));
-      if (d) toast(d.status === 'scheduled' ? 'Deployment scheduled' : 'Deployment started');
-      if (d) location.hash = '#/deployments/' + d.id;
-    } },
-    h('div', { class: 'form-grid' },
-      h('label', { class: 'wide' }, 'Release', relSel),
-      h('label', {}, 'Name', nameIn),
-      h('label', {}, 'Target channel', chanIn),
-      h('label', {}, 'Target labels', labelsIn),
-      h('label', {}, 'Target devices', devIn),
-      h('label', {}, 'Target group', groupIn)),
-    h('div', { class: 'form-grid' }, strat.nodes),
-    previewOut,
-    h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start rollout'),
-      h('button', { class: 'btn', type: 'button', onclick: preview }, 'Preview'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: () => form.classList.add('hidden') }, 'Cancel'))));
-
+  const form = rolloutForm();
   append(root, pageHead('Deployments', 'Staged rollouts of releases to devices',
-    h('button', { class: 'btn primary need-operator', onclick: async () => {
-      const rels = await guard(() => api('GET', '/api/v1/releases'));
-      if (!rels) return;
-      if (!rels.length) return toast('Upload a release first.', true);
-      await guard(() => groupIn.load());
-      replace(relSel, rels.map(r => h('option', { value: r.id }, `${r.package} ${r.version} (${r.channel}${r.os || r.arch ? ', ' + (r.os || 'any') + '/' + (r.arch || 'any') : ''})`)));
-      form.classList.remove('hidden');
-      relSel.focus();
-    } }, 'New deployment'),
-    h('button', { class: 'btn need-operator', onclick: () => freezes.open() }, 'Freeze…')), freezes.node, h('div', { class: 'mb' }, form), list);
+    h('button', { class: 'btn primary need-operator', onclick: () => form.open() }, 'New deployment'),
+    h('button', { class: 'btn need-operator', onclick: () => freezes.open() }, 'Freeze…')), freezes.node, h('div', { class: 'mb' }, form.el), list);
 
   async function refresh() {
     await freezes.load();
@@ -190,6 +81,8 @@ async function viewDeployments(root) {
       'No deployments yet.'));
   }
   await guard(refresh);
+  const q = new URLSearchParams(query || '');
+  if (atLeast('operator') && (q.get('release') || q.get('ids') || q.get('undo'))) await form.open({ release: q.get('release'), ids: (q.get('ids') || '').split(',').filter(Boolean), undo: q.get('undo') });
   return refresh;
 }
 
@@ -241,6 +134,8 @@ async function viewDeployment(root, id) {
     if ((d.status === 'running' || d.status === 'paused') && (s.failed || s.rolled_back)) buttons.push(h('button', { class: 'btn', onclick: () => op('retry', 'Failed devices will retry') }, 'Retry failed'));
     const open = d.status === 'running' || d.status === 'paused';
     if (open && last) buttons.push(h('button', { class: 'btn', title: 'Stop offering this release, including to devices enrolled later', onclick: () => confirm('Mark this rollout complete? It stops offering the release to devices that have not updated yet.') && op('complete', 'Marked complete') }, 'Complete'));
+    const undo = undoOf(det);
+    if (undo) buttons.push(h('a', { class: 'btn', href: '#/deployments?undo=' + id, title: `Put the ${countOf(undo.ids.length, 'device')} that took this version back on ${undo.version}` }, `Go back to ${undo.version}…`));
     if (open) buttons.push(h('button', { class: 'btn danger', onclick: () => confirm('Abort this rollout? Devices that already updated keep the new version.') && op('abort', 'Aborted') }, 'Abort'));
     replace(head, h('div', { class: 'crumb' }, h('a', { href: '#/deployments' }, 'Deployments'), ' / ', d.id),
       det.frozen ? h('div', { class: 'banner', role: 'status' }, h('strong', {}, 'All rollouts are frozen'),
@@ -448,6 +343,7 @@ async function viewReleases(root) {
         h('td', { class: 'nowrap' }, bytes(r.size)),
         h('td', { class: 'nowrap' }, ago(r.created_at)),
         h('td', {}, h('div', { class: 'btn-row need-operator' },
+          h('a', { class: 'btn small', href: '#/deployments?release=' + r.id }, 'Roll out…'),
           h('button', { class: 'btn small', onclick: () => guard(() => downloadArtifact(r)) }, 'Download'),
           h('button', { class: 'btn small danger', onclick: async () => {
             if (!confirm(`Delete ${r.package} ${r.version}?`)) return;

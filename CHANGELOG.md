@@ -39,6 +39,13 @@ verified and how.
 - Support bundles have recognisable passwords, tokens and private keys removed.
 
 ### Deployment safety and recovery
+- A rollout started from the dashboard is reviewed first: which devices and customers get it, how
+  soon, and what stands in the way (this version failed there before, no room, frozen, critical
+  health problem, everyone at once). It is refused if other devices match by the time it starts
+  (`expect` in the API). `armadactl … --dry-run` shows the same.
+- Devices are chosen by name, or on the device list; new rollouts from the dashboard watch each
+  device for 5 minutes before counting it as good.
+- **Go back to …** on a rollout puts its devices on the version they came from, step by step.
 - Rollout stages advance on evidence (verified installs, completion, failure, rollback and offline
   limits), not soak time alone; deployments follow an explicit state machine; freezes and
   per-rollout concurrency limits.

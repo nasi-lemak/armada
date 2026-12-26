@@ -400,7 +400,8 @@ A second programme (2026-12-26): everything that can be proven without physical 
 | M1-1 | Operator experience, audited in a running dashboard with a realistic fleet: overview, devices, one device, monitoring, rollouts, forms | done |
 | M1-2 | The rest of the audit: tablet, large text, dark mode, Back, customer account, sign-in and error states | in progress (left: sign-in and error states, forms without Edit) |
 | M2 | Incident management and troubleshooting: incident page with shared traits, earlier changes and notes; updating/restarting shown; fleet-wide silence; secrets removed from support bundles. Tests: `incident_test.go`, `scrub_test.go`, `TestDeviceBusy`, the smoke test's incident part | done |
-| M3 | Deployment safety and operator confidence | todo |
+| M3-1 | Deployment safety: review before start, checks, `expect`, choosing devices by name, going back to the earlier version. Tests: `TestPreviewChecks`, smoke test | done |
+| M3-2 | Deployment safety: the rest of the workflows (running rollouts, configuration profiles, scheduled actions) | todo |
 
 ## Needs the owner
 

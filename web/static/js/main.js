@@ -17,7 +17,7 @@ const routes = [
   [/^#\/webhooks$/, 'activity', viewWebhooks, 'operator'],
   [/^#\/api$/, 'account', viewAPIDocs],
   [/^#\/runbooks(?:\/([\w-]+))?$/, 'monitoring', viewRunbooks],
-  [/^#\/deployments$/, 'deployments', viewDeployments, 'fleet'],
+  [/^#\/deployments(?:\?(.*))?$/, 'deployments', viewDeployments, 'fleet'],
   [/^#\/deployments\/([\w-]+)$/, 'deployments', viewDeployment, 'fleet'],
   [/^#\/releases$/, 'releases', viewReleases, 'fleet'],
   [/^#\/enroll$/, 'enroll', viewEnroll, 'operator'],

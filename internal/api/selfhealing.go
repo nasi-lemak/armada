@@ -204,8 +204,33 @@ type DeploymentPreview struct {
 	NeedsApproval     bool `json:"needs_approval"`
 	// Notes are things to know before starting it.
 	Notes []string `json:"notes,omitempty"`
+	// Checks are findings worth a look before starting it, most serious
+	// first: facts about the devices, the release and the strategy.
+	Checks []PreviewCheck `json:"checks"`
+	// Customers says how many devices of each customer get it now or later,
+	// most first ("" is no customer). Empty without a customer label.
+	Customers []PreviewCustomer `json:"customers,omitempty"`
+	// WholeFleet: nothing limits which devices it targets.
+	WholeFleet bool `json:"whole_fleet,omitempty"`
 	// Devices lists the matched devices (at most 2000), updates first.
 	Devices []PreviewDevice `json:"devices"`
+}
+
+// PreviewCheck is one finding of a rollout's preview.
+type PreviewCheck struct {
+	Severity string `json:"severity"` // critical, warning or info
+	Title    string `json:"title"`
+	Detail   string `json:"detail,omitempty"`
+	// Count devices are concerned (0: the rollout as a whole); DeviceNames
+	// has the first 20.
+	Count       int      `json:"count,omitempty"`
+	DeviceNames []string `json:"device_names,omitempty"`
+}
+
+// PreviewCustomer counts one customer's devices in a preview.
+type PreviewCustomer struct {
+	Customer string `json:"customer"`
+	Devices  int    `json:"devices"`
 }
 
 // AgentWhoami is what the server knows about the device whose key made
