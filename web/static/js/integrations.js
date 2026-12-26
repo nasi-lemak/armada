@@ -17,29 +17,32 @@ async function viewWebhooks(root) {
     h('div', {}, h('strong', {}, 'Copy the signing secret now'), ` — it won't be shown again (${h0.name}).`),
     h('div', { class: 'secret' }, secret),
     h('div', { class: 'muted' }, 'Each delivery is a POST with X-Armada-Signature: sha256=HMAC-SHA256(secret, X-Armada-Timestamp + "." + body). Check it, and reject old timestamps.')));
-  const formCard = h('div', { class: 'card stack mb' }, h('h2', {}, 'Add a webhook'),
-      h('form', { class: 'stack', onsubmit: async e => {
-        e.preventDefault();
-        const types = typesIn.value.trim() ? typesIn.value.trim().split(/[\s,]+/) : [];
-        const hk = await guard(() => api('POST', '/api/v1/event-hooks', { name: nameIn.value.trim(), url: urlIn.value.trim(), types, enabled: true }), 'Webhook added');
-        if (!hk) return;
-        showSecret(hk, hk.secret);
-        nameIn.value = urlIn.value = typesIn.value = '';
-        refresh();
-      } },
-      h('div', { class: 'form-grid' }, h('label', {}, 'Name', nameIn), h('label', {}, 'URL', urlIn), h('label', {}, 'Event types', typesIn)),
-      h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add webhook'))),
-      shown,
-      h('details', {}, h('summary', {}, 'What a delivery looks like'),
+  let offered = false; // with no webhook yet, the form is what the page is for
+  const hookForm = h('form', { class: 'stack', onsubmit: async e => {
+    e.preventDefault();
+    const types = typesIn.value.trim() ? typesIn.value.trim().split(/[\s,]+/) : [];
+    const isNew = !hookPanel.editing();
+    const hk = await hookPanel.save('/api/v1/event-hooks', { name: nameIn.value.trim(), url: urlIn.value.trim(), types, ...(isNew ? { enabled: true } : {}) }, 'Webhook added');
+    if (!hk) return;
+    if (isNew) showSecret(hk, hk.secret);
+    refresh();
+  } },
+  h('div', { class: 'form-grid' }, h('label', {}, 'Name', nameIn), h('label', {}, 'URL', urlIn), h('label', {}, 'Event types', typesIn)),
+  h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add webhook')));
+  const hookPanel = formPanel('webhook', hookForm, hk => {
+    nameIn.value = hk ? hk.name : ''; urlIn.value = hk ? hk.url : ''; typesIn.value = hk ? (hk.types || []).join(' ') : '';
+  });
+  hookPanel.button.classList.add('primary');
+  const about = h('details', {}, h('summary', {}, 'What a delivery looks like'),
         h('pre', { class: 'out' }, 'POST <your URL>\nContent-Type: application/json\nX-Armada-Event: device.enrolled\nX-Armada-Timestamp: 1767225600\nX-Armada-Signature: sha256=…\n\n' + JSON.stringify(sample, null, 2)),
-        h('p', { class: 'muted' }, 'Each webhook gets events in order, one at a time. Failed deliveries are retried with growing delays (by default for up to a day) and survive restarts; given-up ones are kept 30 days and can be retried. Delivery is at least once: X-Armada-Delivery and the event id are unique, so drop duplicates. A client\'s webhook gets only events about its own devices and must use https. After 20 deliveries in a row are given up on, a webhook is turned off.')));
-  const form = foldForm('Add a webhook', formCard);
+        h('p', { class: 'muted' }, 'Each webhook gets events in order, one at a time. Failed deliveries are retried with growing delays (by default for up to a day) and survive restarts; given-up ones are kept 30 days and can be retried. Delivery is at least once: X-Armada-Delivery and the event id are unique, so drop duplicates. A client\'s webhook gets only events about its own devices and must use https. After 20 deliveries in a row are given up on, a webhook is turned off.'));
   append(root, pageHead('Event webhooks', 'Send activity-log events to other systems (a SIEM, a ticketing tool, your own service) as they happen.',
-    h('a', { class: 'btn', href: '#/activity' }, 'Activity'), form.button), formCard, list, detail);
+    h('a', { class: 'btn', href: '#/activity' }, 'Activity'), hookPanel.button), hookPanel.el, h('div', { class: 'mb' }, shown), list, detail, h('div', { class: 'mt' }, about));
 
   async function refresh() {
     const hooks = await api('GET', '/api/v1/event-hooks');
-    form.openIfEmpty(hooks.length);
+    if (!hooks.length && !offered) hookPanel.show();
+    offered = true;
     replace(list, table(['Webhook', 'Events', 'Last delivery', ''], hooks.map(hk => {
       const ld = hk.last_delivery;
       return h('tr', {},
@@ -57,6 +60,7 @@ async function viewWebhooks(root) {
             open = open === hk.id ? null : hk.id;
             await refresh();
           } }, 'Deliveries'),
+          h('button', { class: 'btn small', onclick: () => hookPanel.show(hk) }, 'Edit'),
           h('button', { class: 'btn small', onclick: async () => {
             const r = await guard(() => api('POST', `/api/v1/event-hooks/${hk.id}/test`));
             if (r) toast(r.ok ? 'Test delivered' : 'Test failed: ' + r.error, !r.ok);
@@ -124,20 +128,21 @@ async function viewSites(root) {
     h('div', { class: 'secret' }, `ARMADA_CENTRAL_TOKEN=${token} armada-server … -central-url ${location.origin}`),
     h('div', { class: 'muted' }, 'It reports every 5 minutes, outbound only (a proxy works: HTTPS_PROXY). For a site with no route here, run ',
       h('code', {}, 'armadactl site export -o snapshot.json'), ' there and use Import snapshot below.')));
-  append(root, pageHead('Sites', 'Other Armada servers — on-prem installs, regions — reporting here, so you can watch them all in one place.'),
-    totals, h('div', { class: 'spacer' }),
-    h('div', { class: 'card stack' }, h('h2', {}, 'Add a site'),
+  const addCard = h('div', { class: 'card stack mb' }, h('h2', {}, 'Add a site'),
       h('form', { class: 'inline', onsubmit: async e => {
         e.preventDefault();
         const site = await guard(() => api('POST', '/api/v1/sites', { name: nameIn.value.trim(), note: noteIn.value.trim() }), 'Site added');
-        if (site) { showToken(site, site.token); nameIn.value = noteIn.value = ''; refresh(); }
-      } }, h('label', {}, 'Name', nameIn), h('label', {}, 'Note', noteIn), h('button', { class: 'btn primary', type: 'submit' }, 'Add site')),
-      shown),
-    h('div', { class: 'spacer' }), list);
+        if (site) { showToken(site, site.token); nameIn.value = noteIn.value = ''; add.close(); refresh(); }
+      } }, h('label', {}, 'Name', nameIn), h('label', {}, 'Note', noteIn), h('button', { class: 'btn primary', type: 'submit' }, 'Add site')));
+  const add = foldForm('Add a site', addCard);
+  append(root, pageHead('Sites', 'Other Armada servers — on-prem installs, regions — reporting here, so you can watch them all in one place.', add.button),
+    totals, h('div', { class: 'spacer' }),
+    addCard, h('div', { class: 'mb' }, shown), list);
 
   const stat = (label, value, tone) => h('div', { class: 'site-stat' }, h('div', { class: 'v ' + (tone || '') }, value), h('div', { class: 'l' }, label));
   async function refresh() {
     const sites = await api('GET', '/api/v1/sites');
+    add.openIfEmpty(sites.length);
     const snaps = sites.map(x => x.snapshot).filter(Boolean);
     const sum = f => snaps.reduce((n, sn) => n + f(sn), 0);
     const stale = sites.filter(x => x.state === 'stale' || x.state === 'never').length;

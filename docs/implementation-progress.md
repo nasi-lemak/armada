@@ -9,6 +9,17 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 
 ## Log
 
+### 2026-12-26 — M1-2 Error states, and a stuck update on Windows
+
+- **Audit of error states:** a missing rollout, an unknown address and an unreachable server each left
+  a message for six seconds and then a blank or half page; worse, a page kept showing old states as
+  if they were current. Two quickly opened pages could also swap their refreshes.
+- **Now:** `main.js` tells "not up to date, as of …", "didn't load" and "nothing here" apart.
+- **Platforms run on b61d166** failed `TestSupervisorRollsBackCrashingCandidate` on Windows once: the
+  supervisor's record couldn't be replaced while it was being read, and the update then hung as
+  pending. A real fault, not the test's: `disk.Rename` retries, `TestRenameOverAnOpenFile`, and
+  `TestSupervisorRecordCannotBeSaved` covers a record that can't be written at all.
+
 ### 2026-12-26 — M3 Deployment safety: review first
 
 - **Audit:** rollouts were staged and gated, but the form started one without showing whom it hits; an

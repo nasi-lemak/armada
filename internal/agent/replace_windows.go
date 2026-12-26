@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // replaceExe moves src over dst. Windows won't overwrite or delete a
@@ -13,16 +15,16 @@ import (
 func replaceExe(src, dst string) error {
 	if _, err := os.Stat(dst); err == nil {
 		aside := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
-		if err := os.Rename(dst, aside); err != nil {
+		if err := disk.Rename(dst, aside); err != nil {
 			return err
 		}
-		if err := os.Rename(src, dst); err != nil {
-			_ = os.Rename(aside, dst)
+		if err := disk.Rename(src, dst); err != nil {
+			_ = disk.Rename(aside, dst)
 			return err
 		}
 		return nil
 	}
-	return os.Rename(src, dst)
+	return disk.Rename(src, dst)
 }
 
 // cleanupOldExes removes binaries moved aside by earlier updates; the ones

@@ -318,6 +318,32 @@ func TestSupervisorRollsBackCrashingCandidate(t *testing.T) {
 	}
 }
 
+// When an attempt can't be recorded (a full disk), the candidate isn't
+// started, and what became of the update is recorded once that works again.
+func TestSupervisorRecordCannotBeSaved(t *testing.T) {
+	e := newSupEnv(t, "good")
+	e.start(func(s *Supervisor) { s.SaveRetry = 20 * time.Millisecond })
+	e.waitBoots(1)
+	block := slotsPath(e.state) + ".tmp" // a folder where the new record is written
+	if err := os.Mkdir(block, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.offer(slotA, "good", "2.0.0")
+	if b := e.waitBoots(2); strings.Join(b, " ") != "base/good base/good" {
+		t.Fatalf("boots %v", b)
+	}
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	st := e.waitSlots("the outcome", func(s *SlotState) bool { return s.Last != nil })
+	if st.Active != slotBase || st.Pending != nil || st.Last.Status != "rolled_back" || !strings.Contains(st.Last.Message, "could not record the attempt") {
+		t.Fatalf("recorded: %+v %+v", st, st.Last)
+	}
+	// The next update goes ahead as usual.
+	e.offer(slotA, "good", "2.0.1")
+	e.waitSlots("promotion", func(s *SlotState) bool { return s.Active == slotA && s.ActiveVersion == "2.0.1" })
+}
+
 // A candidate that runs but never reports healthy is stopped at the health
 // deadline; one that ignores the stop is killed.
 func TestSupervisorRollsBackUnhealthyCandidate(t *testing.T) {

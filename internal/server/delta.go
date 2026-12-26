@@ -9,6 +9,7 @@ import (
 
 	"github.com/nasi-lemak/armada/internal/api"
 	"github.com/nasi-lemak/armada/internal/chunk"
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/store"
 )
 
@@ -63,7 +64,7 @@ func (s *Server) chunkIndex(rel *api.Release) (*api.ChunkIndex, error) {
 	b, _ := json.Marshal(idx)
 	tmp := s.chunkPath(rel.ID) + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err == nil {
-		_ = os.Rename(tmp, s.chunkPath(rel.ID))
+		_ = disk.Rename(tmp, s.chunkPath(rel.ID))
 	}
 	return idx, nil
 }

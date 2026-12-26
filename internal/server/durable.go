@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/store"
 )
 
@@ -97,7 +98,7 @@ func writeFileDurable(path string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := disk.Rename(f.Name(), path); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(path))

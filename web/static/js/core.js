@@ -61,7 +61,10 @@ async function api(method, path, body, retried) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  const res = await fetch(path, opts);
+  const res = await fetch(path, opts).catch(() => null);
+  // No answer, or one from a proxy whose server is gone.
+  api.down = !res || [502, 503, 504].includes(res.status) && !(res.headers.get('Content-Type') || '').includes('json');
+  if (api.down) throw new APIError(res ? res.status : 0, 'The server can\'t be reached');
   if (res.status === 401) { me = null; csrf = ''; showLogin('Your session expired or the token is invalid.'); throw new APIError(401, 'unauthorized'); }
   if (!res.ok) {
     let msg = res.statusText, data = null;
@@ -161,13 +164,18 @@ function toast(msg, bad) {
   toast.timer = setTimeout(() => t.classList.add('hidden'), bad ? 6000 : 3000);
 }
 
+// pageErrors collects what fails while a page loads; the page then says so
+// itself (main.js) instead of a message that is gone in seconds.
+let pageErrors = null;
 async function guard(fn, okMsg) {
   try {
     const r = await fn();
     if (okMsg) toast(okMsg);
     return r;
   } catch (e) {
-    if (!(e instanceof APIError && e.status === 401)) toast(e.message || String(e), true);
+    if (!(e instanceof APIError && e.status === 401)) {
+      if (pageErrors) pageErrors.push(e); else toast(e.message || String(e), true);
+    }
     return undefined;
   }
 }
@@ -473,7 +481,7 @@ function foldCard(key, title, cls, ...body) {
 // opens it. fill(item) puts an existing item's values in after a reset.
 function formPanel(noun, form, fill, cls) {
   let editing = null;
-  const title = h('h3', {});
+  const title = h('h2', {});
   const el = h('div', { class: 'card mb hidden ' + (cls || '') }, title, form);
   const close = () => { el.classList.add('hidden'); editing = null; };
   const submit = form.querySelector('button[type=submit]');

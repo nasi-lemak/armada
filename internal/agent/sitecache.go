@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // A site cache keeps release files for the devices near it: each file
@@ -263,7 +264,7 @@ func (sc *siteCache) fetch(ctx context.Context, sha string) error {
 		}
 	}
 	if err == nil {
-		err = os.Rename(part, filepath.Join(sc.dir, sha))
+		err = disk.Rename(part, filepath.Join(sc.dir, sha))
 	}
 	if err != nil {
 		sc.errs.Add(1)

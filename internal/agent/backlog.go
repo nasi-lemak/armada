@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // While the agent can't reach the server it keeps one reading every
@@ -166,7 +167,7 @@ func (b *backlog) saveLocked() {
 	if err == nil {
 		tmp := b.path + ".tmp"
 		if err = os.WriteFile(tmp, buf.Bytes(), 0o600); err == nil {
-			err = os.Rename(tmp, b.path)
+			err = disk.Rename(tmp, b.path)
 		}
 	}
 	if err != nil {

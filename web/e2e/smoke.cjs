@@ -125,9 +125,10 @@ async function visit(page, who, hash, expectHeading) {
   if (!adminToken) throw new Error('admin token required');
   const ids = await seed();
   const browser = await chromium.launch();
+  let serverDown = false; // while a test cuts the page off from the server
   const watch = (page, who) => {
     page.on('pageerror', e => fail(`${who}: page error: ${e.message}`));
-    page.on('console', m => { if (m.type() === 'error' && !/status of 40[1349]/.test(m.text())) fail(`${who}: console error: ${m.text()}`); });
+    page.on('console', m => { if (m.type() === 'error' && !(serverDown && /ERR_FAILED/.test(m.text())) && !/status of 40[1349]/.test(m.text())) fail(`${who}: console error: ${m.text()}`); });
   };
 
   // Admin, signed in with the admin token.
@@ -177,6 +178,7 @@ async function visit(page, who, hash, expectHeading) {
       const l1User = (await api('GET', '/api/v1/users')).find(u => u.email === 'l1@vendor.example');
       if (!l1User || JSON.stringify(l1User.grants) !== JSON.stringify([{ role: 'operator', scope: {}, permissions: ['actions', 'logs'] }])) fail(`saved grants: ${JSON.stringify(l1User && l1User.grants)}`);
       // Offboarding preview lists the customer's devices and changes nothing.
+      await admin.click('#view details[data-section="user-offboarding"] > summary');
       await admin.fill('input[aria-label="Customer labels"]', 'customer=acme');
       await admin.click('button:has-text("Preview")');
       await admin.waitForTimeout(500);
@@ -236,8 +238,13 @@ async function visit(page, who, hash, expectHeading) {
       await admin.click('.bulk-bar button:has-text("Request CSRs")');
       await admin.waitForSelector('#view :text("making CSR")', { timeout: 5000 }).catch(e => fail('requesting a CSR did not start a renewal' + why(e)));
       // Automatic renewal: set one up from the form and run it.
-      await admin.click('#view button:has-text("Set up automatic renewal")');
+      await admin.click('#view button:has-text("New renewal policy")');
+      await admin.click('#view button:has-text("Add renewal policy")');
       await admin.waitForSelector('#view td:has-text("Renew certificates")', { timeout: 5000 }).catch(e => fail('renewal policy not listed' + why(e)));
+      await admin.click('#view tr:has-text("Renew certificates") button:has-text("Edit")');
+      await admin.fill('#view input[aria-label="Days before expiry"]', '21');
+      await admin.click('#view button:has-text("Save changes")');
+      await admin.waitForSelector('#view tr:has-text("Renew certificates"):has-text("21 days before expiry")', { timeout: 5000 }).catch(e => fail('editing a renewal policy' + why(e)));
       await admin.click('#view button:has-text("Check now")');
       await admin.waitForSelector('#toast:has-text("Checked:")', { timeout: 5000 }).catch(e => fail('running the renewal policy failed' + why(e)));
     }
@@ -623,7 +630,9 @@ async function visit(page, who, hash, expectHeading) {
   if (await client.isVisible('#scopebar label:has-text("Customer")')) fail('an account with one customer is offered a choice of customers');
   if (await client.$('#view a[href^="#/deployments/"]')) fail('client is offered a rollout it can\'t open');
   await visit(client, 'client', '#/deployments');
-  if (!(await client.evaluate(() => location.hash)).match(/^#\/?$/)) fail('client reached a fleet page');
+  const refused = await client.textContent('#view');
+  if (!refused.includes('Not for your account') || /myapp|New deployment/.test(refused)) fail(`client reached a fleet page: ${refused.slice(0, 300)}`);
+  await visit(client, 'client', '#/');
   // The client's overview lists only its own problems.
   await client.waitForSelector('#view [data-section="actions"] li', { timeout: 5000 }).catch(e => fail('client overview: no action list' + why(e)));
   const clientActions = await client.textContent('#view [data-section="actions"]').catch(() => '');
@@ -795,12 +804,41 @@ async function visit(page, who, hash, expectHeading) {
   await admin.waitForSelector('#view .secret', { timeout: 5000 }).catch(e => fail('webhook secret not shown' + why(e)));
   if (!(await admin.textContent('#view .secret')).startsWith('whsec_')) fail('webhook secret format');
   await admin.waitForSelector('#view td:has-text("Smoke SIEM")', { timeout: 5000 }).catch(e => fail('webhook not listed' + why(e)));
+  // Edited in place: the rest of it, and its secret, stay as they are.
+  await admin.click('#view tr:has-text("Smoke SIEM") button:has-text("Edit")');
+  await admin.fill('input[aria-label="Event types"]', 'device.*');
+  await admin.click('#view button:has-text("Save changes")');
+  await admin.waitForSelector('#view tr:has-text("Smoke SIEM") .mono:text-is("device.*")', { timeout: 5000 }).catch(e => fail('editing a webhook' + why(e)));
   // A device event is queued for it (the .invalid host never answers);
   // its deliveries show the retry state.
   await api('POST', `/api/v1/devices/${ids.acme}/rotate-key`);
   await admin.click('#view tr:has-text("Smoke SIEM") button:has-text("Deliveries")');
   await admin.waitForSelector('#view h2:has-text("Deliveries to Smoke SIEM")', { timeout: 5000 }).catch(e => fail('webhook deliveries not shown' + why(e)));
   await admin.waitForSelector('#view td:has-text("device.key_rotation_requested")', { timeout: 5000 }).catch(e => fail('queued webhook delivery not listed' + why(e)));
+
+  // What isn't there says so; a server that goes away leaves a page that says
+  // how old it is, and catches up by itself.
+  for (const [hash, want] of [['#/deployments/dep_nope', 'Deployment not found'], ['#/devices/dev_nope', 'Device not found'], ['#/nosuchpage', 'No such page']]) {
+    await admin.goto(base + '/' + hash);
+    await admin.waitForSelector(`#view .empty:has-text("${want}") a`, { timeout: 5000 }).catch(e => fail(`${hash}: does not say "${want}"` + why(e)));
+  }
+  for (const p of await a11y.check(admin, 'admin no such page')) fail('accessibility: ' + p);
+  await admin.goto(base + '/#/devices');
+  await admin.waitForSelector('#view td:has-text("acme-kiosk")', { timeout: 5000 }).catch(e => fail('device list' + why(e)));
+  if (!await admin.isHidden('#page-state')) fail('a page that is up to date says it is not');
+  serverDown = true;
+  await admin.route('**/api/v1/**', r => r.abort());
+  await admin.evaluate(() => refreshPage());
+  await admin.waitForSelector('#page-state:has-text("Not up to date"):has-text("The server can\'t be reached")', { timeout: 5000 }).catch(e => fail('an unreachable server goes unnoticed' + why(e)));
+  if (!await admin.isVisible('#view td:has-text("acme-kiosk")')) fail('the devices disappear while the server is unreachable');
+  for (const p of await a11y.check(admin, 'admin server unreachable')) fail('accessibility: ' + p);
+  await admin.goto(base + '/#/releases');
+  await admin.waitForSelector('#page-state:has-text("This page didn\'t load")', { timeout: 5000 }).catch(e => fail('a page that did not load does not say so' + why(e)));
+  await admin.unroute('**/api/v1/**');
+  serverDown = false;
+  await admin.click('#page-state button:has-text("Try again")');
+  await admin.waitForSelector('#view .card.flush table, #view .card.flush .empty', { timeout: 5000 }).catch(e => fail('Try again did not load the page' + why(e)));
+  if (!await admin.isHidden('#page-state')) fail('the page still says it did not load');
 
   // API reference: generated from the server's routes, filterable.
   await visit(admin, 'admin', '#/api', 'API reference');

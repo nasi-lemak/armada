@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/trust"
 )
@@ -290,7 +291,7 @@ func (h *helper) take(c *helperConn, r stageRequest, dst string, mode fs.FileMod
 	if err := h.share(tmp, mode); err != nil {
 		return fail(err)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := disk.Rename(tmp, dst); err != nil {
 		return fail(err)
 	}
 	return syncDir(filepath.Dir(dst))

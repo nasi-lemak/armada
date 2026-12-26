@@ -28,6 +28,10 @@ verified and how.
   day before, and notes, internal or shared with the customer.
 - Devices say when Armada has them updating or restarting. If nearly the whole fleet goes silent at
   once, the overview points at the server's own network first.
+- **A page says when it is no longer up to date**: if the server can't be reached, what is on the
+  screen stays, with the time it is from, and it catches up by itself. A page that didn't load says
+  so and offers to try again; a link to something that is gone says that.
+- Webhooks and certificate renewal policies can be edited; seldom-used forms are folded away.
 - Customer accounts no longer see choices, links and advice that aren't for them.
 - `tools/demofleet` fills a test server with a realistic fleet.
 - Activity messages about updates read "rolled back" instead of "→ rolled_back" (the event types are
@@ -47,6 +51,9 @@ verified and how.
   device for 5 minutes before counting it as good.
 - **A configuration template that couldn't be filled in removed the files a device already had.** The
   device now keeps them and reports the error, and a field that doesn't exist can't be saved.
+- **Windows: an agent update could get stuck when a virus scanner or backup had a file open** at the
+  wrong moment. Replacing a file is now tried for two seconds, here and on a Windows server. If an
+  update can't be recorded at all (a full disk), it isn't started and is reported as rolled back.
 - A configuration change can be tried on a few devices first. It goes on to the others only when
   those applied it and stayed well, and stops when one fails or goes silent.
 - Configuration changes are reviewed before they are saved: which devices get, change or lose it,

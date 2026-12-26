@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // The supervisor makes agent self-updates crash-safe. The installed binary
@@ -180,8 +182,12 @@ type Supervisor struct {
 	// from MinBackoff up to MaxBackoff; reset after it ran 5 minutes).
 	MinBackoff, MaxBackoff time.Duration
 
-	mu    sync.Mutex // see LockedWriter
-	split *split     // with RunAs
+	// SaveRetry is how often a record that couldn't be saved is tried again.
+	SaveRetry time.Duration
+
+	unsaved bool
+	mu      sync.Mutex // see LockedWriter
+	split   *split     // with RunAs
 }
 
 func (s *Supervisor) defaults() {
@@ -196,6 +202,9 @@ func (s *Supervisor) defaults() {
 	}
 	if s.Poll <= 0 {
 		s.Poll = 2 * time.Second
+	}
+	if s.SaveRetry <= 0 {
+		s.SaveRetry = 10 * time.Second
 	}
 	if s.MinBackoff <= 0 {
 		s.MinBackoff = time.Second
@@ -220,7 +229,7 @@ func (s *Supervisor) load() *SlotState {
 	st, err := ReadSlotState(s.StateDir)
 	if err != nil {
 		s.Log.Error("supervisor record unreadable; running the installed agent", "err", err)
-		_ = os.Rename(slotsPath(s.StateDir), fmt.Sprintf("%s.corrupt-%d", slotsPath(s.StateDir), time.Now().Unix()))
+		_ = disk.Rename(slotsPath(s.StateDir), fmt.Sprintf("%s.corrupt-%d", slotsPath(s.StateDir), time.Now().Unix()))
 		st = nil
 	}
 	if st == nil {
@@ -232,8 +241,10 @@ func (s *Supervisor) load() *SlotState {
 func (s *Supervisor) save(st *SlotState) error {
 	if err := writeJSONDurable(slotsPath(s.StateDir), st); err != nil {
 		s.Log.Error("could not save the supervisor record", "err", err)
+		s.unsaved = true // runChild tries again
 		return err
 	}
+	s.unsaved = false
 	return nil
 }
 
@@ -361,8 +372,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			}
 			// Count the boot before starting it: a candidate that takes the
 			// machine down with it still uses up an attempt.
-			if s.save(st) != nil {
+			// Without a record that isn't so, and it isn't tried at all.
+			if err := s.save(st); err != nil {
 				c.Boots--
+				s.finish(st, "rolled_back", "the supervisor could not record the attempt: "+err.Error())
 				candidate = false
 			} else {
 				slot = c.Slot
@@ -491,8 +504,16 @@ func (s *Supervisor) runChild(ctx context.Context, exe, slot string, st *SlotSta
 	if poll != nil {
 		pollC = poll.C
 	}
+	// The agent reports an update's outcome from the record, so one that
+	// couldn't be saved (a full disk) is saved later.
+	resave := time.NewTicker(s.SaveRetry)
+	defer resave.Stop()
 	for {
 		select {
+		case <-resave.C:
+			if s.unsaved {
+				_ = s.save(st)
+			}
 		case err := <-exited:
 			if candidate && confirmed() {
 				s.finish(st, "succeeded", "")
@@ -660,7 +681,7 @@ func copyExeDurable(src, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := disk.Rename(tmp, dst); err != nil {
 		os.Remove(tmp)
 		return err
 	}

@@ -398,7 +398,7 @@ A second programme (2026-12-26): everything that can be proven without physical 
 | M0-1 | Bad networks, crashes and power cuts: enrolment, reports, downloads, self-update, server commits, keys, restore | done |
 | M0-2 | Full and read-only disks, damaged files, wrong clocks, expired credentials and certificates, reconnection storms, partial and conflicting operations. See [reliability.md](reliability.md) | done |
 | M1-1 | Operator experience, audited in a running dashboard with a realistic fleet: overview, devices, one device, monitoring, rollouts, forms | done |
-| M1-2 | The rest of the audit: tablet, large text, dark mode, Back, customer account, sign-in and error states | in progress (left: sign-in and error states, forms without Edit) |
+| M1-2 | The rest of the audit: tablet, large text, dark mode, Back, customer account, sign-in and error states | done |
 | M2 | Incident management and troubleshooting: incident page with shared traits, earlier changes and notes; updating/restarting shown; fleet-wide silence; secrets removed from support bundles. Tests: `incident_test.go`, `scrub_test.go`, `TestDeviceBusy`, the smoke test's incident part | done |
 | M3-1 | Deployment safety: review before start, checks, `expect`, choosing devices by name, going back to the earlier version. Tests: `TestPreviewChecks`, smoke test | done |
 | M3-2 | Deployment safety: configuration changes reviewed before saving, a broken template no longer removes files, scheduled actions show their devices. Tests: `TestConfigPreview`, smoke test | done |

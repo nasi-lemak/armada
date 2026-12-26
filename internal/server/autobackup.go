@@ -20,6 +20,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/s3"
 )
 
@@ -166,7 +167,7 @@ func (s *Server) makeBackupFile(ctx context.Context, name string, st *backupStat
 	}
 	tmp.Close()
 	if c.Dir != "" {
-		if err := os.Rename(tmp.Name(), filepath.Join(c.Dir, name)); err != nil {
+		if err := disk.Rename(tmp.Name(), filepath.Join(c.Dir, name)); err != nil {
 			errs = append(errs, err)
 		} else if err := syncDir(c.Dir); err != nil { // before older ones go
 			errs = append(errs, err)

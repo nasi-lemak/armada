@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 	"github.com/nasi-lemak/armada/internal/hwkey"
 	"github.com/nasi-lemak/armada/internal/trust"
 )
@@ -153,7 +154,7 @@ func (o *localOps) stage(_ context.Context, u api.UpdateInstruction, downloaded 
 	if err := flushFile(downloaded); err != nil {
 		return "", err
 	}
-	if err := os.Rename(downloaded, artifact); err != nil {
+	if err := disk.Rename(downloaded, artifact); err != nil {
 		return "", err
 	}
 	return artifact, syncDir(dir)

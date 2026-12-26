@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // DeployConfig is a structured deployment: the agent unpacks each version
@@ -200,7 +202,7 @@ func (d *DeployConfig) switchTo(version string) error {
 	if err := os.Symlink(filepath.Join("releases", version), tmp); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, d.current()); err != nil {
+	if err := disk.Rename(tmp, d.current()); err != nil {
 		os.Remove(tmp)
 		return err
 	}
@@ -379,12 +381,12 @@ func (d *DeployConfig) unpack(artifact, version string) error {
 	// old folder goes aside first, so dest is never half there.
 	if _, err := os.Lstat(dest); err == nil {
 		old := filepath.Join(d.releases(), ".old-"+randomSuffix())
-		if err := os.Rename(dest, old); err != nil {
+		if err := disk.Rename(dest, old); err != nil {
 			return err
 		}
 		defer os.RemoveAll(old)
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := disk.Rename(tmp, dest); err != nil {
 		return err
 	}
 	ok = true

@@ -941,7 +941,7 @@ async function viewDevice(root, id) {
       e.target.replaceWith(screenshotCell(a));
     } }, 'Show screenshot');
   }
-  if (await guard(refresh) === undefined && !dev) replace(root, h('div', { class: 'empty' }, 'Device not found. ', h('a', { href: '#/devices' }, 'Back to devices')));
+  await guard(refresh);
   return refresh;
 }
 

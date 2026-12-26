@@ -182,26 +182,35 @@ function certPolicies(onRun) {
   const pTo = h('input', { placeholder: 'pki@customer.com (empty: collect CSRs here)', 'aria-label': 'Email CSRs to' });
   const pRemind = h('input', { type: 'number', min: '0', max: '90', value: '7', 'aria-label': 'Remind every (days)' });
   const pNote = h('input', { placeholder: 'optional, e.g. contract or ticket number', 'aria-label': 'Note in emails' });
-  const form = h('div', { class: 'card mb' + (canManage ? '' : ' hidden') }, h('form', { class: 'stack', onsubmit: async e => {
+  const forLabel = h('label', { class: isAdmin || opScopes.length > 1 ? '' : 'hidden' }, 'For', pFor);
+  const form = h('form', { class: 'stack', onsubmit: async e => {
     e.preventDefault();
     let scope, labels;
     try {
-      scope = isAdmin ? { labels: parseLabels(pFor.value) } : opScopes[parseInt(pFor.value || '0', 10)];
+      const was = panel.editing();
+      scope = was ? was.client_scope : isAdmin ? { labels: parseLabels(pFor.value) } : opScopes[parseInt(pFor.value || '0', 10)];
       labels = parseLabels(pLabels.value);
     } catch (err) { return toast(err.message, true); }
     const body = { name: pName.value.trim(), client_scope: scope, selector: { labels }, targets: pTargets.value.split(/[\s,]+/).filter(Boolean),
       renew_days: parseInt(pDays.value || '30', 10), key_type: pKey.value, recipients: pTo.value.split(/[\s,;]+/).filter(Boolean),
       reminder_days: parseInt(pRemind.value || '0', 10), note: pNote.value.trim() };
-    if (await guard(() => api('POST', '/api/v1/cert-policies', body), 'Automatic renewal set up')) { pName.value = ''; pTo.value = ''; pNote.value = ''; load(); }
+    if (await panel.save('/api/v1/cert-policies', body, 'Automatic renewal set up')) load();
   } },
-  h('div', { class: 'form-grid' }, h('label', { class: isAdmin || opScopes.length > 1 ? '' : 'hidden' }, 'For', pFor), h('label', {}, 'Name', pName),
+  h('div', { class: 'form-grid' }, forLabel, h('label', {}, 'Name', pName),
     h('label', {}, 'Start this many days before expiry', pDays), h('label', {}, 'Certificates', pTargets), h('label', {}, 'Devices', pLabels),
     h('label', {}, 'New key', pKey), h('label', { class: 'wide' }, 'Email CSRs to', pTo), h('label', {}, 'Remind every (days, 0 = never)', pRemind),
     h('label', { class: 'wide' }, 'Note in emails', pNote)),
-  h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Set up automatic renewal'))));
+  h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Set up automatic renewal')));
+  const panel = formPanel('renewal policy', form, p => {
+    pFor.disabled = !!p; // a policy stays with its client
+    forLabel.classList.toggle('hidden', !!p || !(isAdmin || opScopes.length > 1));
+    if (!p) return;
+    pName.value = p.name; pDays.value = p.renew_days; pTargets.value = (p.targets || []).join(' '); pLabels.value = sortedEntries((p.selector || {}).labels).map(([k, v]) => k + '=' + v).join(' ');
+    pKey.value = p.key_type || ''; pTo.value = (p.recipients || []).join(', '); pRemind.value = p.reminder_days || 0; pNote.value = p.note || '';
+  });
   const el = h('div', {}, h('div', { class: 'page-head mt' }, h('div', {}, h('h2', {}, 'Automatic renewal'),
-    h('div', { class: 'muted' }, 'Starts renewals before certificates expire, emails the CSRs to whoever signs them, and reminds them until the certificates come back. Returned certificates install as usual.'))),
-    form, listBox);
+    h('div', { class: 'muted' }, 'Starts renewals before certificates expire, emails the CSRs to whoever signs them, and reminds them until the certificates come back. Returned certificates install as usual.')), canManage ? panel.button : null),
+    panel.el, listBox);
   async function load() {
     const pols = await api('GET', '/api/v1/cert-policies');
     replace(listBox, table(['Policy', 'For', 'When', 'CSRs go to', 'Last checked', ''], pols.map(p => h('tr', {},
@@ -218,6 +227,7 @@ function certPolicies(onRun) {
           const r = await guard(() => api('POST', `/api/v1/cert-policies/${p.id}/run`));
           if (r) { toast(`Checked: ${r.started} renewal(s) started, ${r.emailed} CSR(s) emailed, ${r.reminded} reminded`); onRun(); }
         } }, 'Check now'),
+        h('button', { class: 'btn small', onclick: () => panel.show(p) }, 'Edit'),
         h('button', { class: 'btn small', onclick: async () => {
           if (await guard(() => api('PUT', '/api/v1/cert-policies/' + p.id, { ...p, enabled: !p.enabled }))) load();
         } }, p.enabled ? 'Disable' : 'Enable'),

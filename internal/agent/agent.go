@@ -1351,7 +1351,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	if err := os.Chmod(tmp, mode); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return disk.Rename(tmp, dst)
 }
 
 // ---- actions ----

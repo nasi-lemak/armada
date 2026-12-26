@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
+	"github.com/nasi-lemak/armada/internal/disk"
 )
 
 // PendingSelfUpdate survives the restart into a new agent binary so the new
@@ -234,7 +235,7 @@ func (sf *stateFile) quarantine(path string) string {
 		return ""
 	}
 	to := fmt.Sprintf("%s.corrupt-%s", path, time.Now().UTC().Format("20060102T150405Z"))
-	if err := os.Rename(path, to); err != nil {
+	if err := disk.Rename(path, to); err != nil {
 		sf.log.Warn("could not keep the damaged state file", "file", path, "err", err)
 		return ""
 	}
@@ -356,7 +357,7 @@ func writeFileDurable(path string, b []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := disk.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}

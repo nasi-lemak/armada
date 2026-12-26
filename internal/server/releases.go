@@ -215,7 +215,7 @@ func (s *Server) handleUploadRelease(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if err := os.Rename(tmpPath, s.artifactPath(rel.ID)); err != nil {
+	if err := disk.Rename(tmpPath, s.artifactPath(rel.ID)); err != nil {
 		s.internalError(w, err)
 		return
 	}

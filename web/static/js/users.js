@@ -23,7 +23,7 @@ async function viewUsers(root) {
   const syncRole = () => { roleHint.textContent = ROLE_HELP[roleIn.value]; scopeIn.disabled = roleIn.value === 'admin'; if (scopeIn.disabled) scopeIn.value = ''; };
   roleIn.addEventListener('change', syncRole);
 
-  const mapBox = h('div', { class: 'card' });
+  const mapBox = h('div', {});
   async function refreshMappings() {
     const ms = await api('GET', '/api/v1/group-mappings');
     const gIn = h('input', { required: true, placeholder: 'e.g. Acme IT', 'aria-label': 'Directory group' });
@@ -33,7 +33,7 @@ async function viewUsers(root) {
     const pIn = permissionsInput([], 'Permissions for group');
     const syncAdmin = () => { lIn.disabled = rIn.value === 'admin'; if (lIn.disabled) lIn.value = ''; };
     rIn.addEventListener('change', syncAdmin);
-    replace(mapBox, h('h2', {}, 'Group mappings'),
+    replace(mapBox,
       h('p', { class: 'muted' }, 'Give members of a directory group (from SCIM, or the SSO groups claim) a role, and optionally limit them to some devices: a client account per customer group. Someone in several groups gets each group\'s role on that group\'s devices (operator for one client, viewer for another). Once any mapping exists, directory users in no mapped group can\'t sign in.'),
       ms.length ? table(['Group', 'Role', 'Devices', ''], ms.map(m => h('tr', {},
         h('td', {}, h('strong', {}, m.group), m.from_flag ? h('div', { class: 'muted' }, 'from -oidc-group-roles') : null),
@@ -50,11 +50,11 @@ async function viewUsers(root) {
       } }, gIn, rIn, lIn, pIn, h('button', { class: 'btn', type: 'submit' }, 'Add mapping')));
     syncAdmin();
   }
-  const scimBox = h('div', { class: 'card' });
+  const scimBox = h('div', {});
   async function refreshSCIM(created) {
     const toks = await api('GET', '/api/v1/scim/tokens');
     const nameIn = h('input', { placeholder: 'e.g. Okta, Entra ID', 'aria-label': 'SCIM token name' });
-    replace(scimBox, h('h2', {}, 'Directory sync (SCIM)'),
+    replace(scimBox,
       h('p', { class: 'muted' }, 'Let your identity provider (Okta, Microsoft Entra ID, OneLogin, JumpCloud…) create, update and deactivate users here automatically. Deactivated people are signed out at once. The group mappings above decide what each person can do and see.'),
       created ? h('div', { class: 'callout mb' }, h('div', {}, h('strong', {}, 'Give these to your identity provider now'), ' — the token is not shown again.'),
         h('div', { class: 'muted mt' }, 'SCIM base URL (tenant URL)'), h('div', { class: 'secret' }, created.url),
@@ -87,8 +87,8 @@ async function viewUsers(root) {
       h('p', { class: 'muted' }, 'A scoped user sees only matching devices, their alerts, history and activity. They never see releases, deployments, other customers or fleet-wide settings, and devices they enroll get the scope labels.'),
       h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Add user'))));
   const form = foldForm('Add a user', formCard);
-  append(root, pageHead('Users', 'People who can sign in to this dashboard and the API', form.button), formCard, list, h('div', { class: 'spacer' }), mapBox, h('div', { class: 'spacer' }), scimBox,
-    h('div', { class: 'spacer' }), offboardCard());
+  append(root, pageHead('Users', 'People who can sign in to this dashboard and the API', form.button), formCard, list,
+    h('div', { class: 'stack mt' }, foldCard('user-mappings', 'Group mappings', '', mapBox), foldCard('user-scim', 'Directory sync (SCIM)', '', scimBox), offboardCard()));
   syncRole();
   guard(() => refreshSCIM());
   guard(refreshMappings);
@@ -178,7 +178,7 @@ function offboardCard() {
       rows.length ? table(['', 'How many', 'Which'], rows) : h('p', { class: 'muted' }, 'Nothing belongs to these labels.'),
       plan.done || !rows.length ? null : h('div', { class: 'btn-row' }, runBtn)));
   };
-  return h('div', { class: 'card' }, h('h2', {}, 'Customer offboarding'),
+  return foldCard('user-offboarding', 'Customer offboarding', '',
     h('p', { class: 'muted' }, 'When a customer leaves: export everything Armada holds about them (devices with their history, alerts, disconnections and certificates; activity; accounts; settings, without secrets), then remove their devices, accounts and settings in one step. Accounts with access to other customers keep it.'),
     h('div', { class: 'toolbar' }, h('label', {}, 'Customer labels ', labelsIn),
       h('label', { class: 'check' }, retireIn, 'Keep devices as retired records instead of deleting them'),
