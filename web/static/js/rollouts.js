@@ -317,7 +317,7 @@ function failureGroupsView(groups) {
 
 // The evidence for advancing the current stage: the gates and where the
 // stage's devices are.
-const GATE_NAMES = { soak: 'Soak time', cohort: 'Devices in stage', successes: 'Verified successes', completion: 'Completion', unresolved: 'Unresolved' };
+const GATE_NAMES = { soak: 'Soak time', cohort: 'Devices in stage', successes: 'Verified successes', completion: 'Completion', contact: 'Still in touch', unresolved: 'Unresolved' };
 function progressionView(p) {
   const c = p.cohort;
   const parts = [['verified', c.verified], ['observing', c.observing], ['installing', c.downloading + c.installing], ['rebooting', c.awaiting_reboot],

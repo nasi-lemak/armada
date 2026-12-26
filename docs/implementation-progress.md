@@ -41,6 +41,20 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
   ran again at the restart.
 - **Tests:** `clock_test.go` (both sides), `TestSecondServerIsRefused`, `bulk_recovery_test.go`.
 
+### 2026-12-26 — M0-2 Edits, storms, long absences (part 3); M0 done
+
+- **Conflicting edits:** `internal/server/edits.go` compares `updated_at` for ten kinds of objects
+  and runs edits one at a time. The dashboard and `armadactl apply` send it.
+- **Storm:** `tools/loadtest -outage` kills the server and measures the way back. 10,000 devices in
+  the same second: all served in 8.4 s, none refused, no false alert.
+- **Vanished after success:** with the defaults (`observe_seconds` 0, no `max_offline_rate`) a
+  release that cuts devices off went through every stage as a full success. New gate `contact`.
+  One existing test advanced a rollout an hour after its only device was last heard from; it now
+  checks in first, and the test covers the block too.
+- **Backlog:** rewritten in full every five minutes while offline (up to megabytes); now appended.
+  The first version could load more than a week's readings from the file; its test caught that.
+- **Overview of the evidence:** [reliability.md](reliability.md).
+
 ### 2026-12-26 — M0-1 Bad networks, crashes and power cuts (done; M0 goes on)
 
 - **Method:** `internal/chaostest` runs a real server process and six real agent processes, killed

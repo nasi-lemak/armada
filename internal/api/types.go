@@ -441,6 +441,7 @@ type Strategy struct {
 	MaxRollbackRate *float64 `json:"max_rollback_rate,omitempty"`
 	// MaxOfflineRate (0..1) pauses the rollout once devices that took the
 	// update and then went offline exceed this share of those offered it.
+	// Unset, a stage doesn't advance while half of them or more are offline.
 	MaxOfflineRate *float64 `json:"max_offline_rate,omitempty"`
 	// MinStageDevices is the smallest number of installable devices each
 	// stage before the last includes, so a small fleet's 5% canary isn't
@@ -602,7 +603,7 @@ func (c CohortStats) Unresolved() int {
 
 // GateResult is one progression check for advancing a stage.
 type GateResult struct {
-	Gate   string `json:"gate"` // soak, cohort, successes, completion, unresolved
+	Gate   string `json:"gate"` // soak, cohort, successes, completion, unresolved, contact
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail"`
 }

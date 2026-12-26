@@ -16,6 +16,12 @@ always matches the running version.
 - **Bodies:** request and response bodies are the JSON forms of the types in
   [`internal/api`](../internal/api/) (one file per domain).
 
+- **Edits:** `PUT` replaces the whole object. Send the `updated_at` you read as the header
+  `Armada-Updated-At`, and the edit is refused with `409` if someone else has saved the object since.
+  Without the header the last one to save wins.
+- **Storage problems:** `507` means the server can't write (full or read-only disk); nothing was
+  changed.
+
 ## Event webhooks
 
 Event webhooks send activity-log events to another system as they happen: a SIEM, a ticketing tool,

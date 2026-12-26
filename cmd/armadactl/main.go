@@ -592,6 +592,12 @@ func need(pos []string, n int, what string) error {
 // ---- HTTP ----
 
 func (c *cli) do(method, path string, in, out any) error {
+	return c.doBased(method, path, "", in, out)
+}
+
+// doBased is do for an edit based on the object as it was at updatedAt: the
+// server refuses it if the object has changed since.
+func (c *cli) doBased(method, path, updatedAt string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -606,6 +612,9 @@ func (c *cli) do(method, path string, in, out any) error {
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if updatedAt != "" {
+		req.Header.Set("Armada-Updated-At", updatedAt)
 	}
 	return c.send(req, out)
 }

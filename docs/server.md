@@ -183,12 +183,13 @@ fails, the deployment stays running at the same percentage with the reason
 | `successes` | enough devices are **verified**: reported the new version and stayed in touch through the observation period | `min_successes` (1), `observe_seconds` (0) |
 | `completion` | that share of the installable devices finished (succeeded, failed or rolled back) | `min_completion_percent` (off) |
 | `unresolved` | no more than that share of the offered devices are still downloading, installing, rebooting, observing or unaccounted for | `max_unresolved_percent` (0: wait for every offered device) |
+| `contact` | the devices that took the release can still be heard from: fewer than half of them are offline now | `max_offline_rate` (sets the limit, and pauses) |
 
 The deployment **pauses** (as before for failures) when, after `min_samples` results:
 
 - failures and rollbacks pass `max_failure_rate` (resume acknowledges the ones so far);
 - rollbacks alone pass `max_rollback_rate` (off unless set, 0–1);
-- devices that took the update and then went offline pass `max_offline_rate` (off unless set, 0–1).
+- devices that took the update and then went offline pass `max_offline_rate` (off unless set, 0–1; without it, the `contact` gate holds the stage back).
 
 **Small fleets.** A stage's percentage is a slice of the hash space, so 5% of 12 devices is often
 nobody. Each stage before the last is widened to hold at least `min_stage_devices` (default 1)

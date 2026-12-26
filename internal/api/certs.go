@@ -318,6 +318,7 @@ type ScheduledAction struct {
 	ClientScope Selector      `json:"client_scope"`
 	CreatedBy   string        `json:"created_by,omitempty"`
 	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at,omitzero"`
 	NextRunAt   *time.Time    `json:"next_run_at,omitempty"`
 	LastRun     *ScheduledRun `json:"last_run,omitempty"`
 	// Matches is how many devices it would act on now (on read).
@@ -370,6 +371,7 @@ type EventHook struct {
 	RotateSecret bool      `json:"rotate_secret,omitempty"`
 	CreatedBy    string    `json:"created_by,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at,omitzero"`
 	// LastDelivery is the most recent attempt; Failures counts deliveries
 	// that failed in a row (after retries). Too many disable the webhook.
 	LastDelivery   *HookDelivery `json:"last_delivery,omitempty"`

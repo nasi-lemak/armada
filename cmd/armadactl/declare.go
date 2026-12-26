@@ -638,7 +638,8 @@ func (c *cli) applyPlan(st *declState, f declFile, p *declPlan) error {
 			switch ch.op {
 			case "update":
 				var out map[string]any
-				if err := c.do("PUT", k.path+"/"+ch.id, body, &out); err != nil {
+				based, _ := st.objects[k.key][ch.name]["updated_at"].(string)
+				if err := c.doBased("PUT", k.path+"/"+ch.id, based, body, &out); err != nil {
 					return fail(ch, err)
 				}
 			case "replace":

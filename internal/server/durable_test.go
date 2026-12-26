@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -243,4 +245,51 @@ func TestSecondServerIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+}
+
+// Another program (a backup tool, sqlite3) holds the database locked for
+// longer than the server waits: the request is refused with the reason,
+// and works again once the lock is gone. Nothing is half done.
+func TestDatabaseLockedByAnother(t *testing.T) {
+	dir := t.TempDir()
+	s, ts := bulkServer(t, dir)
+	if _, err := s.store.DB().Exec(`PRAGMA busy_timeout=100`); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "armada.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetMaxOpenConns(1)
+	if _, err := other.Exec(`BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	var e api.ErrorResponse
+	body := `{"name":"g","labels":{"a":"b"}}`
+	post := func() int {
+		req, _ := http.NewRequest("POST", ts.URL+"/api/v1/groups", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+admin)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		e = api.ErrorResponse{}
+		json.NewDecoder(resp.Body).Decode(&e)
+		return resp.StatusCode
+	}
+	if code := post(); code != http.StatusInsufficientStorage || !strings.Contains(e.Error, "locked") {
+		t.Errorf("while locked: %d %q", code, e.Error)
+	}
+	if _, err := other.Exec(`ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	if code := post(); code != 201 {
+		t.Errorf("afterwards: %d %q", code, e.Error)
+	}
+	var gs []api.DeviceGroup
+	if call(t, ts, admin, "GET", "/api/v1/groups", nil, &gs); len(gs) != 1 {
+		t.Errorf("%d groups", len(gs))
+	}
 }

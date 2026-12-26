@@ -396,8 +396,8 @@ A second programme (2026-12-26): everything that can be proven without physical 
 | ID | Item | Status |
 |---|---|---|
 | M0-1 | Bad networks, crashes and power cuts: enrolment, reports, downloads, self-update, server commits, keys, restore | done |
-| M0-2 | Full and read-only disks, damaged files, wrong clocks, expired credentials and certificates, reconnection storms, partial and conflicting operations | in progress |
-| M1 | Operator experience, audited in a running dashboard with a realistic fleet | todo |
+| M0-2 | Full and read-only disks, damaged files, wrong clocks, expired credentials and certificates, reconnection storms, partial and conflicting operations. See [reliability.md](reliability.md) | done |
+| M1 | Operator experience, audited in a running dashboard with a realistic fleet | in progress |
 | M2 | Incident management and troubleshooting | todo |
 | M3 | Deployment safety and operator confidence | todo |
 

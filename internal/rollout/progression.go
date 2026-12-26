@@ -185,8 +185,17 @@ func Gates(d *api.Deployment, c api.CohortStats, elapsedSeconds int64, manual bo
 	}
 
 	reached, open := c.Reached(), c.Unresolved()
+	// Devices report success and may never be heard from again: a release
+	// that breaks the network would look perfect without this.
+	contact := api.GateResult{Gate: "contact", OK: 2*c.OfflineAfterUpdate < reached || c.OfflineAfterUpdate == 0,
+		Detail: fmt.Sprintf("%d of %d devices that took it are offline now (needs fewer than half)", c.OfflineAfterUpdate, reached)}
+	if s.MaxOfflineRate != nil {
+		contact.OK = float64(c.OfflineAfterUpdate) <= *s.MaxOfflineRate*float64(reached)
+		contact.Detail = fmt.Sprintf("%d of %d devices that took it are offline now (limit %s)", c.OfflineAfterUpdate, reached, pct(*s.MaxOfflineRate))
+	}
 	g = append(g, api.GateResult{Gate: "unresolved", OK: open*100 <= s.MaxUnresolvedPercent*max(reached, 1),
 		Detail: fmt.Sprintf("%d of %d offered devices still unresolved (limit %d%%)", open, reached, s.MaxUnresolvedPercent)})
+	g = append(g, contact)
 	return g
 }
 

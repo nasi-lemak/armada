@@ -230,6 +230,7 @@ async function viewSchedules(root) {
       all: allIn.checked, at: atIn.value, time_zone: tzIn.value.trim(), days: dayBoxes.filter(b => b.checked).map(b => b.value),
       hold_alerts_minutes: parseInt(holdIn.value || '0', 10), enabled: enabledIn.checked,
     };
+    if (editing) body.updated_at = editing.updated_at;
     const saved = await guard(() => editing ? api('PUT', '/api/v1/scheduled-actions/' + editing.id, body) : api('POST', '/api/v1/scheduled-actions', body),
       editing ? 'Saved' : 'Scheduled');
     if (!saved) return;
@@ -1189,6 +1190,7 @@ async function viewDeviceGroups(root) {
     try { labels = parseLabels(labelsIn.value); } catch (err) { return toast(err.message, true); }
     const body = { name: nameIn.value.trim(), description: descIn.value.trim(), labels, channel: chanIn.value.trim(), os: osIn.value, arch: archIn.value,
       device_ids: devIn.value.split(/[,\s]+/).filter(Boolean) };
+    if (editing) body.updated_at = editing.updated_at;
     const saved = await guard(() => editing ? api('PUT', '/api/v1/groups/' + editing.id, body) : api('POST', '/api/v1/groups', body), editing ? 'Saved' : 'Group added');
     if (!saved) return;
     formCard.classList.add('hidden');

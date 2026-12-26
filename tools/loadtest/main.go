@@ -19,6 +19,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -53,6 +54,7 @@ func main() {
 		rollout  = flag.Bool("rollout", true, "roll a package out to every device during the run")
 		serverBn = flag.String("server-bin", "", "armada-server binary (default: build ./cmd/armada-server)")
 		out      = flag.String("out", "", "also write the results as JSON to this file")
+		outage   = flag.Duration("outage", 0, "instead, kill the server for this long and measure how the fleet comes back")
 		keep     = flag.Bool("keep", false, "keep the data directories")
 		engine   = flag.Duration("engine-interval", 10*time.Second, "the server's -engine-interval (its default is 10s)")
 		profDir  = flag.String("pprof", "", "start the server with its profiler and save CPU, block, mutex and heap profiles for each size in this directory")
@@ -79,12 +81,19 @@ func main() {
 		if err != nil || n <= 0 {
 			log.Fatalf("-devices: %q isn't a number", s)
 		}
+		if *outage > 0 {
+			storms(bin, n, *interval, *outage)
+			continue
+		}
 		r, err := runSize(bin, n, *duration, *interval, *push, *rollout, *keep)
 		if err != nil {
 			log.Fatalf("%d devices: %v", n, err)
 		}
 		results = append(results, r)
 		printResult(r)
+	}
+	if *outage > 0 {
+		return
 	}
 	fmt.Println()
 	printTable(results)
@@ -243,15 +252,23 @@ func startServer(bin string, interval time.Duration) (*server, error) {
 	if err := s.cmd.Start(); err != nil {
 		return nil, err
 	}
+	if err := s.ready(); err != nil {
+		s.stop(false)
+		return nil, fmt.Errorf("%w:\n%s", err, s.logs.String())
+	}
+	return s, nil
+}
+
+// ready waits until the server answers.
+func (s *server) ready() error {
 	for range 200 {
 		if res, err := http.Get(s.url + "/healthz"); err == nil {
 			res.Body.Close()
-			return s, nil
+			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	s.stop(false)
-	return nil, fmt.Errorf("server didn't start:\n%s", s.logs.String())
+	return errors.New("server didn't start")
 }
 
 // logBuffer collects the server's stdout and stderr (written from two
@@ -404,20 +421,11 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func runSize(bin string, n int, duration, interval time.Duration, push, rollout, keep bool) (result, error) {
-	fmt.Printf("== %d devices, heartbeat every %s, %s\n", n, interval, duration)
-	srv, err := startServer(bin, interval)
-	if err != nil {
-		return result{}, err
-	}
-	defer srv.stop(keep)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	rec := newRecorder()
-
+// enrollAll enrolls n devices, 32 at a time.
+func enrollAll(ctx context.Context, srv *server, n int, rec *recorder) ([]*device, time.Duration, error) {
 	var tok struct{ Token string }
 	if _, err := srv.call(ctx, adminToken, "POST", "/api/v1/tokens", map[string]any{"labels": map[string]string{"fleet": "load"}}, &tok); err != nil {
-		return result{}, err
+		return nil, 0, err
 	}
 	// Enroll.
 	devs := make([]*device, n)
@@ -451,7 +459,26 @@ func runSize(bin string, n int, duration, interval time.Duration, push, rollout,
 	}
 	wg.Wait()
 	if err, _ := enrollErr.Load().(error); err != nil {
-		return result{}, fmt.Errorf("enroll: %w", err)
+		return nil, 0, fmt.Errorf("enroll: %w", err)
+	}
+	return devs, time.Since(start), nil
+}
+
+func runSize(bin string, n int, duration, interval time.Duration, push, rollout, keep bool) (result, error) {
+	fmt.Printf("== %d devices, heartbeat every %s, %s\n", n, interval, duration)
+	srv, err := startServer(bin, interval)
+	if err != nil {
+		return result{}, err
+	}
+	defer srv.stop(keep)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rec := newRecorder()
+
+	start := time.Now()
+	devs, _, err := enrollAll(ctx, srv, n, rec)
+	if err != nil {
+		return result{}, err
 	}
 	enrollRate := float64(n) / time.Since(start).Seconds()
 	fmt.Printf("   enrolled in %s (%.0f/s)\n", time.Since(start).Round(time.Millisecond), enrollRate)

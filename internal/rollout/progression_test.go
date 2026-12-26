@@ -235,3 +235,27 @@ func TestValidateStrategyGates(t *testing.T) {
 		}
 	}
 }
+
+// Devices that took the release and vanished hold the stage back, though
+// each of them reported success.
+func TestContactGate(t *testing.T) {
+	d := &api.Deployment{Strategy: api.Strategy{Stages: []int{10, 100}, AutoAdvance: true, StageDurationSeconds: 60, MaxFailureRate: 0.2}}
+	limit := 0.6
+	for _, c := range []struct {
+		verified, offline int
+		limit             *float64
+		advance           bool
+	}{
+		{1, 0, nil, true}, {1, 1, nil, false}, {2, 1, nil, false}, {3, 1, nil, true}, {4, 4, nil, false},
+		{4, 2, &limit, true}, {4, 3, &limit, false},
+	} {
+		d.Strategy.MaxOfflineRate = c.limit
+		ev := Evaluate(d, 3600, api.CohortStats{Size: 4, Verified: c.verified, OfflineAfterUpdate: c.offline})
+		if ev.Advance != c.advance {
+			t.Errorf("%d updated, %d of them offline: %+v", c.verified, c.offline, ev)
+		}
+		if !c.advance && c.limit == nil && !strings.HasPrefix(ev.Blocked, "contact: ") {
+			t.Errorf("blocked: %q", ev.Blocked)
+		}
+	}
+}

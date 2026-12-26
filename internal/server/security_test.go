@@ -46,8 +46,19 @@ func TestRolloutNeedsSecondPerson(t *testing.T) {
 	if hr.Update == nil || hr.Update.Version != "2.0.0" {
 		t.Fatalf("canary not offered the release: %+v", hr.Update)
 	}
-	call(t, ts, canary.DeviceKey, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"app": "2.0.0"}}, nil)
+	installed := func() {
+		call(t, ts, canary.DeviceKey, "POST", "/api/v1/agent/heartbeat", api.HeartbeatRequest{Info: api.DeviceInfo{OS: "linux", Arch: "amd64"}, Packages: map[string]string{"app": "2.0.0"}}, nil)
+	}
+	installed()
 	clock = clock.Add(time.Hour)
+	s.Tick(context.Background())
+	// It hasn't been heard from since it reported success: that is no
+	// evidence to go on with, approved or not.
+	call(t, ts, ana, "GET", "/api/v1/deployments/"+d.ID, nil, &struct{ Deployment *api.Deployment }{&d})
+	if d.StageIndex != 0 || !strings.HasPrefix(d.StatusReason, "blocked: contact") {
+		t.Fatalf("with a canary that vanished: %+v", d)
+	}
+	installed()
 	s.Tick(context.Background())
 	call(t, ts, ana, "GET", "/api/v1/deployments/"+d.ID, nil, &struct{ Deployment *api.Deployment }{&d})
 	if d.StageIndex != 0 || !strings.HasPrefix(d.StatusReason, "waiting for approval") {

@@ -252,6 +252,7 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	p, now := principalFrom(ctx), s.now()
 	sa.ID, sa.CreatedBy, sa.CreatedAt, sa.LastRun = newID("sch"), p.name, now, nil
+	sa.UpdatedAt = now
 	if code, err := s.checkSchedule(ctx, p, &sa, clientParam(r, &sa), now); err != nil {
 		writeError(w, code, err.Error())
 		return
@@ -347,6 +348,7 @@ func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sa.ID, sa.CreatedBy, sa.CreatedAt, sa.LastRun = old.ID, old.CreatedBy, old.CreatedAt, old.LastRun
+	sa.UpdatedAt = s.now()
 	client := clientParam(r, &sa)
 	if client == "" {
 		client = clientParam(r, old) // stays with its client

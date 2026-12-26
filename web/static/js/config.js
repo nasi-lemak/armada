@@ -167,6 +167,7 @@ async function viewConfig(root) {
           if (agWin.value.trim()) body.agent.maintenance_window = agWin.value.trim();
           if (agAuto.value) body.agent.auto_update = agAuto.value === 'true';
         }
+        if (editing) body.updated_at = editing.updated_at;
         const saved = await guard(() => editing ? api('PUT', '/api/v1/config-profiles/' + editing.id, body) : api('POST', '/api/v1/config-profiles', body),
           'Saved — connected devices apply it within seconds');
         if (saved) { reset(); refresh(); }

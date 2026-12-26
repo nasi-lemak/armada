@@ -642,7 +642,10 @@ func keepAgentFiles(stateDir, helperDir, dst string, rec *helperRecord, log *slo
 			return err
 		}
 	}
-	if b, err := readAgentFile(root, "backlog.json"); err == nil && json.Valid(b) {
+	if b, err := readAgentFile(root, "backlog.json"); err == nil {
+		if samples, _ := parseBacklog(b); len(samples) == 0 {
+			return nil
+		}
 		return writeFileDurable(filepath.Join(dst, "backlog.json"), b)
 	}
 	return nil

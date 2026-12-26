@@ -437,6 +437,7 @@ func (s *Server) handleCreateHook(w http.ResponseWriter, r *http.Request) {
 		plain = newHookSecret()
 	}
 	h.ID, h.Secret, h.CreatedBy, h.CreatedAt = newID("hook"), s.secrets.seal(plain), p.name, s.now()
+	h.UpdatedAt = h.CreatedAt
 	h.LastDelivery, h.Failures, h.DisabledReason, h.RotateSecret = nil, 0, "", false
 	if err := s.store.PutEventHook(ctx, &h); err != nil {
 		s.internalError(w, err)
@@ -489,6 +490,7 @@ func (s *Server) handleUpdateHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ID, h.ClientScope, h.CreatedBy, h.CreatedAt, h.LastDelivery = old.ID, old.ClientScope, old.CreatedBy, old.CreatedAt, old.LastDelivery
+	h.UpdatedAt = s.now()
 	if err := s.validateHook(&h); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

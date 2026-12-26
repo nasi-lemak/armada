@@ -50,6 +50,8 @@ class APIError extends Error {
 
 async function api(method, path, body, retried) {
   const opts = { method, headers: authHeaders() };
+  // An edit says what it is based on, so it can't undo someone else's.
+  if (method === 'PUT' && body && body.updated_at) opts.headers['Armada-Updated-At'] = body.updated_at;
   if (body instanceof FormData) {
     opts.body = body;
   } else if (body instanceof Blob) {

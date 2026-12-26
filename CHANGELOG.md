@@ -43,6 +43,11 @@ verified and how.
   again with the same `request_id`. A scheduled action interrupted by a crash no longer runs twice.
 - A device's wrong clock is a health check (`clock`); its reports are corrected and its maintenance
   windows go by the server's time.
+- **Changed:** a rollout stage doesn't advance while half or more of the devices that took the
+  release are offline (gate `contact`; `max_offline_rate` sets another limit).
+- Two people editing the same rule, profile, schedule, plan or group: the second to save is told
+  (`409`) instead of overwriting. API clients opt in with the header `Armada-Updated-At`.
+- Agents append to their backlog file instead of rewriting it, which spares flash storage.
 - A second server on the same data directory refuses to start.
 - A test fleet of real server and agent processes is killed at random behind a faulty network, in
   every CI run and weekly with new seeds.

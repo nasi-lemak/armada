@@ -273,6 +273,7 @@ func DefaultConfig() Config {
 type Server struct {
 	flush        func() error // the database, to disk; tests replace it
 	blind        blindSpots
+	editMu       sync.Mutex // one edit of a rule, profile, schedule, … at a time
 	bulkMu       sync.Mutex // guards what follows; also held while a repeatable operation gets on record
 	bulkUnsaved  []*api.BulkOperation
 	bulkFault    func() // called before each device's change; tests
@@ -698,8 +699,16 @@ func (s *Server) Handler() http.Handler {
 	s.apiRoutes = s.apiRoutes[:0]
 	route := func(minRole string, scoped bool, pattern string, h http.HandlerFunc) {
 		perm := routePermissions[pattern]
+		name := handlerName(h)
+		if kind, ok := strings.CutPrefix(pattern, "PUT /api/v1/"); ok && editables[kind] != nil {
+			limit := int64(maxJSONBody)
+			if kind == "config-profiles/{id}" {
+				limit = 4 * maxConfigBytes
+			}
+			h = s.guardEdit(editables[kind], limit, h)
+		}
 		mux.Handle(pattern, gzipResponses(s.guard(minRole, scoped, perm, h)))
-		s.apiRoutes = append(s.apiRoutes, apiRoute{pattern: pattern, minRole: minRole, clients: scoped, permission: perm, handler: handlerName(h)})
+		s.apiRoutes = append(s.apiRoutes, apiRoute{pattern: pattern, minRole: minRole, clients: scoped, permission: perm, handler: name})
 	}
 	viewer := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleViewer, scoped, pattern, h) }
 	operator := func(scoped bool, pattern string, h http.HandlerFunc) { route(api.RoleOperator, scoped, pattern, h) }

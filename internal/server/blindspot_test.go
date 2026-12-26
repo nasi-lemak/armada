@@ -95,9 +95,11 @@ func (r *awayRig) status() string {
 
 func (r *awayRig) offlineAlerts() (names []string) {
 	var as []*api.Alert
-	r.do(admin, "GET", "/api/v1/alerts?active=true", nil, &as)
+	r.do(admin, "GET", "/api/v1/alerts", nil, &as)
 	for _, a := range as {
-		names = append(names, a.DeviceName)
+		if a.Status != api.AlertResolved {
+			names = append(names, a.DeviceName)
+		}
 	}
 	return names
 }
@@ -288,5 +290,63 @@ func TestServerDiskFull(t *testing.T) {
 	}
 	if es := r.events("server.back"); len(es) != 1 || !strings.Contains(es[0].Message, "the disk is full") {
 		t.Errorf("activity log: %+v", es)
+	}
+}
+
+// A device is away for 45 days (a shop closed for the season) and comes
+// back: what was waiting for it is judged by today, not by back then.
+func TestDeviceAwayForWeeks(t *testing.T) {
+	r := newAwayRig(t)
+	defer r.srv.Close()
+	dev, other := r.enroll("season"), r.enroll("other")
+	r.beat(dev.DeviceKey, other.DeviceKey)
+	if code := r.do(admin, "POST", "/api/v1/alert-rules", api.AlertRule{Name: "off", Enabled: true, Condition: api.ConditionDeviceOffline, OfflineMinutes: 10}, nil); code != 201 {
+		t.Fatal(code)
+	}
+	var act api.Action
+	if code := r.do(admin, "POST", "/api/v1/devices/"+dev.DeviceID+"/actions", api.CreateActionRequest{Type: api.ActionReboot}, &act); code != 201 {
+		t.Fatal(code)
+	}
+	left := r.now
+	for range 45 * 4 {
+		r.now = r.now.Add(6 * time.Hour)
+		r.beat(other.DeviceKey)
+		r.tick()
+	}
+	if got := r.status(); !strings.Contains(got, "season offline") || !strings.Contains(got, "other online") {
+		t.Fatal(got)
+	}
+	if a := r.offlineAlerts(); len(a) != 1 || a[0] != "season" {
+		t.Fatalf("alerts: %v", a)
+	}
+	// It kept a week of readings, and they come in batches.
+	v := 50.0
+	sent := r.now
+	req := api.HeartbeatRequest{SentAt: &sent, Connectivity: &api.ConnectivityReport{Since: &left, FailedAttempts: 9000, LastError: "no route"}}
+	for i := range api.MaxBacklogPerHeartbeat {
+		req.Backlog = append(req.Backlog, api.BacklogSample{At: r.now.Add(time.Duration(i-api.MaxBacklogPerHeartbeat) * 5 * time.Minute),
+			Health: []api.CheckResult{{Name: "cpu temperature", Kind: "temperature", Unit: "°C", Value: &v, Status: api.HealthOK}}})
+	}
+	var resp api.HeartbeatResponse
+	if code := r.do(dev.DeviceKey, "POST", "/api/v1/agent/heartbeat", req, &resp); code != 200 {
+		t.Fatal(code)
+	}
+	if len(resp.Actions) != 0 {
+		t.Errorf("a reboot asked for 45 days ago: %+v", resp.Actions)
+	}
+	r.tick()
+	if got := r.status(); strings.Contains(got, "offline") {
+		t.Error(got)
+	}
+	if a := r.offlineAlerts(); len(a) != 0 {
+		t.Errorf("alerts: %v", a)
+	}
+	outs, err := r.srv.store.ListOutages(context.Background(), left.Add(-time.Hour), r.now, dev.DeviceID)
+	if err != nil || len(outs) != 1 || outs[0].Seconds < 44*24*3600 {
+		t.Errorf("outages: %v %+v", err, outs)
+	}
+	var n int
+	if err := r.srv.store.DB().QueryRow(`SELECT COUNT(*) FROM samples WHERE value=50`).Scan(&n); err != nil || n != api.MaxBacklogPerHeartbeat {
+		t.Errorf("%d readings (%v)", n, err)
 	}
 }

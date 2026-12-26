@@ -374,6 +374,8 @@ One server with SQLite handles **10,000 devices** at the default 30-second heart
 spare, and 25,000 without errors but with slow tails. See [scaling.md](scaling.md) for what to
 change beyond that.
 
+After an outage the whole fleet comes back at once: [measured too](reliability.md#a-whole-fleet-reconnecting).
+
 **Measured** with `tools/loadtest` ([development.md](development.md#load-test)): a real
 `armada-server` with simulated devices sending realistic check-ins (health checks, metrics,
 packages), each holding a push long-poll, a staged rollout to every device, and an operator
