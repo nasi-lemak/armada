@@ -312,7 +312,7 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 	if det.Events, err = s.store.ListEvents(ctx, "", d.ID, 5000); err != nil {
 		s.internalError(w, err)
 		return
-	}	// Every device's success would crowd out the story of a large rollout
+	} // Every device's success would crowd out the story of a large rollout
 	// (its pauses, resumes and failures): the latest 100 of each are kept.
 	kept := map[bool]int{}
 	det.Events = slices.DeleteFunc(det.Events, func(e *api.Event) bool {
