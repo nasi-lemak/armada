@@ -41,6 +41,19 @@ func (s *Store) UpsertConfigProfile(ctx context.Context, p *api.ConfigProfile) e
 	return err
 }
 
+// SetConfigTrial changes a profile's trial (nil: it ends), unless the profile
+// was saved since p was loaded; it reports whether it did.
+func (s *Store) SetConfigTrial(ctx context.Context, p *api.ConfigProfile, t *api.ConfigTrial) (bool, error) {
+	cp := *p
+	cp.Compliance, cp.Trial = nil, t
+	res, err := s.db.ExecContext(ctx, `UPDATE config_profiles SET spec=? WHERE id=? AND updated_at=?`, mustJSON(cp), p.ID, ts(p.UpdatedAt))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // GetConfigProfile loads a profile.
 func (s *Store) GetConfigProfile(ctx context.Context, id string) (*api.ConfigProfile, error) {
 	var spec string

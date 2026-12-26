@@ -22,6 +22,8 @@ func (s *Server) handlePreviewConfigProfile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	p := &req.Profile
+	asked := p.Trial
+	p.Trial = nil
 	profiles, err := s.store.ListConfigProfiles(ctx)
 	if err != nil {
 		s.internalError(w, err)
@@ -66,12 +68,39 @@ func (s *Server) handlePreviewConfigProfile(w http.ResponseWriter, r *http.Reque
 		s.decorate(d) // online or not
 	}
 	out := s.previewConfig(devs, old, p, profiles, after)
-	if req.Delete {
-		out.Diff = ""
-	} else {
+	if online := out.Apply + out.Change + out.Remove - out.Offline; asked != nil && asked.StartedAt == nil && !req.Delete {
+		t, err := s.planTrial(ctx, asked, p, out, devs, s.now())
+		var ve validationError
+		if errors.As(err, &ve) {
+			out.Checks = append(out.Checks, api.PreviewCheck{Severity: api.AttentionWarning, Title: "It can't be tried out first", Detail: upperFirst(ve.Error()) + "."})
+		} else if err != nil {
+			s.internalError(w, err)
+			return
+		} else if t != nil {
+			for _, d := range devs {
+				if slices.Contains(t.DeviceIDs, d.ID) {
+					out.Trial = append(out.Trial, api.ConfigPreviewDevice{ID: d.ID, Name: d.Name})
+				}
+			}
+		}
+	} else if online > 1 {
+		out.Checks = append(out.Checks, api.PreviewCheck{Severity: api.AttentionInfo, Title: fmt.Sprintf("%d devices change within seconds, all at once", online)})
+	}
+	if len(out.Devices) > previewDeviceLimit {
+		out.Devices = out.Devices[:previewDeviceLimit]
+	}
+	if !req.Delete {
 		out.Diff = unifiedDiff("now", "after saving", profileText(old), profileText(p), 3)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// upperFirst makes an error message the start of a sentence.
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // previewConfig compares what every device should have with the profiles
@@ -146,13 +175,13 @@ func (s *Server) previewConfig(devs []*api.Device, old, p *api.ConfigProfile, be
 				continue
 			}
 			customers[d.Labels[s.cfg.CustomerLabel]]++
-			if d.Status != "online" {
+			if d.Status != api.DeviceOnline {
 				offline = append(offline, d.Name)
 			}
 			out.Devices = append(out.Devices, pd)
 		}
 	}
-	affected := out.Apply + out.Change + out.Remove
+	out.Offline = len(offline)
 	add := func(severity, title, detail string, names []string) {
 		slices.Sort(names)
 		out.Checks = append(out.Checks, api.PreviewCheck{Severity: severity, Title: title, Detail: detail, Count: len(names), DeviceNames: names[:min(len(names), 20)]})
@@ -166,9 +195,6 @@ func (s *Server) previewConfig(devs []*api.Device, old, p *api.ConfigProfile, be
 	}
 	if out.Matched == 0 && slices.Contains(after, p) {
 		add(api.AttentionWarning, "No device matches", "Nothing changes now. Devices that match later get it when they do.", nil)
-	}
-	if online := affected - len(offline); online > 1 {
-		add(api.AttentionInfo, fmt.Sprintf("%d devices change within seconds, all at once", online), "To try it first, save it for one device (a label only that one has).", nil)
 	}
 	if n := len(offline); n > 0 {
 		add(api.AttentionInfo, countOf(n, "device is", "devices are")+" offline", "They change when they are back.", offline)
@@ -185,8 +211,5 @@ func (s *Server) previewConfig(devs []*api.Device, old, p *api.ConfigProfile, be
 	slices.SortFunc(out.Devices, func(a, b api.ConfigPreviewDevice) int {
 		return cmp.Or(rank[a.Outcome]-rank[b.Outcome], strings.Compare(a.Name, b.Name), strings.Compare(a.Key, b.Key))
 	})
-	if len(out.Devices) > previewDeviceLimit {
-		out.Devices = out.Devices[:previewDeviceLimit]
-	}
 	return out
 }

@@ -47,6 +47,8 @@ verified and how.
   device for 5 minutes before counting it as good.
 - **A configuration template that couldn't be filled in removed the files a device already had.** The
   device now keeps them and reports the error, and a field that doesn't exist can't be saved.
+- A configuration change can be tried on a few devices first. It goes on to the others only when
+  those applied it and stayed well, and stops when one fails or goes silent.
 - Configuration changes are reviewed before they are saved: which devices get, change or lose it,
   and where another profile wins (`config apply --dry-run` too). Scheduled actions show how many
   devices match while they are written; **Update these** on the overview opens a filled-in rollout.

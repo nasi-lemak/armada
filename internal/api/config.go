@@ -42,6 +42,37 @@ type ConfigProfile struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// Compliance counts matching devices by state (only in list/get responses).
 	Compliance map[string]int `json:"compliance,omitempty"`
+	// Trial, when saving, asks to try the change on a few devices first
+	// (give devices or device_ids, and minutes). In responses, the trial
+	// that is running or held; without one, every device has the profile.
+	Trial *ConfigTrial `json:"trial,omitempty"`
+}
+
+// States of a configuration trial.
+const (
+	ConfigTrialRunning = "running"
+	ConfigTrialHeld    = "held" // went wrong; waits for someone to decide
+)
+
+// ConfigTrial is a configuration change being tried on a few devices, while
+// the others keep the version before it.
+type ConfigTrial struct {
+	// Devices is how many to try it on; the server picks them (0: one in
+	// twenty of those that change, 1 to 10).
+	Devices int `json:"devices,omitempty"`
+	// DeviceIDs are the devices it is tried on.
+	DeviceIDs []string `json:"device_ids,omitempty"`
+	// Minutes they must stay well after all applied it (default 15).
+	Minutes int `json:"minutes,omitempty"`
+
+	// The rest is set by the server.
+	State     string     `json:"state,omitempty"`
+	Reason    string     `json:"reason,omitempty"` // why it is held
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	StartedBy string     `json:"started_by,omitempty"`
+	AppliedAt *time.Time `json:"applied_at,omitempty"` // when all of them had applied it
+	// Previous is what the other devices keep; none if the profile is new.
+	Previous *ConfigProfile `json:"previous,omitempty"`
 }
 
 // ConfigProfileVersion is a profile as it was saved at some point.
@@ -92,6 +123,9 @@ type ConfigPreview struct {
 	Checks     []PreviewCheck    `json:"checks"`
 	Customers  []PreviewCustomer `json:"customers,omitempty"` // devices that change, by customer
 	Diff       string            `json:"diff,omitempty"`      // against the saved profile
+	Offline    int               `json:"offline"`             // of the devices that change
+	// Trial has the devices it would be tried on first, if asked for.
+	Trial []ConfigPreviewDevice `json:"trial,omitempty"`
 	// Devices that change, at most 2000.
 	Devices []ConfigPreviewDevice `json:"devices"`
 }

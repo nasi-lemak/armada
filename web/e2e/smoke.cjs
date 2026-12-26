@@ -737,6 +737,19 @@ async function visit(page, who, hash, expectHeading) {
   await admin.click('#view button:has-text("Save and change")', { timeout: 5000 }).catch(e => fail('no save after the review' + why(e)));
   await admin.waitForFunction(() => !document.querySelector('#config-review-h')?.offsetParent, null, { timeout: 5000 }).catch(e => fail('the profile did not save' + why(e)));
   if (!(await kioskProfile()).files[0].content.includes('volume = 6')) fail('the reviewed profile was not saved');
+  // A change that was stopped at its trial says why, and offers both ways out.
+  await admin.route('**/api/v1/config-profiles', async route => {
+    const res = await route.fetch();
+    const ps = await res.json();
+    ps.find(p => p.name === 'Kiosk settings').trial = { state: 'held', reason: "globex-kiosk couldn't apply it (reload: exit status 1)", device_ids: [ids.globex], minutes: 15, previous: { name: 'Kiosk settings' } };
+    await route.fulfill({ response: res, json: ps });
+  });
+  await admin.reload();
+  await admin.waitForSelector('#view .trial-state', { timeout: 5000 }).catch(e => fail('no configuration trial shown' + why(e)));
+  const trialText = await admin.textContent('#view .trial-state').catch(() => '');
+  for (const want of ['stopped', 'reload: exit status 1', 'Tried on globex-kiosk', 'Go back', 'Give it to everyone now']) if (!trialText.includes(want)) fail(`configuration trial lacks "${want}": ${trialText}`);
+  for (const p of await a11y.check(admin, 'admin #/config trial')) fail('accessibility: ' + p);
+  await admin.unroute('**/api/v1/config-profiles');
 
   // Support bundle: one zip for the device (acme's has no live connection, so no logs are asked for).
   await visit(admin, 'admin', '#/devices/' + ids.acme, 'acme-kiosk');

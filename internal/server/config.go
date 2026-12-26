@@ -187,6 +187,9 @@ func configApplies(kind string, dev *api.Device) bool {
 func winningProfiles(profiles []*api.ConfigProfile, dev *api.Device) map[string]*api.ConfigProfile {
 	win := map[string]*api.ConfigProfile{}
 	for _, p := range profiles {
+		if p = profileFor(p, dev); p == nil {
+			continue
+		}
 		if !p.Enabled || !configApplies(p.Kind, dev) || !rollout.Matches(p.Selector, dev) {
 			continue
 		}
@@ -528,6 +531,9 @@ func (s *Server) handlePutConfigProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p.UpdatedAt = now
+	if !s.startTrial(w, r, old, &p) {
+		return
+	}
 	if err := s.store.UpsertConfigProfile(ctx, &p); errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "a profile with that name already exists")
 		return
@@ -537,6 +543,12 @@ func (s *Server) handlePutConfigProfile(w http.ResponseWriter, r *http.Request) 
 	}
 	s.recordProfileVersion(ctx, old, &p, "")
 	s.event(ctx, "config."+verb, "", "", fmt.Sprintf("configuration profile %q %s (%s)", p.Name, verb, configKey(p.Kind, p.Target)))
+	if p.Trial != nil {
+		s.event(ctx, "config.trial_started", "", "", fmt.Sprintf("configuration profile %q is tried on %s first", p.Name, plural(len(p.Trial.DeviceIDs), "device")))
+		s.wakeIDs(p.Trial.DeviceIDs)
+		writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[verb == "created"], p)
+		return
+	}
 	if old != nil && !sameJSON(old.Selector, p.Selector) {
 		s.wakeMatching(ctx, old.Selector) // devices leaving it remove its configuration
 	}

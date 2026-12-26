@@ -26,7 +26,7 @@ func (s *Store) AddConfigVersion(ctx context.Context, v *api.ConfigProfileVersio
 	}
 	v.Version = int(last.Int64) + 1
 	p := *v.Profile
-	p.Compliance = nil
+	p.Compliance, p.Trial = nil, nil
 	if _, err := tx.ExecContext(ctx, `INSERT INTO config_profile_versions (profile_id, version, spec, saved_by, saved_at, note) VALUES (?,?,?,?,?,?)`,
 		v.ProfileID, v.Version, mustJSON(p), v.SavedBy, ts(v.SavedAt), v.Note); err != nil {
 		return err

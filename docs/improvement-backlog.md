@@ -402,7 +402,7 @@ A second programme (2026-12-26): everything that can be proven without physical 
 | M2 | Incident management and troubleshooting: incident page with shared traits, earlier changes and notes; updating/restarting shown; fleet-wide silence; secrets removed from support bundles. Tests: `incident_test.go`, `scrub_test.go`, `TestDeviceBusy`, the smoke test's incident part | done |
 | M3-1 | Deployment safety: review before start, checks, `expect`, choosing devices by name, going back to the earlier version. Tests: `TestPreviewChecks`, smoke test | done |
 | M3-2 | Deployment safety: configuration changes reviewed before saving, a broken template no longer removes files, scheduled actions show their devices. Tests: `TestConfigPreview`, smoke test | done |
-| M3-3 | Try a configuration change on a few devices first; stop when they fail or go silent | in progress |
+| M3-3 | Try a configuration change on a few devices first; stop when they fail or go silent. Tests: `TestConfigTrial`, `TestConfigTrialOfNewProfile`, smoke test | done |
 
 ## Needs the owner
 

@@ -43,6 +43,12 @@ func (c *cli) config(verb string, args []string) error {
 			if !p.Enabled {
 				state = "disabled"
 			}
+			if t := p.Trial; t != nil {
+				state = fmt.Sprintf("trial on %d devices", len(t.DeviceIDs))
+				if t.State == api.ConfigTrialHeld {
+					state = "trial stopped: " + t.Reason
+				}
+			}
 			key := p.Kind
 			if p.Target != "" {
 				key += ":" + p.Target
@@ -203,6 +209,8 @@ func (c *cli) config(verb string, args []string) error {
 		fs := flag.NewFlagSet("config apply", flag.ContinueOnError)
 		file := fs.String("f", "", "")
 		dryRun := fs.Bool("dry-run", false, "")
+		try := fs.Int("try", 0, "")
+		watch := fs.Duration("for", 15*time.Minute, "")
 		pos, err := parse(fs, args)
 		if err != nil {
 			return err
@@ -211,9 +219,27 @@ func (c *cli) config(verb string, args []string) error {
 			*file = pos[0]
 		}
 		if *file == "" {
-			return errors.New("usage: armadactl config apply -f profile.json [--dry-run]")
+			return errors.New("usage: armadactl config apply -f profile.json [--try DEVICES [--for 15m]] [--dry-run]")
 		}
-		return c.applyProfiles(*file, *dryRun)
+		var trial *api.ConfigTrial
+		if *try > 0 {
+			trial = &api.ConfigTrial{Devices: *try, Minutes: int(watch.Minutes())}
+		}
+		return c.applyProfiles(*file, trial, *dryRun)
+	case "go-on", "go-back":
+		p, err := c.findProfile(args)
+		if err != nil {
+			return err
+		}
+		what, said := "finish", "every device it is for gets it"
+		if verb == "go-back" {
+			what, said = "undo", "trial undone"
+		}
+		if err := c.do("POST", "/api/v1/config-profiles/"+p.ID+"/trial/"+what, nil, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "%s: %s\n", p.Name, said)
+		return nil
 	case "delete", "rm":
 		p, err := c.findProfile(args)
 		if err != nil {
@@ -263,6 +289,13 @@ func (c *cli) previewProfile(p api.ConfigProfile) error {
 	}
 	fmt.Fprintf(c.out, "%s: for %d devices; %d would get it, %d change, %d lose it, %d stay as they are\n", p.Name, pv.Matched, pv.Apply, pv.Change, pv.Remove, pv.Same)
 	c.printChecks(pv.Checks)
+	if len(pv.Trial) > 0 {
+		var names []string
+		for _, d := range pv.Trial {
+			names = append(names, d.Name)
+		}
+		fmt.Fprintln(c.out, "tried first on: "+strings.Join(names, ", "))
+	}
 	if pv.Diff != "" {
 		fmt.Fprint(c.out, pv.Diff)
 	}
@@ -272,7 +305,7 @@ func (c *cli) previewProfile(p api.ConfigProfile) error {
 
 // applyProfiles creates or updates (by name) the profiles in a JSON file
 // holding one profile or a list.
-func (c *cli) applyProfiles(path string, dryRun bool) error {
+func (c *cli) applyProfiles(path string, trial *api.ConfigTrial, dryRun bool) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -317,6 +350,7 @@ func (c *cli) applyProfiles(path string, dryRun bool) error {
 				p.ID = e.ID
 			}
 		}
+		p.Trial = trial
 		if dryRun {
 			if err := c.previewProfile(p); err != nil {
 				return fmt.Errorf("%s: %w", p.Name, err)
@@ -328,6 +362,9 @@ func (c *cli) applyProfiles(path string, dryRun bool) error {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
 		fmt.Fprintf(c.out, "%s %s (%s)\n", verb, out.Name, out.ID)
+		if t := out.Trial; t != nil {
+			fmt.Fprintf(c.out, "  tried on %d devices first (%s); see config list\n", len(t.DeviceIDs), strings.Join(t.DeviceIDs, ", "))
+		}
 	}
 	return nil
 }

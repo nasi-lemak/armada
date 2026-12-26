@@ -39,6 +39,22 @@ shows how many devices have applied each profile, are still pending, or failed.
 where another profile wins, and what changes in the profile. Disabling, deleting and restoring say
 the same first.
 
+**Trying a change on a few devices first.** The review offers to start with 1 to 20 devices; the
+dashboard suggests it when a change reaches five or more. Armada picks devices that are online, well
+and not in maintenance, from different customers where it can. The others keep the version before.
+
+- When all of them have applied it and stayed well for the time you set (15 minutes by default),
+  every device gets it.
+- If one can't apply it, goes silent or gets a critical health problem, or doesn't apply it within
+  half an hour, it stops there. The overview says so, with the reason. **Go back** undoes it on the
+  trial devices; **Give it to everyone now** continues; or correct the profile and try again.
+- Saving without a trial, disabling, deleting and restoring a version are for every device at once.
+- A change that cuts a device off the network can't be undone from Armada on that device. The trial
+  is there so that it is one device, not all.
+
+From the command line: `config apply -f profiles.json --try 3 --for 30m`, then `config go-on` or
+`config go-back`.
+
 **Which profile applies.** When several enabled profiles of the same kind and target match a device,
 the highest `priority` wins (then the most recently changed). Profiles are not merged, so give a
 site- or customer-specific profile a higher priority than the fleet-wide one.

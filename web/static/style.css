@@ -654,7 +654,8 @@ dialog.stepup input { width: 100%; }
 .story li { display: flex; gap: 12px; padding: 6px 0; }
 .story time { color: var(--muted); font-size: 12.5px; flex: none; line-height: 1.6; }
 
-/* ---- starting a rollout ---- */
+/* ---- starting a rollout, trying out configuration ---- */
+.trial-state { white-space: normal; display: grid; gap: 4px; margin-top: 6px; min-width: 240px; }
 .reach { background: var(--panel-2); border-radius: 6px; padding: 8px 12px; margin-bottom: 0; }
 .reach:empty { display: none; }
 .form-grid .two { grid-column: span 2; }

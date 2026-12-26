@@ -138,9 +138,10 @@ async function viewConfig(root) {
     return confirm(`${what}? ` + (impact(p) ? `Devices: ${impact(p)}${back ? ` (${back} to another profile's)` : ''}.` : 'No device changes.') + p.checks.filter(c => c.severity !== 'info').map(c => '\n\n' + c.title + '.').join(''));
   };
   const save = async body => {
-    const saved = await guard(() => editing ? api('PUT', '/api/v1/config-profiles/' + editing.id, body) : api('POST', '/api/v1/config-profiles', body),
-      'Saved. Connected devices apply it within seconds');
-    if (saved) { reset(); form.close(); refresh(); }
+    const saved = await guard(() => editing ? api('PUT', '/api/v1/config-profiles/' + editing.id, body) : api('POST', '/api/v1/config-profiles', body));
+    if (!saved) return;
+    toast(saved.trial ? `Saved. ${countOf(saved.trial.device_ids.length, 'device')} try it first` : 'Saved. Connected devices apply it within seconds');
+    reset(); form.close(); refresh(); guard(refreshDrift);
   };
   const OUTCOME = { apply: ['ok', 'gets it'], change: ['ok', 'changes'], remove: ['warn', 'loses it'], error: ['bad', 'can\'t'] };
   const showReview = async body => {
@@ -148,16 +149,39 @@ async function viewConfig(root) {
     if (!p) return;
     const n = p.apply + p.change + p.remove;
     if (!n && !p.checks.length) return save(body); // nothing to look at
+    // First on a few: the way it starts when it reaches more than a handful.
+    const online = n - p.offline, some = [1, 3, 5, 10, 20].filter(k => k < online);
+    const first = h('select', { 'aria-label': 'Start with' }, some.map(k => h('option', { value: String(k) }, countOf(k, 'device') + ' first, then everyone if they stay well')),
+      h('option', { value: '' }, 'Everyone at once'));
+    first.value = online < 5 ? '' : online < 40 ? '1' : '3';
+    const mins = h('input', { type: 'number', min: '1', max: '10080', value: '15', 'aria-label': 'Minutes to watch them' });
+    const minsLabel = h('label', {}, 'Watch them for (minutes)', mins);
+    const names = h('p', { class: 'muted small', role: 'status' });
+    const withTrial = () => first.value ? { ...body, trial: { devices: parseInt(first.value, 10), minutes: parseInt(mins.value || '15', 10) } } : body;
+    let asked = 0;
+    const syncFirst = async () => {
+      minsLabel.classList.toggle('hidden', !first.value);
+      go.textContent = first.value ? `Save and try it on ${countOf(parseInt(first.value, 10), 'device')}` : n ? `Save and change ${countOf(n, 'device')}` : 'Save';
+      const mine = ++asked;
+      replace(names);
+      if (!first.value) return;
+      const t = await ask({ ...withTrial(), id: editing ? editing.id : undefined });
+      if (!t || mine !== asked) return;
+      const no = t.checks.find(c => c.title.startsWith('It can\'t be tried'));
+      replace(names, no ? no.detail : `Tried on ${(t.trial || []).map(d => d.name).join(', ')}. The others keep what they have. If one of these fails, goes silent or gets a critical health problem, it stops there and the overview says so.`);
+    };
+    first.addEventListener('change', syncFirst);
     const shown = p.devices.slice(0, 200), grave = p.checks.some(c => c.severity === 'critical');
     const sure = h('input', { type: 'checkbox' });
-    const go = h('button', { class: 'btn primary', type: 'button', disabled: grave || undefined }, n ? `Save and change ${countOf(n, 'device')}` : 'Save');
+    const go = h('button', { class: 'btn primary', type: 'button', disabled: grave || undefined }, 'Save');
     sure.addEventListener('change', () => { go.disabled = !sure.checked; });
-    go.addEventListener('click', async () => { go.disabled = true; await save(body); go.disabled = false; });
+    go.addEventListener('click', async () => { go.disabled = true; await save(withTrial()); go.disabled = false; });
     replace(review, h('h3', { id: 'config-review-h' }, 'Review: ' + body.name),
       h('dl', { class: 'kv' },
         h('dt', {}, 'Devices'), h('dd', {}, (p.whole_fleet ? 'the whole fleet, ' : '') + (body.enabled ? `it is for ${countOf(p.matched, 'device')}: ` : 'disabled: ') + (impact(p) || 'nothing changes') + (p.same ? `, ${p.same} stay as they are` : '')),
         reviewCustomers(p.customers)),
-      p.checks.length ? reviewChecks(p.checks) : null,
+      n ? h('div', {}, h('div', { class: 'form-grid' }, h('label', { class: 'two' }, 'Start with', first), minsLabel), names) : null,
+      p.checks.length ? reviewChecks(p.checks.filter(c => n < 2 || !c.title.endsWith('all at once'))) : null,
       p.diff ? h('details', { open: !!editing || undefined }, h('summary', {}, 'What changes in the profile'), diffView(p.diff)) : null,
       p.devices.length ? h('details', { open: p.devices.length <= 10 || undefined }, h('summary', {}, `Each device (${p.devices.length})`), table(['Device', 'Outcome', 'Why'], shown.map(d => h('tr', {},
         h('td', {}, h('a', { href: '#/devices/' + d.id, target: '_blank' }, d.name)),
@@ -165,6 +189,7 @@ async function viewConfig(root) {
         h('td', {}, d.reason || '')))), p.devices.length > shown.length ? h('p', { class: 'muted' }, `Showing ${shown.length} of ${p.devices.length}.`) : null) : null,
       grave ? h('label', { class: 'check' }, sure, 'I have looked at this and want to save it anyway') : null,
       h('div', { class: 'btn-row' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => { reset(); form.close(); } }, 'Cancel')));
+    syncFirst();
     review.classList.remove('hidden');
     buttons.classList.add('hidden');
     review.scrollIntoView({ block: 'nearest' });
@@ -233,6 +258,22 @@ async function viewConfig(root) {
     const ps = await api('GET', '/api/v1/config-profiles');
     const del = p => async () => { if (await confirmed('Delete ' + p.name, { id: p.id }, true) && await guard(() => api('DELETE', '/api/v1/config-profiles/' + p.id), 'Profile deleted') !== undefined) refresh(); };
     form.openIfEmpty(ps.length);
+    const decide = (p, what, msg, ok) => async () => { if (confirm(msg) && await guard(() => api('POST', `/api/v1/config-profiles/${p.id}/trial/${what}`), ok)) refresh(); };
+    // A change being tried out, or stopped there, and what can be done.
+    const trialState = p => {
+      const t = p.trial, held = t.state === 'held', on = countOf(t.device_ids.length, 'device');
+      return h('div', { class: 'trial-state' },
+        h('div', {}, badge(held ? 'warning' : 'info', held ? 'stopped' : 'trial'), ' ', held ? t.reason : t.applied_at
+          ? `on ${on}, well so far; everyone gets it ${new Date(new Date(t.applied_at).getTime() + t.minutes * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          : `waiting for ${on} to apply it`),
+        h('div', { class: 'muted small' }, 'Tried on ', t.device_ids.slice(0, 5).map((id, i) => [i ? ', ' : '', h('a', { href: '#/devices/' + id }, trialNames[id] || id)]), t.device_ids.length > 5 ? ` and ${t.device_ids.length - 5} more` : '', '. ',
+          t.previous ? 'The others keep the version before.' : 'The others don\'t have it.'),
+        h('div', { class: 'btn-row need-operator' },
+          h('button', { class: 'btn small', onclick: decide(p, 'undo', t.previous ? `Go back to the version of ${p.name} before this change?` : `Stop the trial? ${p.name} has no version before, so it is disabled.`, 'Undone') }, t.previous ? 'Go back' : 'Stop and disable'),
+          h('button', { class: 'btn small ghost', onclick: decide(p, 'finish', `Give this version of ${p.name} to every device it is for now?${held ? '\n\nIt was stopped: ' + t.reason + '.' : ''}`, 'Every device gets it') }, 'Give it to everyone now')));
+    };
+    let trialNames = {};
+    if (ps.some(p => p.trial)) trialNames = Object.fromEntries((await api('GET', '/api/v1/devices')).map(d => [d.id, d.name]));
     replace(list, table(['Profile', 'Devices', 'Priority', 'State', ''],
       ps.map(p => {
         const c = p.compliance || {};
@@ -244,7 +285,8 @@ async function viewConfig(root) {
           h('td', {}, String(p.priority)),
           h('td', { class: 'nowrap' }, `${c.applied || 0} applied · ${c.pending || 0} pending`,
             c.failed ? [' · ', h('span', { class: 'bad-text' }, `${c.failed} failed`)] : null,
-            c.drifted ? [' · ', h('span', { class: 'warn-text' }, `${c.drifted} changed on device`)] : null),
+            c.drifted ? [' · ', h('span', { class: 'warn-text' }, `${c.drifted} changed on device`)] : null,
+            p.trial ? trialState(p) : null),
           h('td', {}, h('div', { class: 'btn-row need-operator' },
             h('button', { class: 'btn small', onclick: () => fill(p) }, 'Edit'),
             h('button', { class: 'btn small', onclick: () => guard(() => showHistory(p)) }, 'History'),

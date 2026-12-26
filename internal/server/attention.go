@@ -485,6 +485,23 @@ func (s *Server) attentionFleet(ctx context.Context, p *principal, now time.Time
 			Action: "See which devices failed and why, then resume, roll back or abort.",
 			Link:   depLink(paused)})
 	}
+	profiles, err := s.store.ListConfigProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	var held []string
+	for _, cp := range profiles {
+		if cp.Trial != nil && cp.Trial.State == api.ConfigTrialHeld {
+			held = append(held, cp.Name+": "+cp.Trial.Reason)
+		}
+	}
+	if n := len(held); n > 0 {
+		a.Items = append(a.Items, api.AttentionItem{Kind: "config_trial", Severity: api.AttentionWarning, Count: n,
+			Title:  countOf(n, "configuration change stopped at its trial", "configuration changes stopped at their trials"),
+			Detail: listSome(held, 3) + ". The other devices keep the version before it.",
+			Action: "Look at those devices, then go back to the version before, or correct the profile and try again.",
+			Link:   "#/config"})
+	}
 	if n := len(blocked); n > 0 {
 		a.Items = append(a.Items, api.AttentionItem{Kind: "deployment_blocked", Severity: api.AttentionWarning, Count: n,
 			Title:  countOf(n, "rollout can't advance", "rollouts can't advance"),

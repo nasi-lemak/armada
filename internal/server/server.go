@@ -921,6 +921,8 @@ func (s *Server) Handler() http.Handler {
 	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}", s.handleGetConfigProfile)
 	operator(fleetOnly, "POST /api/v1/config-profiles", s.handlePutConfigProfile)
 	operator(fleetOnly, "POST /api/v1/config-profiles/preview", s.handlePreviewConfigProfile)
+	operator(fleetOnly, "POST /api/v1/config-profiles/{id}/trial/finish", s.handleFinishConfigTrial)
+	operator(fleetOnly, "POST /api/v1/config-profiles/{id}/trial/undo", s.handleUndoConfigTrial)
 	operator(fleetOnly, "PUT /api/v1/config-profiles/{id}", s.handlePutConfigProfile)
 	operator(fleetOnly, "DELETE /api/v1/config-profiles/{id}", s.handleDeleteConfigProfile)
 	viewer(fleetOnly, "GET /api/v1/config-profiles/{id}/versions", s.handleListConfigVersions)
@@ -1175,6 +1177,9 @@ func (s *Server) Tick(ctx context.Context) error {
 		if err := s.evaluateDeployment(ctx, d, now); err != nil {
 			return err
 		}
+	}
+	if err := s.evaluateTrials(ctx, now); err != nil {
+		return err
 	}
 	if err := s.scheduleTick(ctx, now); err != nil {
 		return err

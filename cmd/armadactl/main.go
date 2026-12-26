@@ -306,9 +306,13 @@ Configuration profiles:
                                              profile too, by its ID)
   config drift [--state drifted,failed,pending,removing] [--group ID] [--label K=V]... [--profile P] [--csv]
                                              devices whose configuration doesn't match their profiles
-  config apply -f profile.json [--dry-run]   create or update by name (one profile or a list;
+  config apply -f profile.json [--try DEVICES [--for 15m]] [--dry-run]
+                                             create or update by name (one profile or a list;
                                              files may use "content_file": "./app.conf");
-                                             --dry-run says which devices would change, and how
+                                             --try: on that many devices first, then everyone
+                                             if they stay well; --dry-run says which devices
+                                             would change, and how
+  config go-on|go-back <id|name>             end a trial: everyone gets it, or nobody keeps it
   config enable|disable|delete <id|name>
 
 Users and access:
