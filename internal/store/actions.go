@@ -73,6 +73,29 @@ func (s *Store) BatchActionStatus(ctx context.Context, batchID string) (map[stri
 	return out, rows.Err()
 }
 
+// BatchDevices maps device ID to action ID for a bulk operation's actions.
+func (s *Store) BatchDevices(ctx context.Context, batchID string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT device_id, id FROM actions WHERE batch_id=?`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var dev, id string
+		if err := rows.Scan(&dev, &id); err != nil {
+			return nil, err
+		}
+		out[dev] = id
+	}
+	return out, rows.Err()
+}
+
+// UnfinishedBulkOperations returns those recorded as still running.
+func (s *Store) UnfinishedBulkOperations(ctx context.Context) ([]*api.BulkOperation, error) {
+	return s.bulkOperations(ctx, `SELECT spec FROM bulk_operations WHERE json_extract(spec, '$.state')=?`, api.BulkRunning)
+}
+
 // PutBulkOperation records a bulk operation.
 func (s *Store) PutBulkOperation(ctx context.Context, b *api.BulkOperation) error {
 	return s.putDoc(ctx, "bulk_operations", b.ID, b.CreatedAt, b)
@@ -86,7 +109,11 @@ func (s *Store) GetBulkOperation(ctx context.Context, id string) (*api.BulkOpera
 
 // ListBulkOperations returns the most recent bulk operations, newest first.
 func (s *Store) ListBulkOperations(ctx context.Context, limit int) ([]*api.BulkOperation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT spec FROM bulk_operations ORDER BY created_at DESC, rowid DESC LIMIT ?`, limit)
+	return s.bulkOperations(ctx, `SELECT spec FROM bulk_operations ORDER BY created_at DESC, rowid DESC LIMIT ?`, limit)
+}
+
+func (s *Store) bulkOperations(ctx context.Context, query string, args ...any) ([]*api.BulkOperation, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

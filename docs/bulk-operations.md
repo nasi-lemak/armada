@@ -27,6 +27,15 @@ an operation and choose **Apply…**. The same operations are in the CLI (`armad
   included.
 - **Progress for actions.** Reboots and commands are tracked per device (queued, sent, succeeded,
   failed) on the operation's page in the dashboard, or with `armadactl bulk get <id>`.
+- **Failed isn't skipped.** Devices the change was tried on without success are listed under `failed`
+  with the reason; the others go on.
+- **It survives interruptions.** The operation is on record before its first change, and goes on if
+  your browser leaves. If the server itself stops halfway, the operation reads `interrupted` after
+  its restart: the devices it reached, those it didn't, and (for changes such as labels) those where
+  it isn't known.
+- **It runs once.** Send a unique `request_id` with a run. If the answer gets lost, send the same
+  request again: you get the first run's result, not a second reboot. The dashboard and
+  `armadactl` do this by themselves.
 - **Paced check-ins.** Devices are woken about 50 a second, so a large batch doesn't hit the server
   at once.
 - **Audit.** The activity log records each operation (`bulk.<operation>`) and the usual per-device
@@ -74,6 +83,8 @@ restart. Set them up under **Devices → Scheduled actions**.
   window. A reboot won't page anyone. Set the hold to 0 to turn this off.
 - **Each run is a bulk operation:** its progress shows on the Bulk page, and the activity log records
   `schedule.ran` (or `schedule.failed`).
+- **Interrupted runs:** if the server stops during a run, that run is recorded as interrupted and isn't
+  started again until its next time.
 - **Missed runs:** if the server was down more than an hour past a run time, the run is recorded as
   missed rather than run late.
 - **Run now** tries a schedule immediately. **Pause** keeps it without running.

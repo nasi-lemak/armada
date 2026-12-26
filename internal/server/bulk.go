@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -189,7 +191,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 	case b.DryRun:
 		writeJSON(w, http.StatusOK, b)
 	default:
-		writeJSON(w, http.StatusCreated, b)
+		writeJSON(w, code, b)
 	}
 }
 
@@ -198,6 +200,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 // scheduled runs don't.
 func (s *Server) runBulk(ctx context.Context, p *principal, req *api.BulkRequest, needExpect bool) (*api.BulkOperation, int, error) {
 	req.Note = strings.TrimSpace(req.Note)
+	unlock := func() {}
 	op, code, err := s.bulkOperation(ctx, p, req)
 	if err != nil {
 		return nil, code, err
@@ -207,6 +210,36 @@ func (s *Server) runBulk(ctx context.Context, p *principal, req *api.BulkRequest
 	}
 	if needExpect && !req.DryRun && req.Expect == nil {
 		return nil, http.StatusBadRequest, errors.New("set expect to the number of devices the dry run matched")
+	}
+	id := ""
+	if !req.DryRun {
+		// Once begun, it goes on when the browser that asked is gone.
+		ctx = context.WithoutCancel(ctx)
+		id = newID("blk")
+		if req.RequestID != "" {
+			if len(req.RequestID) > 128 {
+				return nil, http.StatusBadRequest, errors.New("request_id is limited to 128 characters")
+			}
+			id = repeatableID(p, req.RequestID)
+			s.bulkMu.Lock() // until the operation is on record
+			locked := true
+			unlock = func() {
+				if locked {
+					locked = false
+					s.bulkMu.Unlock()
+				}
+			}
+			defer unlock()
+			prev, err := s.store.GetBulkOperation(ctx, id)
+			if err == nil && (prev.Operation != req.Operation || prev.Summary != op.summary) {
+				return nil, http.StatusConflict, errors.New("this request_id was used for another operation")
+			} else if err == nil {
+				s.addBulkProgress(ctx, prev)
+				return prev, http.StatusOK, nil
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return nil, http.StatusInternalServerError, err
+			}
+		}
 	}
 	devs, err := s.store.ListDevices(ctx)
 	if err != nil {
@@ -227,10 +260,7 @@ func (s *Server) runBulk(ctx context.Context, p *principal, req *api.BulkRequest
 
 	b := &api.BulkOperation{Operation: req.Operation, Summary: op.summary, DryRun: req.DryRun, Matched: len(targets),
 		Applied: []api.BulkTarget{}, Skipped: []api.BulkTarget{}, CreatedBy: p.name, CreatedAt: s.now(), ClientScope: req.ClientScope}
-	if !req.DryRun {
-		b.ID = newID("blk")
-	}
-	var wake []string
+	var apply []*api.Device
 	for _, d := range targets {
 		t := api.BulkTarget{ID: d.ID, Name: d.Name}
 		if api.RoleRank(p.roleFor(d)) < api.RoleRank(api.RoleOperator) {
@@ -242,30 +272,53 @@ func (s *Server) runBulk(ctx context.Context, p *principal, req *api.BulkRequest
 			b.Skipped = append(b.Skipped, t)
 			continue
 		}
-		if !req.DryRun {
-			actionID, err := op.apply(ctx, d, b.ID)
-			if err != nil {
-				s.log.Error("bulk operation", "batch", b.ID, "device", d.ID, "err", err)
-				t.Reason = "failed: " + err.Error()
-				b.Skipped = append(b.Skipped, t)
-				continue
-			}
-			if actionID != "" {
-				t.ActionID, t.Status = actionID, api.ActionQueued
-			}
-			if op.wake {
-				wake = append(wake, d.ID)
-			}
-		}
 		b.Applied = append(b.Applied, t)
+		apply = append(apply, d)
 	}
 	if req.DryRun {
 		return b, http.StatusOK, nil
 	}
+	// On record before the first change, so that a server that dies halfway
+	// knows afterwards what it was doing (recoverBulk).
+	b.ID, b.State = id, api.BulkRunning
 	if err := s.store.PutBulkOperation(ctx, b); err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
+	unlock()
+	planned := b.Applied
+	b.Applied, b.State = []api.BulkTarget{}, api.BulkDone
+	var wake []string
+	for i, d := range apply {
+		t := planned[i]
+		if s.bulkFault != nil {
+			s.bulkFault()
+		}
+		actionID, err := op.apply(ctx, d, b.ID)
+		if err != nil {
+			s.log.Error("bulk operation", "batch", b.ID, "device", d.ID, "err", err)
+			t.Reason = err.Error()
+			b.Failed = append(b.Failed, t)
+			continue
+		}
+		if actionID != "" {
+			t.ActionID, t.Status = actionID, api.ActionQueued
+		}
+		if op.wake {
+			wake = append(wake, d.ID)
+		}
+		b.Applied = append(b.Applied, t)
+	}
+	if err := s.store.PutBulkOperation(ctx, b); err != nil {
+		// The changes are made: say so, and record it when that works again.
+		s.log.Error("could not record a finished bulk operation; trying again", "batch", b.ID, "err", err)
+		s.bulkMu.Lock()
+		s.bulkUnsaved = append(s.bulkUnsaved, b)
+		s.bulkMu.Unlock()
+	}
 	msg := fmt.Sprintf("bulk %s on %d devices", op.summary, len(b.Applied))
+	if len(b.Failed) > 0 {
+		msg += fmt.Sprintf(" (failed on %d)", len(b.Failed))
+	}
 	if len(b.Skipped) > 0 {
 		msg += fmt.Sprintf(" (%d skipped)", len(b.Skipped))
 	}
@@ -273,6 +326,72 @@ func (s *Server) runBulk(ctx context.Context, p *principal, req *api.BulkRequest
 	s.wakeIDs(wake)
 	s.addBulkProgress(ctx, b)
 	return b, http.StatusCreated, nil
+}
+
+// repeatableID is the ID of the operation p asks for with a request ID.
+func repeatableID(p *principal, requestID string) string {
+	sum := sha256.Sum256([]byte(p.name + "\x00" + requestID))
+	return "blk_" + hex.EncodeToString(sum[:8])
+}
+
+// saveBulk records the finished operations whose record couldn't be written.
+func (s *Server) saveBulk(ctx context.Context) error {
+	s.bulkMu.Lock()
+	defer s.bulkMu.Unlock()
+	for len(s.bulkUnsaved) > 0 {
+		if err := s.store.PutBulkOperation(ctx, s.bulkUnsaved[0]); err != nil {
+			return err
+		}
+		s.bulkUnsaved = s.bulkUnsaved[1:]
+	}
+	return nil
+}
+
+// recoverBulk settles, at startup, the operations that were running when
+// the server stopped: which devices were reached, which weren't, and which
+// can't be told.
+func (s *Server) recoverBulk(ctx context.Context) error {
+	ops, err := s.store.UnfinishedBulkOperations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, b := range ops {
+		queued, err := s.store.BatchDevices(ctx, b.ID)
+		if err != nil {
+			return err
+		}
+		planned := b.Applied
+		b.Applied, b.State = []api.BulkTarget{}, api.BulkInterrupted
+		for _, t := range planned {
+			switch id, ok := queued[t.ID]; {
+			case ok:
+				t.ActionID, t.Status = id, api.ActionQueued
+				b.Applied = append(b.Applied, t)
+				continue
+			case queuesActions(b.Operation):
+				t.Reason = "not done: the server stopped before it got to this device"
+			default:
+				t.Reason = "not known: the server stopped during the operation. Running it again is safe"
+			}
+			b.Failed = append(b.Failed, t)
+		}
+		if err := s.store.PutBulkOperation(ctx, b); err != nil {
+			return err
+		}
+		s.event(ctx, "bulk.interrupted", "", "", fmt.Sprintf("bulk %s was interrupted: the server stopped. Done on %d of %d devices for sure — %s",
+			b.Summary, len(b.Applied), len(planned), b.ID))
+	}
+	return nil
+}
+
+// queuesActions: the operation queues an action on each device (the others
+// change the device's record).
+func queuesActions(op string) bool {
+	switch op {
+	case api.BulkWake, api.BulkSetLabels, api.BulkRemoveLabels, api.BulkSetChannel, api.BulkLifecycle:
+		return false
+	}
+	return true
 }
 
 // wakeIDs wakes connected devices, spread out so a large batch doesn't

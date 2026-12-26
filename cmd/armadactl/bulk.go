@@ -1,10 +1,14 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 )
@@ -37,12 +41,18 @@ func (c *cli) bulk(verb string, args []string) error {
 			return c.printJSON(b)
 		}
 		fmt.Fprintf(c.out, "%s: %s by %s, %s\n", b.ID, b.Summary, dash(b.CreatedBy), ago(b.CreatedAt))
+		if b.State == api.BulkRunning || b.State == api.BulkInterrupted {
+			fmt.Fprintf(c.out, "State: %s\n", b.State)
+		}
 		if p := fmtProgress(b.Progress); p != "" {
 			fmt.Fprintf(c.out, "Progress: %s\n", p)
 		}
 		var rows [][]string
 		for _, t := range b.Applied {
 			rows = append(rows, []string{t.ID, t.Name, dash(t.Status), ""})
+		}
+		for _, t := range b.Failed {
+			rows = append(rows, []string{t.ID, t.Name, "failed", t.Reason})
 		}
 		for _, t := range b.Skipped {
 			rows = append(rows, []string{t.ID, t.Name, "skipped", t.Reason})
@@ -126,14 +136,32 @@ func (c *cli) bulk(verb string, args []string) error {
 		return nil
 	}
 	req.DryRun, req.Expect = false, &prev.Matched
+	req.RequestID = rand.Text()
 	var b api.BulkOperation
-	if err := c.do("POST", "/api/v1/bulk", req, &b); err != nil {
-		return err
+	for try := 1; ; try++ {
+		err := c.do("POST", "/api/v1/bulk", req, &b)
+		if err == nil {
+			break
+		}
+		// No answer: it may have run. With its request ID, asking again
+		// gets the result instead of running it twice.
+		var ue *url.Error
+		if !errors.As(err, &ue) {
+			return err
+		}
+		if try == 3 {
+			return fmt.Errorf("%w\nNo answer from the server, so it isn't known whether this ran: see armadactl bulk list", err)
+		}
+		time.Sleep(time.Duration(try) * time.Second)
 	}
 	if c.json {
 		return c.printJSON(b)
 	}
 	fmt.Fprintf(c.out, "%s: applied to %d devices, skipped %d (%s)\n", b.Summary, len(b.Applied), len(b.Skipped), b.ID)
+	if len(b.Failed) > 0 {
+		fmt.Fprintf(c.out, "Failed on %d:\n", len(b.Failed))
+		printTargets(c, "failed", b.Failed)
+	}
 	printSkipped(c, b.Skipped)
 	if b.Progress != nil {
 		fmt.Fprintf(c.out, "Follow it with: armadactl bulk get %s\n", b.ID)
@@ -141,13 +169,15 @@ func (c *cli) bulk(verb string, args []string) error {
 	return nil
 }
 
-func printSkipped(c *cli, skipped []api.BulkTarget) {
+func printSkipped(c *cli, skipped []api.BulkTarget) { printTargets(c, "skip", skipped) }
+
+func printTargets(c *cli, what string, skipped []api.BulkTarget) {
 	for i, t := range skipped {
 		if i == 10 {
 			fmt.Fprintf(c.out, "  … and %d more\n", len(skipped)-10)
 			break
 		}
-		fmt.Fprintf(c.out, "  skip %s (%s): %s\n", t.Name, t.ID, t.Reason)
+		fmt.Fprintf(c.out, "  %s %s (%s): %s\n", what, t.Name, t.ID, t.Reason)
 	}
 }
 

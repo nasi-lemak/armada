@@ -225,7 +225,7 @@ const STATUS_TONE = {
   online: 'ok', offline: 'bad', ok: 'ok', warning: 'warn', critical: 'bad', unknown: '', firing: 'bad', resolved: 'ok',
   high: 'bad', medium: 'warn', low: '',
   enabled: 'ok', disabled: '',
-  running: 'info', paused: 'warn', aborted: 'bad', completed: 'ok',
+  running: 'info', interrupted: 'warn', paused: 'warn', aborted: 'bad', completed: 'ok',
   succeeded: 'ok', failed: 'bad', rolled_back: 'warn', pending: '', downloading: 'info', installing: 'info',
   queued: '', sent: 'info', rejected: 'warn', expired: 'warn', 'no access': 'bad', awaiting_approval: 'warn', live: 'ok', scheduled: 'info', applied: 'ok', removing: 'info', revoked: 'bad', active: 'ok', attested: 'ok', bound: 'ok', 'attested (unlocked)': 'warn',
   maintenance: 'info', drifted: 'warn', acked: 'info', grouped: 'info', escalated: 'bad', quiet: 'info', waiting: '', ended: '',
@@ -272,9 +272,9 @@ function attentionRow(it, customerLabel) {
     h('div', { class: 'attn-next' }, h('strong', {}, 'Next: '), it.action));
 }
 
-function badge(status) {
+function badge(status, text) {
   const tone = STATUS_TONE[status] || '';
-  return h('span', { class: 'badge ' + tone }, h('span', { class: 'dot ' + (tone === 'info' ? '' : tone) }), status.replace('_', ' '));
+  return h('span', { class: 'badge ' + tone }, h('span', { class: 'dot ' + (tone === 'info' ? '' : tone) }), text || status.replace('_', ' '));
 }
 
 function table(headers, rows, emptyMsg) {

@@ -752,6 +752,9 @@ type BulkRequest struct {
 
 	DryRun bool `json:"dry_run,omitempty"`
 	Expect *int `json:"expect,omitempty"`
+	// RequestID (any unique text) makes a real run safe to send again when
+	// its answer got lost: the second request gets the first one's result.
+	RequestID string `json:"request_id,omitempty"`
 	// ClientScope is set by the server for operations a client's scheduled
 	// action runs, so that client's accounts can see them.
 	ClientScope Selector `json:"-"`
@@ -761,11 +764,18 @@ type BulkRequest struct {
 type BulkTarget struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	Reason string `json:"reason,omitempty"` // why it was skipped
+	Reason string `json:"reason,omitempty"` // why it was skipped, or failed
 	// ActionID and Status follow an action queued on the device.
 	ActionID string `json:"action_id,omitempty"`
 	Status   string `json:"status,omitempty"`
 }
+
+// States of a bulk operation.
+const (
+	BulkRunning     = "running"
+	BulkDone        = "done"
+	BulkInterrupted = "interrupted" // the server stopped before it was through
+)
 
 // BulkOperation records a bulk operation (or previews one).
 type BulkOperation struct {
@@ -776,8 +786,14 @@ type BulkOperation struct {
 	Matched   int          `json:"matched"` // devices matching the selector that you can see
 	Applied   []BulkTarget `json:"applied"`
 	Skipped   []BulkTarget `json:"skipped"`
-	CreatedBy string       `json:"created_by,omitempty"`
-	CreatedAt time.Time    `json:"created_at"`
+	// Failed are the devices the change was tried on without success, or
+	// where it isn't known whether it was made.
+	Failed []BulkTarget `json:"failed,omitempty"`
+	// State is one of the Bulk* states (empty in records of older servers:
+	// done).
+	State     string    `json:"state,omitempty"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// ClientScope: run by a client's scheduled action (visible to that client).
 	ClientScope Selector `json:"client_scope,omitempty"`
 	// Progress counts the queued actions by status (on read; actions only).

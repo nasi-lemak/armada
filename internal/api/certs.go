@@ -330,6 +330,7 @@ type ScheduledRun struct {
 	BulkID  string    `json:"bulk_id,omitempty"`
 	Applied int       `json:"applied"`
 	Skipped int       `json:"skipped"`
+	Failed  int       `json:"failed,omitempty"`
 	Missed  bool      `json:"missed,omitempty"` // the server wasn't running at the time
 	Manual  bool      `json:"manual,omitempty"` // run now, by hand
 	Error   string    `json:"error,omitempty"`

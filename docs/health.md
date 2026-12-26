@@ -19,6 +19,7 @@ These run on Linux. On macOS, Windows and the BSDs, the agent checks SSD/HDD SMA
 | SD cards | no wear reporting exists on consumer cards, so it watches for failure signs | kernel I/O and filesystem errors, filesystems the kernel remounted read-only |
 | Kernel log | I/O and filesystem errors per disk (`/dev/kmsg`) | any errors in the last 24h (≥20 is critical) |
 | Agent storage (`agent-storage`, all systems) | writes a small file in the agent's `state_dir` | critical: the agent can't save its state, so it runs no updates and no actions |
+| Clock (`clock`, all systems) | the device's time compared with the server's, at each check-in | warning from 1 minute off, critical from 5. While it is off, maintenance windows go by the server's time and the times in the device's reports are corrected |
 | Read-only filesystems | mounts that should be writable (per `/etc/fstab`, or remounted by the kernel after errors) | critical |
 | RAID | `/proc/mdstat` | degraded or rebuilding arrays |
 | Disk space / inodes | every mounted filesystem | 85% / 95% (configurable) |

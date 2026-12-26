@@ -273,6 +273,10 @@ func DefaultConfig() Config {
 type Server struct {
 	flush        func() error // the database, to disk; tests replace it
 	blind        blindSpots
+	bulkMu       sync.Mutex // guards what follows; also held while a repeatable operation gets on record
+	bulkUnsaved  []*api.BulkOperation
+	bulkFault    func() // called before each device's change; tests
+	lock         *dirLock
 	stageCutoffs sync.Map // deployment ID -> stageCutoff (see progression.go)
 	stageSizing  stageSizing
 	// offerMu serialises new update offers while a concurrency limit
@@ -378,6 +382,16 @@ func New(cfg Config) (*Server, error) {
 	if err := checkRestoreMarker(cfg.DataDir); err != nil {
 		return nil, err
 	}
+	lock, err := lockDataDir(cfg.DataDir, cfg.Logger)
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			lock.release()
+		}
+	}()
 	artifactDir := filepath.Join(cfg.DataDir, "artifacts")
 	if err := os.MkdirAll(artifactDir, 0o700); err != nil {
 		return nil, err
@@ -510,6 +524,7 @@ func New(cfg Config) (*Server, error) {
 		metrics:      newMetrics(),
 		secrets:      secrets,
 		flush:        st.Flush,
+		lock:         lock,
 	}
 	if cfg.OIDC.Issuer != "" {
 		if s.sso, err = newSSO(cfg.OIDC); err != nil {
@@ -559,6 +574,10 @@ func New(cfg Config) (*Server, error) {
 		st.Close()
 		return nil, err
 	}
+	if err := s.recoverBulk(context.Background()); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("interrupted bulk operations: %w", err)
+	}
 	s.checkpoints.exported = -1
 	s.startOutbox()
 	if err := s.startEventHooks(); err != nil {
@@ -569,6 +588,7 @@ func New(cfg Config) (*Server, error) {
 		s.Close()
 		return nil, err
 	}
+	started = true
 	return s, nil
 }
 
@@ -585,6 +605,7 @@ func (s *Server) Close() error {
 		s.stopEventHooks()
 		s.stopForwarder()
 		err = s.store.Close()
+		s.lock.release()
 	})
 	return err
 }
@@ -1116,6 +1137,9 @@ func (s *Server) Tick(ctx context.Context) error {
 	now := s.now()
 	if err := s.noteAlive(ctx, now); err != nil {
 		return err // nothing below could be recorded, and none of it would be sure
+	}
+	if err := s.saveBulk(ctx); err != nil {
+		return err
 	}
 	if err := s.startScheduled(ctx, now); err != nil {
 		return err

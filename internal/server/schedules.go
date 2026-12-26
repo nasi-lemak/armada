@@ -124,15 +124,15 @@ func (s *Server) runSchedule(ctx context.Context, sa *api.ScheduledAction, now t
 	if err == nil {
 		var b *api.BulkOperation
 		if b, _, err = s.runBulk(ctx, p, scheduleBulkRequest(sa, false), false); err == nil {
-			run.BulkID, run.Applied, run.Skipped = b.ID, len(b.Applied), len(b.Skipped)
+			run.BulkID, run.Applied, run.Skipped, run.Failed = b.ID, len(b.Applied), len(b.Skipped), len(b.Failed)
 		}
 	}
 	if err != nil {
 		run.Error = err.Error()
 		s.logEvent(ctx, "schedule.failed", "", "", fmt.Sprintf("scheduled action %q failed: %v", sa.Name, err))
 	} else {
-		s.logEvent(ctx, "schedule.ran", "", "", fmt.Sprintf("scheduled action %q: %s on %s (%d skipped) — %s",
-			sa.Name, sa.Operation, plural(run.Applied, "device"), run.Skipped, run.BulkID))
+		s.logEvent(ctx, "schedule.ran", "", "", fmt.Sprintf("scheduled action %q: %s on %s (%d skipped, %d failed) — %s",
+			sa.Name, sa.Operation, plural(run.Applied, "device"), run.Skipped, run.Failed, run.BulkID))
 	}
 	return run
 }
@@ -161,6 +161,12 @@ func (s *Server) scheduleTick(ctx context.Context, now time.Time) error {
 			run = &api.ScheduledRun{At: *sa.NextRunAt, Missed: true, Error: "missed: the server wasn't running then"}
 			s.logEvent(ctx, "schedule.missed", "", "", fmt.Sprintf("scheduled action %q missed its %s run", sa.Name, sa.NextRunAt.Format(time.RFC3339)))
 		} else {
+			// On record first, with the next run's time: a server that dies
+			// during the run must not reboot everything again at its start.
+			begun := &api.ScheduledRun{At: now, Error: "interrupted: the server stopped during the run"}
+			if err := s.recordScheduleRun(ctx, sa.ID, begun, now); err != nil {
+				return err
+			}
 			run = s.runSchedule(ctx, sa, now, false)
 		}
 		if err := s.recordScheduleRun(ctx, sa.ID, run, now); err != nil {

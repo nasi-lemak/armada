@@ -23,6 +23,8 @@ func StorageProblem(err error) string {
 			return "the disk is full"
 		case 8: // SQLITE_READONLY
 			return "the disk is read-only"
+		case 5, 6: // SQLITE_BUSY, SQLITE_LOCKED
+			return "another program holds the database locked"
 		case 10, 14: // SQLITE_IOERR, SQLITE_CANTOPEN
 			return "the disk reports errors"
 		case 11, 26: // SQLITE_CORRUPT, SQLITE_NOTADB

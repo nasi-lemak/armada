@@ -132,6 +132,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 	if req.Info.AgentVersion != "" {
 		req.Packages[s.agentPackageFor(req.Info)] = req.Info.AgentVersion
 	}
+	correctClock(&req, now)
 	// Before recording it: compare with what the device reported last time.
 	if blocked, err := s.checkIdentity(ctx, dev, &req, now); err != nil {
 		s.internalError(w, err)
@@ -176,7 +177,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request, dev *ap
 		s.syncCerts(ctx, dev, req.Certs, now)
 	}
 
-	resp := api.HeartbeatResponse{HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds())}
+	resp := api.HeartbeatResponse{ServerTime: &now, HeartbeatIntervalSeconds: int(s.cfg.HeartbeatInterval.Seconds())}
 	if req.SoftwareHash != "" {
 		resp.SoftwareHash = s.syncSoftware(ctx, dev, &req, now)
 	}

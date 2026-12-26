@@ -27,6 +27,20 @@ Phases 1 (P0), 2 (P2 security) and 3 (production verification, except physical h
 - **Limits:** suspending the machine and stepping the clock under a running server are detected by
   comparing wall and monotonic time; that comparison itself has no test yet.
 
+### 2026-12-26 — M0-2 Clocks, two servers, bulk operations (part 2)
+
+- **Clocks:** check-ins carry the device's time (`sent_at`) and answers the server's
+  (`server_time`). Before, a clock two hours ahead lost the readings kept while cut off, and a
+  device's maintenance window opened at the wrong hour. Android sends its time but goes on using
+  its own clock for windows.
+- **Two servers:** `server.lock` in the data directory (flock / LockFileEx), released by the system
+  however the process ends. A rolling restart is waited for, 5 s. File systems without locks: a warning.
+- **Bulk operations:** the record was written once at the end, with the request's context. A browser
+  that left cancelled the rest and lost the record; a crash left queued reboots nobody knew of; a
+  repeated request ran twice; failures counted as skipped. A scheduled run interrupted by a crash
+  ran again at the restart.
+- **Tests:** `clock_test.go` (both sides), `TestSecondServerIsRefused`, `bulk_recovery_test.go`.
+
 ### 2026-12-26 — M0-1 Bad networks, crashes and power cuts (done; M0 goes on)
 
 - **Method:** `internal/chaostest` runs a real server process and six real agent processes, killed

@@ -119,10 +119,27 @@ function inventoryRows(inv) {
 function bulkTable(ops) {
   return table(['Operation', 'Devices', 'Progress', 'By', 'When'], ops.map(b => h('tr', { class: 'clickable', onclick: () => { location.hash = '#/bulk/' + b.id; } },
     h('td', {}, h('strong', {}, b.summary)),
-    h('td', {}, `${b.applied.length}`, b.skipped.length ? h('span', { class: 'muted' }, ` (${b.skipped.length} skipped)`) : null),
-    h('td', {}, progressText(b.progress) || h('span', { class: 'muted' }, 'done')),
+    h('td', {}, `${b.applied.length}`, b.skipped.length ? h('span', { class: 'muted' }, ` (${b.skipped.length} skipped)`) : null,
+      (b.failed || []).length ? h('span', {}, ' ', badge('failed', `${b.failed.length} failed`)) : null),
+    h('td', {}, bulkState(b), progressText(b.progress) || (bulkState(b) ? null : h('span', { class: 'muted' }, 'done'))),
     h('td', {}, b.created_by || '—'),
     h('td', { class: 'nowrap' }, ago(b.created_at)))));
+}
+// bulkState is a badge for an operation that is still running or never got through.
+function bulkState(b) {
+  return b.state === 'running' || b.state === 'interrupted' ? h('span', {}, badge(b.state), ' ') : null;
+}
+// runBulk applies a previewed operation. Without an answer it asks again:
+// the request ID gets the first run's result instead of a second run.
+async function runBulk(req) {
+  req = { ...req, request_id: crypto.getRandomValues(new Uint32Array(4)).join('-') };
+  for (let left = 3; ; left--) {
+    try { return await api('POST', '/api/v1/bulk', req); } catch (err) {
+      if (err instanceof APIError) throw err;
+      if (!left) throw new Error('No answer from the server, so it isn\'t known whether this ran. Look under Recent bulk operations before you try again.');
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
 }
 function progressText(p) {
   if (!p) return '';
@@ -149,7 +166,7 @@ function lastRunCell(r) {
   if (r.missed) return [h('span', { class: 'badge warn' }, 'missed'), when];
   if (r.error) return [h('span', { class: 'badge bad', title: r.error }, 'failed'), when, h('div', { class: 'muted' }, r.error)];
   return [h('a', { href: '#/bulk/' + r.bulk_id }, `${r.applied} device${r.applied === 1 ? '' : 's'}`),
-    r.skipped ? h('span', { class: 'muted' }, ` (${r.skipped} skipped)`) : null, r.manual ? h('span', { class: 'muted' }, ' · by hand') : null, when];
+    r.skipped ? h('span', { class: 'muted' }, ` (${r.skipped} skipped)`) : null, r.failed ? h('span', {}, ' ', badge('failed', `${r.failed} failed`)) : null, r.manual ? h('span', { class: 'muted' }, ' · by hand') : null, when];
 }
 
 async function viewSchedules(root) {
@@ -384,12 +401,13 @@ function bulkBar(selected, done) {
       if (typed === null) return;
       if (typed.trim() !== String(prev.applied.length)) return toast('The number did not match; nothing changed.', true);
     } else if (!confirm(msg + '\n\nGo ahead?')) return;
-    const b = await guard(() => api('POST', '/api/v1/bulk', { ...req, expect: prev.matched }));
+    const b = await guard(() => runBulk({ ...req, expect: prev.matched }));
     if (!b) return;
-    toast(`${b.summary}: ${b.applied.length} devices${b.skipped.length ? `, ${b.skipped.length} skipped` : ''}`);
+    const failed = (b.failed || []).length;
+    toast(`${b.summary}: ${b.applied.length} devices${b.skipped.length ? `, ${b.skipped.length} skipped` : ''}${failed ? `, ${failed} failed` : ''}`, failed > 0);
     arg.value = '';
     selected.clear();
-    if (b.progress) location.hash = '#/bulk/' + b.id;
+    if (b.progress || failed) location.hash = '#/bulk/' + b.id;
     else done();
   };
   const el = h('div', { class: 'bulk-bar need-operator hidden' }, label, opSel, arg, dur, fixSev,
@@ -407,12 +425,16 @@ async function viewBulk(root, id) {
   append(root, h('div', { class: 'crumb' }, h('a', { href: '#/devices' }, 'Devices'), ' / bulk operation'), body);
   async function refresh() {
     const b = await api('GET', '/api/v1/bulk/' + id);
+    const failed = b.failed || [];
     const rows = [
+      ...failed.map(t => [t, h('span', {}, badge('failed'), h('div', { class: 'muted' }, t.reason))]),
       ...b.applied.map(t => [t, t.status ? badge(t.status) : badge('applied')]),
       ...b.skipped.map(t => [t, h('span', {}, badge('skipped'), h('div', { class: 'muted' }, t.reason))]),
     ];
-    replace(body, pageHead(b.summary, `${b.applied.length} devices${b.skipped.length ? ` · ${b.skipped.length} skipped` : ''} · by ${b.created_by || '—'} · ${ago(b.created_at)}` +
-      (b.progress ? ' · ' + progressText(b.progress) : '')),
+    const state = b.state === 'interrupted' ? h('div', { class: 'banner' }, 'The server stopped while this was running. The devices listed as failed were not reached, or it isn\'t known whether they were: see each one.')
+      : b.state === 'running' ? h('p', { class: 'muted' }, 'Still running.') : null;
+    replace(body, pageHead(b.summary, `${b.applied.length} devices${b.skipped.length ? ` · ${b.skipped.length} skipped` : ''}${failed.length ? ` · ${failed.length} failed` : ''} · by ${b.created_by || '—'} · ${ago(b.created_at)}` +
+      (b.progress ? ' · ' + progressText(b.progress) : '')), state,
       h('div', { class: 'card flush' }, table(['Device', 'Result'], rows.map(([t, res]) => h('tr', {},
         h('td', {}, h('a', { href: '#/devices/' + t.id }, t.name), h('div', { class: 'muted mono' }, t.id)), h('td', {}, res))))));
   }

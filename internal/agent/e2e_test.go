@@ -462,8 +462,8 @@ func TestEndToEndHealthMonitoring(t *testing.T) {
 		Events []*api.Event
 	}
 	h.admin("GET", "/api/v1/devices/"+a.DeviceID(), nil, &det)
-	if det.Device.Health != api.HealthOK || len(det.Device.Checks) != 1 || det.Device.Checks[0].Name != "monitor kiosk-web" {
-		t.Fatalf("expected one passing monitor, got %s %+v", det.Device.Health, det.Device.Checks)
+	if det.Device.Health != api.HealthOK || len(det.Device.Checks) != 2 || det.Device.Checks[0].Name != "monitor kiosk-web" || det.Device.Checks[1].Name != "clock" {
+		t.Fatalf("expected one passing monitor and the clock, got %s %+v", det.Device.Health, det.Device.Checks)
 	}
 
 	healthy.Store(false)
@@ -493,7 +493,7 @@ func TestEndToEndHealthMonitoring(t *testing.T) {
 	cycle()
 	det.Device = api.Device{} // decoding doesn't clear fields omitted from the response
 	h.admin("GET", "/api/v1/devices/"+a.DeviceID(), nil, &det)
-	if len(det.Device.Checks) != 0 || det.Device.Health != api.HealthOK {
+	if len(det.Device.Checks) != 1 || det.Device.Checks[0].Name != "clock" || det.Device.Health != api.HealthOK {
 		t.Fatalf("disabled monitor still reported: %+v", det.Device.Checks)
 	}
 }

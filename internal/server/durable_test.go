@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nasi-lemak/armada/internal/api"
 )
@@ -206,4 +207,40 @@ func TestRestoreInterrupted(t *testing.T) {
 		}
 		s.Close()
 	}
+}
+
+// Two servers never run on one data directory.
+func TestSecondServerIsRefused(t *testing.T) {
+	defer func(d time.Duration) { dirLockWait = d }(dirLockWait)
+	dirLockWait = 200 * time.Millisecond
+	dir := t.TempDir()
+	s, err := New(dirConfig(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2, err := New(dirConfig(dir)); err == nil {
+		s2.Close()
+		t.Error("a second server started")
+	} else if !strings.Contains(err.Error(), "another armada-server is running") {
+		t.Error(err)
+	}
+	// One that is about to end is waited for.
+	dirLockWait = 5 * time.Second
+	time.AfterFunc(300*time.Millisecond, func() { s.Close() })
+	s, err = New(dirConfig(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	// A start that fails doesn't keep the lock.
+	bad := dirConfig(dir)
+	bad.Profile = "nonsense"
+	if _, err := New(bad); err == nil {
+		t.Fatal("started with a bad profile")
+	}
+	dirLockWait = 200 * time.Millisecond
+	if s, err = New(dirConfig(dir)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
 }

@@ -93,7 +93,7 @@ armadactl webhooks retry <id>
 | `POST /api/v1/vulnerabilities/import` | Import OSV records (a zip from osv.dev, a JSON array or one record) as the body; `?file=` names it (admin, step-up) |
 | `GET /api/v1/actions/{id}/attachment` | A screenshot action's image (operators on the device) |
 | `POST /api/v1/devices/{id}/wake` | Ask a device to check in now |
-| `POST /api/v1/bulk` (`operation`, `selector` or `all`, `dry_run`, `expect`) | Bulk operation: preview, then apply with the previewed count |
+| `POST /api/v1/bulk` (`operation`, `selector` or `all`, `dry_run`, `expect`, `request_id`) | Bulk operation: preview, then apply with the previewed count |
 | `GET /api/v1/bulk`, `GET /api/v1/bulk/{id}` | Recent bulk operations; per-device progress |
 | `POST /api/v1/devices/{id}/lifecycle` (`{"state": "spare\|repair\|active\|retired", "note": …}`) | Change a device's lifecycle state (retiring is final) |
 | `POST /api/v1/devices/{id}/replace` (`{"replacement_id": …, "old_state": "repair"}`) | Replace a device (RMA): the replacement takes over name, channel and labels (`409` if it belongs to another customer). Saves a snapshot of the old device first; `lifecycle_info.snapshot` names it on both devices |

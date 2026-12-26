@@ -35,9 +35,10 @@ const maxSelfUpdateStarts = 3
 
 // Agent is the on-device fleet agent.
 type Agent struct {
-	conn    connTracker // failed attempts to reach the server, for the next heartbeat
-	backlog *backlog    // readings taken while cut off, uploaded when back
-	tries   downloadTries
+	clockOff time.Duration // to add to this device's clock to get the server's; mu
+	conn     connTracker   // failed attempts to reach the server, for the next heartbeat
+	backlog  *backlog      // readings taken while cut off, uploaded when back
+	tries    downloadTries
 	// software tracks the OS package inventory (nil when turned off).
 	software *softwareTracker
 	// cache is the site cache this agent runs (nil if none).
@@ -382,6 +383,8 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 	if a.software != nil {
 		a.software.attach(ctx, &req, time.Now())
 	}
+	sent := a.Now()
+	req.SentAt = &sent
 	var resp api.HeartbeatResponse
 	if err := a.client.do(ctx, "POST", "/api/v1/agent/heartbeat", req, &resp); err != nil {
 		if proofWanted(err) == "bind" {
@@ -399,6 +402,7 @@ func (a *Agent) CheckIn(ctx context.Context) error {
 		}
 		return err
 	}
+	a.setClock(resp.ServerTime, sent, a.Now())
 	a.conn.reached()
 	a.backlog.sent(len(req.Backlog))
 	if a.software != nil {
@@ -569,7 +573,7 @@ func (a *Agent) maybeStartUpdate(ctx context.Context, u api.UpdateInstruction) {
 		a.setStatus("update available: " + desc + " (auto_update disabled)")
 		return
 	}
-	if text, ws := a.maintenanceWindow(); !InWindow(ws, a.Now()) {
+	if text, ws := a.maintenanceWindow(); !InWindow(ws, a.trueNow()) {
 		a.setStatus("update to " + desc + " deferred until maintenance window " + text)
 		return
 	}

@@ -119,6 +119,7 @@ class Agent private constructor(private val context: Context) {
             // Actions are journaled and acknowledged, so the server may hand
             // out an unacknowledged one again; the journal runs it once.
             .put("capabilities", JSONArray().put("action-ack"))
+            .put("sent_at", isoTime(System.currentTimeMillis()))
         if (prefs.connFailedAttempts > 0) {
             // Tell the server how long it couldn't be reached, and why.
             body.put("connectivity", JSONObject()

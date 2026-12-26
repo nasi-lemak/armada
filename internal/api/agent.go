@@ -157,6 +157,10 @@ type HeartbeatRequest struct {
 	SelfHealing []SelfHealingReport `json:"self_healing,omitempty"`
 	// Number orders this agent's heartbeats (nil from older agents).
 	Number *CheckInNumber `json:"number,omitempty"`
+	// SentAt is the time by the device's clock (older agents leave it out).
+	// The server corrects the times in this report by the difference to its
+	// own, and reports a clock that is off as a health problem.
+	SentAt *time.Time `json:"sent_at,omitempty"`
 	// SoftwareHash identifies the device's OS package inventory
 	// (SoftwareInventory.Hash). Software carries the inventory itself, only
 	// when the server's copy differs (HeartbeatResponse.SoftwareHash).
@@ -184,6 +188,9 @@ type ConnectivityReport struct {
 
 // HeartbeatResponse tells the agent what to do next.
 type HeartbeatResponse struct {
+	// ServerTime lets a device whose clock is off keep to its maintenance
+	// windows.
+	ServerTime               *time.Time         `json:"server_time,omitempty"`
 	HeartbeatIntervalSeconds int                `json:"heartbeat_interval_seconds"`
 	Update                   *UpdateInstruction `json:"update,omitempty"`
 	Actions                  []Action           `json:"actions,omitempty"`

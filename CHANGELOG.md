@@ -38,6 +38,12 @@ verified and how.
 - Full and read-only disks are named as such: `507` with the reason, `GET /readyz`, an item on the
   overview; on devices a new `agent-storage` health check, and downloads that can't fit don't start.
 - Agents spread out their retries, so a fleet doesn't come back all at once.
+- Bulk operations are on record before their first change, finish when the browser leaves, list
+  failed devices apart from skipped ones, read `interrupted` after a server crash, and can be sent
+  again with the same `request_id`. A scheduled action interrupted by a crash no longer runs twice.
+- A device's wrong clock is a health check (`clock`); its reports are corrected and its maintenance
+  windows go by the server's time.
+- A second server on the same data directory refuses to start.
 - A test fleet of real server and agent processes is killed at random behind a faulty network, in
   every CI run and weekly with new seeds.
 - Agent self-updates run under a supervisor with A/B slots that rolls back a release that crashes,
