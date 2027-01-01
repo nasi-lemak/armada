@@ -50,7 +50,7 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
     // Ed25519 verification of release signatures (not in the platform before Android 13).
     implementation("com.google.crypto.tink:tink-android:1.24.0")
 }
