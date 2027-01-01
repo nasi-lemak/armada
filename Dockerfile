@@ -4,7 +4,7 @@
 #
 # The build stage runs on the build machine's own platform and Go
 # cross-compiles for the target, so multi-arch builds need no emulation.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
